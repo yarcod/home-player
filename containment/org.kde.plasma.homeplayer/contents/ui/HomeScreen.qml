@@ -15,6 +15,24 @@ FocusScope {
 
     // --- Backend Client ---
 
+    // Resolve relative /proxy/... URLs to absolute backend URLs
+    function resolveImageUrls(data) {
+        for (var i = 0; i < data.length; i++) {
+            var row = data[i];
+            if (!row.items) continue;
+            for (var j = 0; j < row.items.length; j++) {
+                var item = row.items[j];
+                if (item.image_url && item.image_url.charAt(0) === "/")
+                    item.image_url = backendUrl + item.image_url;
+                if (item.poster_url && item.poster_url.charAt(0) === "/")
+                    item.poster_url = backendUrl + item.poster_url;
+                if (item.logo_url && item.logo_url.charAt(0) === "/")
+                    item.logo_url = backendUrl + item.logo_url;
+            }
+        }
+        return data;
+    }
+
     function fetchRows() {
         var xhr = new XMLHttpRequest();
         xhr.onreadystatechange = function() {
@@ -22,7 +40,7 @@ FocusScope {
                 if (xhr.status === 200) {
                     try {
                         var data = JSON.parse(xhr.responseText);
-                        homeScreen.rowsData = data;
+                        homeScreen.rowsData = resolveImageUrls(data);
                         pickHero();
                     } catch (e) {
                         console.warn("Failed to parse rows:", e);
@@ -94,7 +112,7 @@ FocusScope {
                     try {
                         var data = JSON.parse(msg);
                         if (data.type === "rows_updated" && data.rows) {
-                            homeScreen.rowsData = data.rows;
+                            homeScreen.rowsData = resolveImageUrls(data.rows);
                             pickHero();
                         }
                     } catch (e) {

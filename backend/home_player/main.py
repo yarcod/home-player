@@ -172,24 +172,27 @@ def create_app(
             headers["X-Api-Key"] = api_token      # Sonarr/Radarr
 
         # Stream the response to enforce size limit without buffering entire body
-        async with _proxy_client.stream("GET", target, headers=headers) as upstream:
-            if upstream.status_code != 200:
-                return Response(status_code=upstream.status_code)
+        try:
+            async with _proxy_client.stream("GET", target, headers=headers) as upstream:
+                if upstream.status_code != 200:
+                    return Response(status_code=upstream.status_code)
 
-            chunks = []
-            total = 0
-            async for chunk in upstream.aiter_bytes():
-                total += len(chunk)
-                if total > MAX_PROXY_SIZE:
-                    return Response(status_code=502, content=b"Upstream response too large")
-                chunks.append(chunk)
+                chunks = []
+                total = 0
+                async for chunk in upstream.aiter_bytes():
+                    total += len(chunk)
+                    if total > MAX_PROXY_SIZE:
+                        return Response(status_code=502, content=b"Upstream response too large")
+                    chunks.append(chunk)
 
-            content = b"".join(chunks)
-            return Response(
-                content=content,
-                media_type=upstream.headers.get("content-type", "image/jpeg"),
-                headers={"Cache-Control": "public, max-age=86400"},
-            )
+                content = b"".join(chunks)
+                return Response(
+                    content=content,
+                    media_type=upstream.headers.get("content-type", "image/jpeg"),
+                    headers={"Cache-Control": "public, max-age=86400"},
+                )
+        except httpx.HTTPError:
+            return Response(status_code=502, content=b"Upstream unavailable")
 
     return app
 

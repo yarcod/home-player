@@ -1,4 +1,5 @@
 {
+    "KPackageStructure": "Plasma/Applet",
     "KPlugin": {
         "Id": "org.kde.plasma.homeplayer",
         "Name": "Home Player",
@@ -8,6 +9,6 @@
         "Authors": [{ "Name": "Home Player" }],
         "Version": "0.1.0"
     },
-    "X-Plasma-ContainmentType": "Desktop",
-    "KPackageStructure": "Plasma/Applet"
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-ContainmentType": "Desktop"
 }
