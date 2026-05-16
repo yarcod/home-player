@@ -1,0 +1,13 @@
+[Unit]
+Description=Home Player Backend
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/home-player-backend
+Restart=on-failure
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target
