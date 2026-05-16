@@ -120,10 +120,10 @@ Item {
                 id: badgeText
                 anchors.centerIn: parent
                 text: {
-                    var status = root.itemData.metadata ? root.itemData.metadata.status : "";
+                    var status = (root.itemData.metadata && root.itemData.metadata.status) ? root.itemData.metadata.status : "";
                     if (status === "downloaded") return "Downloaded";
                     if (status === "pending") return "Pending";
-                    return status;
+                    return status || "";
                 }
                 color: "white"
                 font.pixelSize: 10
