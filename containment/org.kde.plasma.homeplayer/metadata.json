@@ -1,0 +1,13 @@
+{
+    "KPlugin": {
+        "Id": "org.kde.plasma.homeplayer",
+        "Name": "Home Player",
+        "Description": "Media-centric homescreen for Plasma Bigscreen",
+        "Category": "Containments",
+        "Icon": "video-television",
+        "Authors": [{ "Name": "Home Player" }],
+        "Version": "0.1.0"
+    },
+    "X-Plasma-ContainmentType": "Desktop",
+    "KPackageStructure": "Plasma/Applet"
+}

@@ -1,0 +1,352 @@
+import QtQuick 2.15
+
+FocusScope {
+    id: homeScreen
+    property string backendUrl: ""
+
+    // Internal state
+    property var rowsData: []
+    property var heroItem: null
+    property var overlayItem: null
+    property bool heroFocused: true
+
+    focus: true
+
+    // --- Backend Client ---
+
+    function fetchRows() {
+        var xhr = new XMLHttpRequest();
+        xhr.onreadystatechange = function() {
+            if (xhr.readyState === XMLHttpRequest.DONE) {
+                if (xhr.status === 200) {
+                    try {
+                        var data = JSON.parse(xhr.responseText);
+                        homeScreen.rowsData = data;
+                        pickHero();
+                    } catch (e) {
+                        console.warn("Failed to parse rows:", e);
+                    }
+                } else {
+                    console.warn("Backend unreachable, status:", xhr.status);
+                }
+            }
+        };
+        xhr.open("GET", backendUrl + "/rows");
+        xhr.send();
+    }
+
+    function pickHero() {
+        if (rowsData.length > 0 && rowsData[0].items && rowsData[0].items.length > 0) {
+            heroItem = rowsData[0].items[0];
+        } else {
+            heroItem = null;
+        }
+    }
+
+    // WebSocket for live updates
+    Timer {
+        id: wsReconnectTimer
+        interval: 3000
+        repeat: true
+        running: false
+        onTriggered: {
+            if (!wsConnection.active && !wsConnection.connecting) {
+                wsConnection.connect();
+            }
+        }
+    }
+
+    QtObject {
+        id: wsConnection
+        property bool active: false
+        property bool connecting: false
+        property var socket: null
+
+        function connect() {
+            // Destroy previous socket to prevent leaks
+            if (socket) {
+                socket.destroy();
+                socket = null;
+            }
+            active = false;
+            connecting = true;
+
+            var wsUrl = backendUrl.replace("http://", "ws://").replace("https://", "wss://") + "/ws";
+            try {
+                socket = Qt.createQmlObject(
+                    'import QtWebSockets 1.1; WebSocket { url: "' + wsUrl + '"; active: true }',
+                    homeScreen, "wsSocket"
+                );
+                socket.onStatusChanged.connect(function() {
+                    // Check socket.status property directly (enum-safe)
+                    if (socket.status === 1) { // WebSocket.Open
+                        active = true;
+                        connecting = false;
+                        wsReconnectTimer.stop();
+                    } else if (socket.status === 3 || socket.status === 4) { // Closed/Error
+                        active = false;
+                        connecting = false;
+                        wsReconnectTimer.start();
+                    }
+                });
+                socket.onTextMessageReceived.connect(function(msg) {
+                    try {
+                        var data = JSON.parse(msg);
+                        if (data.type === "rows_updated" && data.rows) {
+                            homeScreen.rowsData = data.rows;
+                            pickHero();
+                        }
+                    } catch (e) {
+                        console.warn("WebSocket parse error:", e);
+                    }
+                });
+            } catch (e) {
+                // QtWebSockets not available — fall back to polling
+                console.warn("WebSocket not available, falling back to polling");
+                connecting = false;
+                wsReconnectTimer.stop();
+                pollTimer.start();
+            }
+        }
+    }
+
+    // Fallback polling timer
+    Timer {
+        id: pollTimer
+        interval: 5000
+        repeat: true
+        running: false
+        onTriggered: fetchRows()
+    }
+
+    // Initial fetch
+    Component.onCompleted: {
+        fetchRows();
+        wsConnection.connect();
+        wsReconnectTimer.start();
+    }
+
+    // --- Action Execution ---
+
+    function executeAction(item) {
+        if (!item || !item.action) return;
+        var action = item.action;
+
+        if (action.type === "url") {
+            Qt.openUrlExternally(action.value);
+        } else if (action.type === "exec") {
+            // Launch via KDE's kioclient which is available on Plasma systems
+            var cmd = action.value;
+            console.log("Launching:", cmd);
+            try {
+                var proc = Qt.createQmlObject(
+                    'import QtQuick 2.15; import org.kde.plasma.core 2.0 as PlasmaCore; ' +
+                    'PlasmaCore.DataSource { id: ds; engine: "executable"; ' +
+                    'connectedSources: []; Component.onCompleted: { connectedSources.push("' +
+                    cmd.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"); } }',
+                    homeScreen, "execHelper"
+                );
+            } catch (e) {
+                // Fallback: try kioclient5/kioclient6
+                console.warn("PlasmaCore.DataSource unavailable, trying kioclient:", e);
+                Qt.openUrlExternally("file:///usr/bin/" + cmd.split(" ")[0]);
+            }
+        }
+        // dbus: future — will use Qt.createQmlObject with DBusInterface
+    }
+
+    // --- Layout ---
+
+    // Content wrapper for blur source (children are visual content)
+    Item {
+        id: homeScreenContent
+        anchors.fill: parent
+
+        // Hero Banner (top 40%)
+        HeroBanner {
+            id: heroBanner
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            heroItem: homeScreen.heroItem
+            isFocused: homeScreen.heroFocused && !focusOverlay.showing && !gpuPicker.showing
+
+            onPlayPressed: function(item) { homeScreen.executeAction(item); }
+            onInfoPressed: function(item) {
+                homeScreen.overlayItem = item;
+                focusOverlay.showing = true;
+            }
+        }
+
+        // Content rows (scrollable below hero)
+        ListView {
+            id: rowsList
+            anchors.top: heroBanner.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            clip: true
+
+            model: homeScreen.rowsData
+            spacing: 8
+
+            delegate: ContentRow {
+                width: rowsList.width
+                rowData: modelData
+                isCurrentRow: rowsList.currentIndex === index && !homeScreen.heroFocused
+
+                onItemActivated: function(item) { homeScreen.executeAction(item); }
+                onItemHeld: function(item) {
+                    homeScreen.overlayItem = item;
+                    focusOverlay.showing = true;
+                }
+            }
+
+            highlightMoveDuration: 300
+            focus: !homeScreen.heroFocused && !focusOverlay.showing && !gpuPicker.showing
+        }
+
+        // Empty state indicator
+        Text {
+            anchors.centerIn: parent
+            text: "Connecting to backend..."
+            color: Qt.rgba(1, 1, 1, 0.4)
+            font.pixelSize: 20
+            visible: homeScreen.rowsData.length === 0
+        }
+    }
+
+    // Focus Overlay (outside homeScreenContent so it's not blurred)
+    FocusOverlay {
+        id: focusOverlay
+        anchors.fill: parent
+        z: 100
+        item: homeScreen.overlayItem
+        sourceItem: homeScreenContent
+
+        onCloseRequested: {
+            showing = false;
+            if (homeScreen.heroFocused) {
+                heroBanner.forceActiveFocus();
+            } else {
+                rowsList.forceActiveFocus();
+                if (rowsList.currentItem)
+                    rowsList.currentItem.forceActiveFocus();
+            }
+        }
+        onActionTriggered: function(item) {
+            showing = false;
+            homeScreen.executeAction(item);
+        }
+    }
+
+    // GPU Profile Picker
+    GpuProfilePicker {
+        id: gpuPicker
+        anchors.fill: parent
+        z: 101
+        item: null
+
+        onProfileSelected: function(profile, item) {
+            console.log("GPU profile selected:", profile, "for", item ? item.title : "unknown");
+            showing = false;
+            rowsList.forceActiveFocus();
+        }
+        onCloseRequested: {
+            showing = false;
+            rowsList.forceActiveFocus();
+        }
+    }
+
+    // --- Global Navigation ---
+
+    Keys.onUpPressed: {
+        if (focusOverlay.showing || gpuPicker.showing) return;
+
+        if (!homeScreen.heroFocused && rowsList.currentIndex === 0) {
+            homeScreen.heroFocused = true;
+            heroBanner.forceActiveFocus();
+            event.accepted = true;
+        } else if (!homeScreen.heroFocused && rowsList.currentIndex > 0) {
+            rowsList.currentIndex--;
+            event.accepted = true;
+        }
+    }
+
+    Keys.onDownPressed: {
+        if (focusOverlay.showing || gpuPicker.showing) return;
+
+        if (homeScreen.heroFocused) {
+            homeScreen.heroFocused = false;
+            rowsList.currentIndex = 0;
+            rowsList.forceActiveFocus();
+            if (rowsList.currentItem)
+                rowsList.currentItem.forceActiveFocus();
+            event.accepted = true;
+        } else if (rowsList.currentIndex < rowsList.count - 1) {
+            rowsList.currentIndex++;
+            event.accepted = true;
+        }
+    }
+
+    // Page Up/Down (L1/R1 on gamepad), info key, escape, GPU picker
+    Keys.onPressed: function(event) {
+        if (focusOverlay.showing || gpuPicker.showing) return;
+
+        if (event.key === Qt.Key_PageUp) {
+            if (homeScreen.heroFocused) return;
+            rowsList.currentIndex = Math.max(0, rowsList.currentIndex - 3);
+            event.accepted = true;
+        } else if (event.key === Qt.Key_PageDown) {
+            if (homeScreen.heroFocused) {
+                homeScreen.heroFocused = false;
+                rowsList.currentIndex = 0;
+                rowsList.forceActiveFocus();
+            } else {
+                rowsList.currentIndex = Math.min(rowsList.count - 1, rowsList.currentIndex + 3);
+            }
+            event.accepted = true;
+        }
+        // Triangle/Y — GPU profile picker for games
+        else if (event.key === Qt.Key_Menu || event.key === Qt.Key_Context1) {
+            var currentItem = getCurrentFocusedItem();
+            if (currentItem && currentItem.type === "game") {
+                gpuPicker.item = currentItem;
+                gpuPicker.showing = true;
+                event.accepted = true;
+            }
+        }
+        // Info key
+        else if (event.key === Qt.Key_I || event.key === Qt.Key_Info) {
+            var focusedItem = getCurrentFocusedItem();
+            if (focusedItem) {
+                homeScreen.overlayItem = focusedItem;
+                focusOverlay.showing = true;
+                event.accepted = true;
+            }
+        }
+        // Escape / Back
+        else if (event.key === Qt.Key_Escape || event.key === Qt.Key_Back) {
+            if (focusOverlay.showing) {
+                focusOverlay.showing = false;
+                event.accepted = true;
+            } else if (gpuPicker.showing) {
+                gpuPicker.showing = false;
+                event.accepted = true;
+            }
+        }
+    }
+
+    function getCurrentFocusedItem() {
+        if (homeScreen.heroFocused) return heroItem;
+        var rowIdx = rowsList.currentIndex;
+        if (rowIdx < 0 || rowIdx >= rowsData.length) return null;
+        var contentRow = rowsList.currentItem;
+        if (contentRow && contentRow.currentItem) {
+            return contentRow.currentItem;
+        }
+        var row = rowsData[rowIdx];
+        if (!row.items || row.items.length === 0) return null;
+        return row.items[0];
+    }
+}
