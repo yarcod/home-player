@@ -12,8 +12,6 @@ FocusScope {
 
     implicitHeight: parent ? parent.height * 0.4 : 432
 
-    visible: heroItem !== null
-
     // Backdrop image
     Image {
         id: backdrop
@@ -30,8 +28,8 @@ FocusScope {
         anchors.fill: parent
         gradient: Gradient {
             orientation: Gradient.Horizontal
-            GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.75) }
-            GradientStop { position: 0.5; color: Qt.rgba(0, 0, 0, 0.3) }
+            GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.6) }
+            GradientStop { position: 0.4; color: Qt.rgba(0, 0, 0, 0.2) }
             GradientStop { position: 1.0; color: "transparent" }
         }
     }
@@ -88,9 +86,8 @@ FocusScope {
         // Action buttons
         Row {
             spacing: 12
-            visible: root.isFocused
 
-            opacity: root.isFocused ? 1.0 : 0.0
+            opacity: root.isFocused ? 1.0 : 0.5
             Behavior on opacity {
                 NumberAnimation { duration: 200 }
             }

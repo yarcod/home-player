@@ -25,10 +25,10 @@ FocusScope {
         id: rowTitle
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.leftMargin: 40
+        anchors.leftMargin: 60
         text: root.rowData.title || ""
-        color: root.isCurrentRow ? root.accentColor : Qt.rgba(1, 1, 1, 0.6)
-        font.pixelSize: 20
+        color: root.isCurrentRow ? root.accentColor : Qt.rgba(1, 1, 1, 0.8)
+        font.pixelSize: 22
         font.weight: Font.DemiBold
 
         Behavior on color {
@@ -49,8 +49,8 @@ FocusScope {
             if (style === "landscape-inset") return 180 + 20;
             return 180 + 20;
         }
-        leftMargin: 40
-        rightMargin: 40
+        leftMargin: 60
+        rightMargin: 60
         spacing: 16
         cacheBuffer: 640
 
@@ -119,9 +119,7 @@ FocusScope {
 
         // Smooth scrolling
         highlightMoveDuration: 300
-        preferredHighlightBegin: 40
-        preferredHighlightEnd: width - 40
-        highlightRangeMode: ListView.ApplyRange
+        highlightRangeMode: ListView.NoHighlightRange
     }
 
     // Card type components

@@ -55,6 +55,18 @@ FocusScope {
     }
 
     function pickHero() {
+        // Prefer an item with a backdrop image for the hero
+        for (var i = 0; i < rowsData.length; i++) {
+            var items = rowsData[i].items;
+            if (!items) continue;
+            for (var j = 0; j < items.length; j++) {
+                if (items[j].image_url) {
+                    heroItem = items[j];
+                    return;
+                }
+            }
+        }
+        // Fall back to first available item
         if (rowsData.length > 0 && rowsData[0].items && rowsData[0].items.length > 0) {
             heroItem = rowsData[0].items[0];
         } else {
@@ -181,12 +193,19 @@ FocusScope {
         id: homeScreenContent
         anchors.fill: parent
 
+        // Black background to prevent Plasma wallpaper bleed-through
+        Rectangle {
+            anchors.fill: parent
+            color: "#000000"
+        }
+
         // Hero Banner (top 40%)
         HeroBanner {
             id: heroBanner
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.right: parent.right
+            height: parent.height * 0.4
             heroItem: homeScreen.heroItem
             accentColor: homeScreen.accentColor
             isFocused: homeScreen.heroFocused && !focusOverlay.showing && !gpuPicker.showing
@@ -205,10 +224,11 @@ FocusScope {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
+            topMargin: 8
             clip: true
 
             model: homeScreen.rowsData
-            spacing: 8
+            spacing: 16
 
             delegate: ContentRow {
                 width: rowsList.width

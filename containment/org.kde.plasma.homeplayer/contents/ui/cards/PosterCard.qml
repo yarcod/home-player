@@ -1,4 +1,5 @@
 import QtQuick 2.15
+import org.kde.kirigami 2.20 as Kirigami
 import "../../components" as Components
 
 Item {
@@ -6,6 +7,14 @@ Item {
     property var itemData: ({})
     property bool isCurrent: false
     property color accentColor: Qt.rgba(0.31, 0.66, 0.87, 1)
+
+    // Resolve image URL — filter out unsupported protocols like icon://
+    function resolveImage() {
+        var url = itemData.poster_url || itemData.image_url || "";
+        if (url && (url.charAt(0) === "/" || url.indexOf("http") === 0))
+            return url;
+        return "";
+    }
 
     // 2:3 aspect ratio
     implicitWidth: 160
@@ -34,7 +43,7 @@ Item {
         Image {
             id: posterImage
             anchors.fill: parent
-            source: root.itemData.poster_url || root.itemData.image_url || ""
+            source: root.resolveImage()
             sourceSize.width: 176   // 160 * 1.1
             sourceSize.height: 264  // 240 * 1.1
             fillMode: Image.PreserveAspectCrop
@@ -48,14 +57,33 @@ Item {
             color: "#2a2a2a"
             visible: posterImage.status !== Image.Ready
 
-            Text {
+            // KDE icon for desktop apps (icon:// URLs)
+            Kirigami.Icon {
                 anchors.centerIn: parent
+                width: Math.min(parent.width, parent.height) * 0.5
+                height: width
+                source: {
+                    var url = root.itemData.poster_url || "";
+                    if (url.indexOf("icon://") === 0) return url.substring(7);
+                    return "";
+                }
+                visible: source !== ""
+            }
+
+            Text {
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 10
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: 10
+                anchors.rightMargin: 10
                 text: root.itemData.title || ""
-                color: "#666"
-                font.pixelSize: 14
-                width: parent.width - 20
+                color: "#999"
+                font.pixelSize: 12
                 wrapMode: Text.WordWrap
                 horizontalAlignment: Text.AlignHCenter
+                maximumLineCount: 2
+                elide: Text.ElideRight
             }
         }
 
