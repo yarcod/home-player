@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+import configparser
+import logging
+import re
+from pathlib import Path
+
+from home_player.models import Action, ActionType, CardStyle, Item, ItemType, Row
+
+# XDG field codes: %f, %F, %u, %U, %d, %D, %n, %N, %i, %c, %k, %v, %m
+_XDG_FIELD_CODES = re.compile(r"\s*%[fFuUdDnNickvm]")
+from home_player.providers import Provider
+
+logger = logging.getLogger(__name__)
+
+_DEFAULT_DIRS = [
+    "/usr/share/applications",
+    "/usr/local/share/applications",
+    str(Path.home() / ".local/share/applications"),
+]
+
+
+class DesktopProvider(Provider):
+    id = "desktop"
+    poll_interval = 60
+
+    async def setup(self, config: dict) -> None:
+        self._hidden = set(config.get("hidden_apps", []))
+        self._scan_dirs = config.get("_scan_dirs", _DEFAULT_DIRS)
+
+    async def poll(self) -> list[Row]:
+        items = []
+        seen = set()
+        for dir_path in self._scan_dirs:
+            d = Path(dir_path)
+            if not d.is_dir():
+                continue
+            for f in sorted(d.glob("*.desktop")):
+                if f.stem in seen:
+                    continue
+                seen.add(f.stem)
+                item = self._parse_desktop(f)
+                if item:
+                    items.append(item)
+
+        if not items:
+            return []
+        return [Row(
+            id="apps",
+            title="Apps",
+            card_style=CardStyle.POSTER,
+            priority=80,
+            items=items,
+        )]
+
+    def _parse_desktop(self, path: Path) -> Item | None:
+        try:
+            cp = configparser.ConfigParser(interpolation=None)
+            cp.read(str(path), encoding="utf-8")
+            entry = cp["Desktop Entry"]
+        except (KeyError, configparser.Error):
+            return None
+
+        if entry.get("Type") != "Application":
+            return None
+        if entry.get("NoDisplay", "false").lower() == "true":
+            return None
+
+        name = entry.get("Name", path.stem)
+        exec_cmd = _XDG_FIELD_CODES.sub("", entry.get("Exec", "")).strip()
+        icon = entry.get("Icon")
+
+        app_id = path.stem
+        if app_id in self._hidden:
+            return None
+
+        categories = entry.get("Categories", "")
+        if "X-WayDroid-App" in categories:
+            return None
+
+        return Item(
+            id=f"desktop:{app_id}",
+            title=name,
+            type=ItemType.APP,
+            poster_url=f"icon://{icon}" if icon else None,
+            action=Action(type=ActionType.EXEC, value=exec_cmd),
+        )

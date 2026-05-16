@@ -1,4 +1,7 @@
-from home_player.models import Action, ActionType, CardStyle, Item, Row
+import pytest
+from pydantic import ValidationError
+
+from home_player.models import Action, ActionType, CardStyle, Item, ItemType, Row
 
 
 class TestAction:
@@ -12,12 +15,27 @@ class TestAction:
         assert a.type == ActionType.URL
 
 
+class TestItemType:
+    def test_all_types_valid(self):
+        for t in ("episode", "movie", "game", "app", "upcoming"):
+            assert ItemType(t) == t
+
+    def test_invalid_type_rejected(self):
+        with pytest.raises(ValidationError):
+            Item(
+                id="test:1",
+                title="Test",
+                type="invalid_type",
+                action=Action(type=ActionType.URL, value="test://1"),
+            )
+
+
 class TestItem:
     def test_minimal_item(self):
         item = Item(
             id="jellyfin:movie:abc123",
             title="Dune: Part Two",
-            type="movie",
+            type=ItemType.MOVIE,
             action=Action(type=ActionType.URL, value="jellyfin://play/abc123"),
         )
         assert item.id == "jellyfin:movie:abc123"
@@ -29,8 +47,8 @@ class TestItem:
         item = Item(
             id="jellyfin:episode:xyz",
             title="Severance",
-            subtitle='S2 E7 \u00b7 "Farewell"',
-            type="episode",
+            subtitle='S2 E7 · "Farewell"',
+            type=ItemType.EPISODE,
             image_url="/proxy/jellyfin/Items/xyz/Images/Backdrop",
             poster_url="/proxy/jellyfin/Items/xyz/Images/Primary",
             logo_url="/proxy/jellyfin/Items/xyz/Images/Logo",
@@ -41,13 +59,23 @@ class TestItem:
         assert item.progress == 0.45
         assert item.metadata["runtime_minutes"] == 52
 
+    def test_progress_out_of_range_rejected(self):
+        with pytest.raises(ValidationError):
+            Item(
+                id="test:1",
+                title="Test",
+                type=ItemType.MOVIE,
+                progress=1.5,
+                action=Action(type=ActionType.URL, value="test://1"),
+            )
+
 
 class TestRow:
     def test_row_with_items(self):
         item = Item(
             id="test:1",
             title="Test",
-            type="movie",
+            type=ItemType.MOVIE,
             action=Action(type=ActionType.URL, value="test://1"),
         )
         row = Row(

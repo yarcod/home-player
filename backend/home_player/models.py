@@ -11,6 +11,14 @@ class ActionType(StrEnum):
     DBUS = "dbus"
 
 
+class ItemType(StrEnum):
+    EPISODE = "episode"
+    MOVIE = "movie"
+    GAME = "game"
+    APP = "app"
+    UPCOMING = "upcoming"
+
+
 class CardStyle(StrEnum):
     POSTER = "poster"
     LANDSCAPE = "landscape"
@@ -26,7 +34,7 @@ class Item(BaseModel):
     id: str
     title: str
     subtitle: str | None = None
-    type: str
+    type: ItemType
     image_url: str | None = None
     poster_url: str | None = None
     logo_url: str | None = None

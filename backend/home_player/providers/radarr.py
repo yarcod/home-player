@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import httpx
+
+from home_player.models import Action, ActionType, CardStyle, Item, ItemType, Row
+from home_player.providers import Provider
+
+
+class RadarrProvider(Provider):
+    id = "radarr"
+    poll_interval = 900
+
+    async def setup(self, config: dict) -> None:
+        self._url = config["url"]
+        self._token = config["api_token"]
+        self._client = httpx.AsyncClient(
+            base_url=self._url,
+            headers={"X-Api-Key": self._token},
+            timeout=10,
+        )
+
+    async def _get(self, path: str, **params) -> list:
+        resp = await self._client.get(path, params=params)
+        resp.raise_for_status()
+        return resp.json()
+
+    async def teardown(self) -> None:
+        await self._client.aclose()
+
+    async def poll(self) -> list[Row]:
+        now = datetime.now(timezone.utc)
+        start = now.strftime("%Y-%m-%d")
+        end = (now + timedelta(days=30)).strftime("%Y-%m-%d")
+        data = await self._get("/api/v3/calendar", start=start, end=end)
+
+        items = []
+        for movie in data:
+            movie_id = movie["id"]
+            images = movie.get("images", [])
+            poster = next(
+                (f"/proxy/radarr/api/v3/mediacover/{movie_id}/poster.jpg"
+                 for i in images if i["coverType"] == "poster"),
+                None,
+            )
+            fanart = next(
+                (f"/proxy/radarr/api/v3/mediacover/{movie_id}/fanart.jpg"
+                 for i in images if i["coverType"] == "fanart"),
+                None,
+            )
+
+            release_date = (
+                movie.get("digitalRelease") or movie.get("physicalRelease") or ""
+            )[:10]
+
+            items.append(Item(
+                id=f"radarr:movie:{movie['id']}",
+                title=movie.get("title", "Unknown"),
+                subtitle=release_date if release_date else None,
+                type=ItemType.UPCOMING,
+                image_url=fanart,
+                poster_url=poster,
+                metadata={
+                    "year": movie.get("year"),
+                    "status": "downloaded" if movie.get("hasFile") else "pending",
+                },
+                action=Action(type=ActionType.URL, value=f"radarr://movie/{movie['id']}"),
+            ))
+
+        if not items:
+            return []
+        return [Row(
+            id="upcoming-movies",
+            title="Upcoming Movies",
+            card_style=CardStyle.POSTER,
+            priority=70,
+            items=items,
+        )]
