@@ -5,6 +5,7 @@ FocusScope {
     id: root
     property var item: null
     property var sourceItem: null  // The homescreen content to blur
+    property color accentColor: Qt.rgba(0.31, 0.66, 0.87, 1)
     property bool showing: false
 
     visible: opacity > 0
@@ -18,41 +19,31 @@ FocusScope {
         NumberAnimation { duration: 300; easing.type: Easing.OutCubic }
     }
 
-    // Frosted glass background — uses layer.effect for Qt5/Qt6 compatibility
-    // (avoids QtGraphicalEffects which was moved to Qt5Compat in Qt6)
+    // Frosted glass blur via recursive downscaling — works on all Qt6 RHI backends
+    // (Vulkan, Metal, OpenGL) without custom shaders or QtGraphicalEffects.
+    // Captures source at 1/8 resolution, then scales back up with smooth filtering.
     ShaderEffectSource {
-        id: effectSource
+        id: blurPass1
         anchors.fill: parent
         sourceItem: root.sourceItem
+        textureSize: Qt.size(parent.width / 4, parent.height / 4)
         visible: false
     }
 
-    // Blur approximation via recursive ShaderEffectSource sampling
-    // Works on both Qt5 and Qt6 without QtGraphicalEffects
-    ShaderEffect {
-        id: blurEffect
+    ShaderEffectSource {
+        id: blurPass2
         anchors.fill: parent
-        visible: root.showing
-        property variant source: effectSource
-        property real blurAmount: 0.003
+        sourceItem: blurPass1
+        textureSize: Qt.size(parent.width / 8, parent.height / 8)
+        visible: false
+    }
 
-        fragmentShader: "
-            varying highp vec2 qt_TexCoord0;
-            uniform sampler2D source;
-            uniform lowp float qt_Opacity;
-            uniform highp float blurAmount;
-            void main() {
-                highp vec2 uv = qt_TexCoord0;
-                lowp vec4 color = vec4(0.0);
-                // Simple 9-tap box blur
-                for (int x = -1; x <= 1; x++) {
-                    for (int y = -1; y <= 1; y++) {
-                        color += texture2D(source, uv + vec2(float(x), float(y)) * blurAmount);
-                    }
-                }
-                gl_FragColor = (color / 9.0) * qt_Opacity;
-            }
-        "
+    // Final upscale with bilinear filtering creates the blur
+    ShaderEffectSource {
+        id: blurFinal
+        anchors.fill: parent
+        sourceItem: blurPass2
+        visible: root.showing
     }
 
     // Dark tint over blur
@@ -156,6 +147,7 @@ FocusScope {
             width: parent.width * 0.6
             height: 6
             value: (root.item && root.item.progress) ? root.item.progress : 0
+            barColor: root.accentColor
             visible: value > 0
         }
 
@@ -168,7 +160,7 @@ FocusScope {
                 width: overlayPlayLabel.implicitWidth + 32
                 height: 44
                 radius: 6
-                color: activeFocus ? Qt.rgba(0.31, 0.66, 0.87, 1) : Qt.rgba(1, 1, 1, 0.2)
+                color: activeFocus ? root.accentColor : Qt.rgba(1, 1, 1, 0.2)
                 focus: root.showing
                 activeFocusOnTab: true
 
@@ -194,7 +186,7 @@ FocusScope {
                 width: overlayCloseLabel.implicitWidth + 32
                 height: 44
                 radius: 6
-                color: activeFocus ? Qt.rgba(0.31, 0.66, 0.87, 1) : Qt.rgba(1, 1, 1, 0.2)
+                color: activeFocus ? root.accentColor : Qt.rgba(1, 1, 1, 0.2)
                 activeFocusOnTab: true
 
                 Text {

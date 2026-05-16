@@ -1,6 +1,6 @@
 import pytest
 
-from home_player.models import Action, ActionType, CardStyle, Item, Row
+from home_player.models import Action, ActionType, CardStyle, Item, ItemType, Row
 from home_player.providers import Provider, ProviderRegistry
 
 
@@ -22,7 +22,7 @@ class FakeProvider(Provider):
                     Item(
                         id="fake:1",
                         title="Fake Item",
-                        type="movie",
+                        type=ItemType.MOVIE,
                         action=Action(type=ActionType.URL, value="fake://1"),
                     )
                 ],

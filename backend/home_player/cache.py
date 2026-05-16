@@ -66,8 +66,24 @@ class RowCache:
         return all_rows
 
     def get(self, row_id: str) -> Row | None:
-        # Use get_all to benefit from merging
-        for row in self.get_all():
-            if row.id == row_id:
-                return row
-        return None
+        """Find a row by ID, merging same-ID rows from different providers."""
+        with self._lock:
+            matches = [
+                row for rows in self._by_provider.values()
+                for row in rows if row.id == row_id
+            ]
+        if not matches:
+            return None
+        if len(matches) == 1:
+            return matches[0]
+        # Merge multiple matches
+        result = matches[0]
+        for extra in matches[1:]:
+            result = Row(
+                id=result.id,
+                title=result.title,
+                card_style=result.card_style,
+                priority=min(result.priority, extra.priority),
+                items=result.items + extra.items,
+            )
+        return result

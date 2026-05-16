@@ -36,10 +36,9 @@ def cache_with_items():
 class TestFavoritesProvider:
     @pytest.fixture
     async def provider(self, cache_with_items):
-        p = FavoritesProvider()
+        p = FavoritesProvider(cache=cache_with_items)
         await p.setup({
             "items": ["jellyfin:movie:abc", "gamesync:steam-123", "nonexistent:xyz"],
-            "_cache": cache_with_items,
         })
         return p
 
@@ -53,7 +52,40 @@ class TestFavoritesProvider:
         assert "Elden Ring" in titles
 
     async def test_empty_favorites_returns_empty(self):
-        p = FavoritesProvider()
-        await p.setup({"items": [], "_cache": RowCache()})
+        p = FavoritesProvider(cache=RowCache())
+        await p.setup({"items": []})
         rows = await p.poll()
         assert rows == []
+
+    async def test_feedback_loop_prevention(self):
+        """Favorites row should not include items from its own output."""
+        cache = RowCache()
+        # Simulate favorites' own output already in cache
+        cache.update("favorites", [Row(
+            id="favorites",
+            title="Favorites",
+            card_style=CardStyle.LANDSCAPE_INSET,
+            priority=5,
+            items=[
+                Item(id="jellyfin:movie:abc", title="Dune", type=ItemType.MOVIE,
+                     action=Action(type=ActionType.URL, value="test")),
+            ],
+        )])
+        # Also have a non-favorites row with the same item
+        cache.update("jellyfin", [Row(
+            id="continue-watching",
+            title="Continue Watching",
+            card_style=CardStyle.LANDSCAPE_INSET,
+            priority=10,
+            items=[
+                Item(id="jellyfin:movie:abc", title="Dune", type=ItemType.MOVIE,
+                     action=Action(type=ActionType.URL, value="test")),
+            ],
+        )])
+        p = FavoritesProvider(cache=cache)
+        await p.setup({"items": ["jellyfin:movie:abc"]})
+        rows = await p.poll()
+        assert len(rows) == 1
+        # Should resolve from continue-watching, not from favorites row
+        assert len(rows[0].items) == 1
+        assert rows[0].items[0].title == "Dune"

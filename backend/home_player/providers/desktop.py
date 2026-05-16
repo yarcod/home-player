@@ -6,10 +6,10 @@ import re
 from pathlib import Path
 
 from home_player.models import Action, ActionType, CardStyle, Item, ItemType, Row
+from home_player.providers import Provider
 
 # XDG field codes: %f, %F, %u, %U, %d, %D, %n, %N, %i, %c, %k, %v, %m
 _XDG_FIELD_CODES = re.compile(r"\s*%[fFuUdDnNickvm]")
-from home_player.providers import Provider
 
 logger = logging.getLogger(__name__)
 

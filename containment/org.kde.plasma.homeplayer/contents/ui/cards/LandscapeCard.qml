@@ -5,6 +5,7 @@ Item {
     id: root
     property var itemData: ({})
     property bool isCurrent: false
+    property color accentColor: Qt.rgba(0.31, 0.66, 0.87, 1)
 
     // 16:9 aspect ratio
     implicitWidth: 320
@@ -134,5 +135,6 @@ Item {
     Components.FocusGlow {
         anchors.fill: card
         active: root.isCurrent
+        glowColor: root.accentColor
     }
 }

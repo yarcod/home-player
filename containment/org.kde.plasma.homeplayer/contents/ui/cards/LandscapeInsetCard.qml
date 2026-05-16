@@ -5,6 +5,7 @@ Item {
     id: root
     property var itemData: ({})
     property bool isCurrent: false
+    property color accentColor: Qt.rgba(0.31, 0.66, 0.87, 1)
 
     // 16:9 with extra width for inset poster
     implicitWidth: 360
@@ -129,6 +130,7 @@ Item {
                 width: parent.width
                 height: 4
                 value: root.itemData.progress || 0
+                barColor: root.accentColor
                 visible: (root.itemData.progress || 0) > 0
             }
         }
@@ -170,5 +172,6 @@ Item {
     Components.FocusGlow {
         anchors.fill: card
         active: root.isCurrent
+        glowColor: root.accentColor
     }
 }

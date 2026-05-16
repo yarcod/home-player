@@ -4,6 +4,7 @@ import "cards" as Cards
 FocusScope {
     id: root
     property var rowData: ({})
+    property color accentColor: Qt.rgba(0.31, 0.66, 0.87, 1)
     property bool isCurrentRow: false
 
     // Expose current card index and item for HomeScreen navigation
@@ -26,7 +27,7 @@ FocusScope {
         anchors.right: parent.right
         anchors.leftMargin: 40
         text: root.rowData.title || ""
-        color: root.isCurrentRow ? Qt.rgba(0.31, 0.66, 0.87, 1) : Qt.rgba(1, 1, 1, 0.6)
+        color: root.isCurrentRow ? root.accentColor : Qt.rgba(1, 1, 1, 0.6)
         font.pixelSize: 20
         font.weight: Font.DemiBold
 
@@ -74,6 +75,7 @@ FocusScope {
             onLoaded: {
                 item.itemData = Qt.binding(function() { return cardItem; });
                 item.isCurrent = Qt.binding(function() { return isCurrentCard && root.isCurrentRow; });
+                item.accentColor = Qt.binding(function() { return root.accentColor; });
             }
         }
 

@@ -3,6 +3,7 @@ import QtQuick 2.15
 FocusScope {
     id: homeScreen
     property string backendUrl: ""
+    property color accentColor: Qt.rgba(0.31, 0.66, 0.87, 1)
 
     // Internal state
     property var rowsData: []
@@ -169,6 +170,7 @@ FocusScope {
             anchors.left: parent.left
             anchors.right: parent.right
             heroItem: homeScreen.heroItem
+            accentColor: homeScreen.accentColor
             isFocused: homeScreen.heroFocused && !focusOverlay.showing && !gpuPicker.showing
 
             onPlayPressed: function(item) { homeScreen.executeAction(item); }
@@ -193,6 +195,7 @@ FocusScope {
             delegate: ContentRow {
                 width: rowsList.width
                 rowData: modelData
+                accentColor: homeScreen.accentColor
                 isCurrentRow: rowsList.currentIndex === index && !homeScreen.heroFocused
 
                 onItemActivated: function(item) { homeScreen.executeAction(item); }
@@ -222,6 +225,7 @@ FocusScope {
         anchors.fill: parent
         z: 100
         item: homeScreen.overlayItem
+        accentColor: homeScreen.accentColor
         sourceItem: homeScreenContent
 
         onCloseRequested: {
@@ -245,6 +249,7 @@ FocusScope {
         id: gpuPicker
         anchors.fill: parent
         z: 101
+        accentColor: homeScreen.accentColor
         item: null
 
         onProfileSelected: function(profile, item) {

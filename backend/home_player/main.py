@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -19,6 +21,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "home-player" / "config.yaml"
+MAX_PROXY_SIZE = 20 * 1024 * 1024  # 20MB
 
 
 class ConnectionManager:
@@ -66,19 +69,22 @@ def create_app(
     cache: RowCache | None = None,
     config: AppConfig | None = None,
     registry: ProviderRegistry | None = None,
+    proxy_client: httpx.AsyncClient | None = None,
 ) -> FastAPI:
     _cache = cache or RowCache()
     _config = config or AppConfig()
     _ws_manager = ConnectionManager()
     _poll_tasks: list[asyncio.Task] = []
+    _last_broadcast_hash: str = ""
 
     # Shared httpx client for proxy requests (connection pooling)
-    _proxy_client: httpx.AsyncClient | None = None
+    _proxy_client: httpx.AsyncClient | None = proxy_client
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         nonlocal _proxy_client
-        _proxy_client = httpx.AsyncClient(timeout=10, follow_redirects=True)
+        if _proxy_client is None:
+            _proxy_client = httpx.AsyncClient(timeout=10, follow_redirects=True)
 
         # Start provider poll loops
         if registry is not None:
@@ -86,11 +92,18 @@ def create_app(
             for provider in registry.all():
                 async def make_notify(prov=provider):
                     async def notify():
+                        nonlocal _last_broadcast_hash
                         rows = _cache.get_all(
                             order=_config.rows.order, hide_empty=True
                         )
+                        rows_data = [r.model_dump() for r in rows]
+                        payload = json.dumps(rows_data, sort_keys=True)
+                        h = hashlib.md5(payload.encode(), usedforsecurity=False).hexdigest()
+                        if h == _last_broadcast_hash:
+                            return  # Nothing changed
+                        _last_broadcast_hash = h
                         await _ws_manager.broadcast(
-                            {"type": "rows_updated", "rows": [r.model_dump() for r in rows]}
+                            {"type": "rows_updated", "rows": rows_data}
                         )
                     return notify
                 callback = await make_notify(provider)
@@ -105,7 +118,9 @@ def create_app(
         await asyncio.gather(*_poll_tasks, return_exceptions=True)
         if registry is not None:
             await registry.teardown_all()
-        await _proxy_client.aclose()
+        if _proxy_client and not proxy_client:
+            # Only close if we created it (not injected for testing)
+            await _proxy_client.aclose()
 
     app = FastAPI(title="Home Player Backend", lifespan=lifespan)
     app.state.cache = _cache
@@ -156,16 +171,25 @@ def create_app(
             headers["X-Emby-Token"] = api_token  # Jellyfin
             headers["X-Api-Key"] = api_token      # Sonarr/Radarr
 
-        upstream = await _proxy_client.get(target, headers=headers)
+        # Stream the response to enforce size limit without buffering entire body
+        async with _proxy_client.stream("GET", target, headers=headers) as upstream:
+            if upstream.status_code != 200:
+                return Response(status_code=upstream.status_code)
 
-        if upstream.status_code != 200:
-            return Response(status_code=upstream.status_code)
+            chunks = []
+            total = 0
+            async for chunk in upstream.aiter_bytes():
+                total += len(chunk)
+                if total > MAX_PROXY_SIZE:
+                    return Response(status_code=502, content=b"Upstream response too large")
+                chunks.append(chunk)
 
-        return Response(
-            content=upstream.content,
-            media_type=upstream.headers.get("content-type", "image/jpeg"),
-            headers={"Cache-Control": "public, max-age=86400"},
-        )
+            content = b"".join(chunks)
+            return Response(
+                content=content,
+                media_type=upstream.headers.get("content-type", "image/jpeg"),
+                headers={"Cache-Control": "public, max-age=86400"},
+            )
 
     return app
 
@@ -194,13 +218,10 @@ def build_app(config_path: Path = DEFAULT_CONFIG_PATH) -> FastAPI:
         if ProviderClass.id in config.providers or ProviderClass.id in always_on:
             registry.register(ProviderClass())
 
-    # Favorites needs the cache reference injected during setup
+    # Favorites needs the cache reference — inject via constructor
     fav_config = config.providers.get("favorites", {})
     if fav_config.get("items"):
-        fav_provider = FavoritesProvider()
-        registry.register(fav_provider)
-        # Inject cache into favorites config so setup() can access it
-        config.providers.setdefault("favorites", {})["_cache"] = cache
+        registry.register(FavoritesProvider(cache=cache))
 
     return create_app(cache=cache, config=config, registry=registry)
 

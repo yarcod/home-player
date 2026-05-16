@@ -13,6 +13,8 @@ Item {
         id: logoImage
         anchors.fill: parent
         source: root.logoUrl || ""
+        sourceSize.width: root.width
+        sourceSize.height: root.height
         fillMode: Image.PreserveAspectFit
         visible: status === Image.Ready
         asynchronous: true

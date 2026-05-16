@@ -40,6 +40,7 @@ class ProviderRegistry:
         return list(self._providers.values())
 
     async def setup_all(self, configs: dict[str, dict]) -> None:
+        failed: list[str] = []
         for provider in self._providers.values():
             config = configs.get(provider.id, {})
             try:
@@ -47,6 +48,10 @@ class ProviderRegistry:
                 logger.info("Provider %s initialized", provider.id)
             except Exception:
                 logger.exception("Failed to initialize provider %s", provider.id)
+                failed.append(provider.id)
+        for pid in failed:
+            self._providers.pop(pid, None)
+            logger.warning("Provider %s removed from registry after setup failure", pid)
 
     async def teardown_all(self) -> None:
         for provider in self._providers.values():

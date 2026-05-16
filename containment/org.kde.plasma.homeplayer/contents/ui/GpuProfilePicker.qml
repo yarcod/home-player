@@ -3,6 +3,7 @@ import QtQuick 2.15
 FocusScope {
     id: root
     property var item: null
+    property color accentColor: Qt.rgba(0.31, 0.66, 0.87, 1)
     property bool showing: false
     property var profiles: ["Q-8C", "Q-12C", "Q-24C"]
 
@@ -79,11 +80,11 @@ FocusScope {
                     radius: 6
                     color: {
                         if (profileList.currentIndex === index) {
-                            return Qt.rgba(0.31, 0.66, 0.87, 0.8);
+                            return Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.8);
                         }
                         var recommended = root.item && root.item.metadata && root.item.metadata.gpu_profile;
                         if (modelData === recommended) {
-                            return Qt.rgba(0.31, 0.66, 0.87, 0.2);
+                            return Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.2);
                         }
                         return Qt.rgba(1, 1, 1, 0.05);
                     }
@@ -105,7 +106,7 @@ FocusScope {
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
                             text: "(recommended)"
-                            color: Qt.rgba(0.31, 0.66, 0.87, 0.8)
+                            color: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.8)
                             font.pixelSize: 11
                             visible: {
                                 var recommended = root.item && root.item.metadata && root.item.metadata.gpu_profile;

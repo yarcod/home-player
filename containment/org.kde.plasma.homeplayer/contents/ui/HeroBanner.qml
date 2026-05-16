@@ -4,6 +4,7 @@ import "../components" as Components
 FocusScope {
     id: root
     property var heroItem: null
+    property color accentColor: Qt.rgba(0.31, 0.66, 0.87, 1)
     property bool isFocused: false
 
     signal playPressed(var item)
@@ -80,6 +81,7 @@ FocusScope {
             width: parent.width * 0.5
             height: 4
             value: (root.heroItem && root.heroItem.progress) ? root.heroItem.progress : 0
+            barColor: root.accentColor
             visible: value > 0
         }
 
@@ -99,7 +101,7 @@ FocusScope {
                 width: playLabel.implicitWidth + 32
                 height: 40
                 radius: 6
-                color: activeFocus ? Qt.rgba(0.31, 0.66, 0.87, 1) : Qt.rgba(1, 1, 1, 0.2)
+                color: activeFocus ? root.accentColor : Qt.rgba(1, 1, 1, 0.2)
                 focus: root.isFocused
                 activeFocusOnTab: true
 
@@ -127,7 +129,7 @@ FocusScope {
                 width: infoLabel.implicitWidth + 32
                 height: 40
                 radius: 6
-                color: activeFocus ? Qt.rgba(0.31, 0.66, 0.87, 1) : Qt.rgba(1, 1, 1, 0.2)
+                color: activeFocus ? root.accentColor : Qt.rgba(1, 1, 1, 0.2)
                 activeFocusOnTab: true
 
                 Text {

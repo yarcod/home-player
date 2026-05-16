@@ -9,9 +9,14 @@ class FavoritesProvider(Provider):
     id = "favorites"
     poll_interval = 5
 
+    def __init__(self, cache: RowCache | None = None):
+        self._cache: RowCache | None = cache
+
     async def setup(self, config: dict) -> None:
         self._item_ids: list[str] = config.get("items", [])
-        self._cache: RowCache = config["_cache"]
+        # Accept cache from constructor (preferred) or config (legacy fallback)
+        if self._cache is None:
+            self._cache = config["_cache"]
 
     async def poll(self) -> list[Row]:
         if not self._item_ids:
@@ -21,6 +26,8 @@ class FavoritesProvider(Provider):
         all_rows = self._cache.get_all()
         item_index: dict[str, Item] = {}
         for row in all_rows:
+            if row.id == "favorites":
+                continue  # Skip our own output to prevent feedback loop
             for item in row.items:
                 item_index[item.id] = item
 

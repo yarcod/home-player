@@ -26,6 +26,7 @@ Item {
     HomeScreen {
         anchors.fill: parent
         backendUrl: root.backendUrl
+        accentColor: root.accentColor
         focus: true
     }
 }
