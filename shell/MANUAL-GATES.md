@@ -52,18 +52,14 @@ The `cargo doc -p ipid-ipc` verification (Task 13's real wiring) is also a gate 
 `ipid-ipc` daemon-client API, then replace the `RealIpidTransport` Err-stub (3 `TODO(ipid-ipc
 integration gate)` markers in `shell/core/src/ipid_real.rs`).
 
-## ⚠️ Cross-plan contract decision required: the moonlight action value
-There is a **format mismatch** that must be reconciled before games can launch:
-- **Backend (Plan B, already on `master`)** — `backend/home_player/providers/gamesync.py` emits the
-  moonlight action `value` as a command-like string: `moonlight stream {vm_host} "{sunshine_app}"`.
-- **Shell dispatch (Plan D, `shell/core/src/bridge/dispatch.rs`)** — parses the value as
-  tab-separated: `{vm_host}\t{sunshine_app}`.
+## ✅ Resolved: the moonlight action value format
+**Decision (owner, 2026-06-24): Option B — the backend emits structured `{vm_host}\t{sunshine_app}`.**
+`backend/home_player/providers/gamesync.py` now emits the moonlight action `value` as
+tab-separated `{vm_host}\t{sunshine_app}`, matching the shell dispatch parser
+(`shell/core/src/bridge/dispatch.rs`, `split_once('\t')`). The web UI passes the value through
+opaquely, so B↔D now agree. T4's real Moonlight launch (still a gate) consumes `(vm_host,
+sunshine_app)` from the parsed value.
 
-These will not interoperate; the web UI passes the value through opaquely, so the contract is
-purely B↔D. Pick one canonical format (the choice depends on how Moonlight/Sunshine is actually
-invoked on the gaming VM):
-- **A** — D's parser adapts to B's `moonlight stream … "…"` command string (no change to merged B).
-- **B** — B's gamesync emits `{vm_host}\t{sunshine_app}` (cleaner; unambiguous; touches `master`).
-- **C** — a normalization step translates B→D format in the action pipeline.
-
-Until resolved, T4's real Moonlight launch (a gate anyway) cannot be validated end to end.
+*Note:* the **test-only** `MockBridge` example in `shell/core/src/bridge/mod.rs` historically
+parsed `|`; the canonical `dispatch()` and the real `DesktopBridge` (T8a) use `\t` — follow
+`dispatch()`.
