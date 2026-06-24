@@ -49,6 +49,15 @@ impl RealIpidTransport {
             "ipid-ipc wiring pending integration".into(),
         ))
     }
+
+    /// Constructor for tests: build a `RealIpidTransport` directly without
+    /// going through the integration gate.
+    #[cfg(test)]
+    fn new_for_test(backend_did: &str) -> Self {
+        Self {
+            backend_did: backend_did.into(),
+        }
+    }
 }
 
 #[async_trait]
@@ -80,6 +89,17 @@ mod tests {
     #[tokio::test]
     async fn connect_returns_err_not_panic() {
         let result = RealIpidTransport::connect("unix:///tmp/ipid.sock", "did:ip:backend").await;
+        assert!(
+            matches!(result, Err(IpidError::Unavailable(ref msg)) if msg.contains("ipid-ipc wiring pending integration")),
+            "expected Unavailable stub error, got: {result:?}"
+        );
+    }
+
+    /// `backend_base_url()` must return Err, not panic — symmetric to `connect_returns_err_not_panic`.
+    #[tokio::test]
+    async fn backend_base_url_returns_err_not_panic() {
+        let transport = RealIpidTransport::new_for_test("did:ip:backend");
+        let result = transport.backend_base_url().await;
         assert!(
             matches!(result, Err(IpidError::Unavailable(ref msg)) if msg.contains("ipid-ipc wiring pending integration")),
             "expected Unavailable stub error, got: {result:?}"
