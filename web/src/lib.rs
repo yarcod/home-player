@@ -1,5 +1,6 @@
 use leptos::*;
 
+pub mod config;
 pub mod model;
 
 #[component]
