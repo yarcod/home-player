@@ -43,8 +43,15 @@ impl FileProfileStore {
         }
         let bytes = serde_json::to_vec_pretty(map)
             .map_err(|e| BridgeError::Failed(format!("profiles encode: {e}")))?;
-        std::fs::write(&self.path, bytes)
-            .map_err(|e| BridgeError::Failed(format!("profiles write: {e}")))
+
+        // Atomic write: write to temp file first, then rename.
+        // This ensures that a crash mid-write leaves either the old complete file
+        // or the new complete file — never a truncated one.
+        let tmp_path = self.path.with_extension("json.tmp");
+        std::fs::write(&tmp_path, bytes)
+            .map_err(|e| BridgeError::Failed(format!("profiles write: {e}")))?;
+        std::fs::rename(&tmp_path, &self.path)
+            .map_err(|e| BridgeError::Failed(format!("profiles rename: {e}")))
     }
 
     #[doc(hidden)]
@@ -121,5 +128,19 @@ mod tests {
         s.set("g1", "Q-8C").unwrap();
         s.set("g1", "Q-12C").unwrap();
         assert_eq!(s.get("g1"), Some("Q-12C".to_string()));
+    }
+
+    #[test]
+    fn corrupt_file_returns_empty_store() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("gpu-profiles.json");
+        // Write invalid JSON to simulate a truncated or corrupted file
+        std::fs::write(&path, b"not valid json {{{").unwrap();
+        let s = FileProfileStore::new(path);
+        // Should gracefully return None for any key, not panic
+        assert_eq!(s.get("anything"), None);
+        // Should not panic when trying to set after reading a corrupt file
+        s.set("g1", "Q-8C").unwrap();
+        assert_eq!(s.get("g1"), Some("Q-8C".to_string()));
     }
 }
