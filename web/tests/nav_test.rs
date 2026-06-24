@@ -18,7 +18,7 @@ fn down_from_hero_enters_first_row() {
 fn up_from_first_row_returns_to_hero() {
     let f = Focus { row: 0, col: 2, on_hero: false };
     let n = move_focus(&grid(), f, Direction::Up);
-    assert!(n.on_hero);
+    assert_eq!((n.on_hero, n.row, n.col), (true, 0, 2));
 }
 
 #[wasm_bindgen_test]
@@ -47,12 +47,15 @@ fn changing_rows_clamps_col_to_new_row_length() {
 fn down_clamps_at_last_row() {
     let f = Focus { row: 2, col: 0, on_hero: false };
     let n = move_focus(&grid(), f, Direction::Down);
-    assert_eq!(n.row, 2);
+    assert_eq!((n.row, n.col), (2, 0));
 }
 
 #[wasm_bindgen_test]
 fn parses_directions() {
     assert_eq!(Direction::from_str("up"), Some(Direction::Up));
+    assert_eq!(Direction::from_str("down"), Some(Direction::Down));
+    assert_eq!(Direction::from_str("left"), Some(Direction::Left));
+    assert_eq!(Direction::from_str("right"), Some(Direction::Right));
     assert_eq!(Direction::from_str("select"), Some(Direction::Select));
     assert_eq!(Direction::from_str("back"), Some(Direction::Back));
     assert_eq!(Direction::from_str("info"), Some(Direction::Info));
@@ -64,4 +67,28 @@ fn info_does_not_move_focus() {
     let f = Focus { row: 1, col: 2, on_hero: false };
     let n = move_focus(&grid(), f, Direction::Info);
     assert_eq!((n.row, n.col, n.on_hero), (1, 2, false));
+}
+
+#[wasm_bindgen_test]
+fn zero_length_row_navigation_does_not_panic() {
+    let grid_with_empty = Grid::new(vec![3, 0, 2]); // row 1 is empty
+
+    // Focus on the zero-length row
+    let f = Focus { row: 1, col: 0, on_hero: false };
+
+    // Test Right on zero-length row: col should clamp to 0 (last_col for empty row)
+    let n = move_focus(&grid_with_empty, f, Direction::Right);
+    assert_eq!((n.row, n.col), (1, 0));
+
+    // Test Left on zero-length row: col should remain 0
+    let n = move_focus(&grid_with_empty, f, Direction::Left);
+    assert_eq!((n.row, n.col), (1, 0));
+
+    // Test Down from zero-length row to next row: col should clamp to max of row 2 (len 2 -> max 1)
+    let n = move_focus(&grid_with_empty, f, Direction::Down);
+    assert_eq!((n.row, n.col), (2, 0));
+
+    // Test Up from zero-length row to previous row: col should clamp to max of row 0 (len 3 -> max 2)
+    let n = move_focus(&grid_with_empty, f, Direction::Up);
+    assert_eq!((n.row, n.col), (0, 0));
 }
