@@ -10,6 +10,18 @@ pub enum ActionType {
     Details,
 }
 
+impl ActionType {
+    pub fn as_value(&self) -> &'static str {
+        match self {
+            ActionType::Url => "url",
+            ActionType::Exec => "exec",
+            ActionType::Dbus => "dbus",
+            ActionType::Moonlight => "moonlight",
+            ActionType::Details => "details",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Action {
     #[serde(rename = "type")]

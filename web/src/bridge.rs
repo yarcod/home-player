@@ -1,0 +1,105 @@
+use crate::config::Capability;
+use crate::model::Action;
+use wasm_bindgen::prelude::*;
+use wasm_bindgen::JsCast;
+use wasm_bindgen_futures::JsFuture;
+
+fn bridge_obj() -> Option<js_sys::Object> {
+    let win = web_sys::window()?;
+    let v = js_sys::Reflect::get(&win, &JsValue::from_str("__HOMEPLAYER_BRIDGE__")).ok()?;
+    if v.is_undefined() || v.is_null() {
+        None
+    } else {
+        v.dyn_into::<js_sys::Object>().ok()
+    }
+}
+
+fn call_fn(obj: &js_sys::Object, name: &str, args: &js_sys::Array) -> Result<JsValue, JsValue> {
+    let f = js_sys::Reflect::get(obj, &JsValue::from_str(name))?;
+    let func: js_sys::Function = f.dyn_into()?;
+    func.apply(obj, args)
+}
+
+/// Capabilities the current host advertises, mapped to the fixed vocabulary.
+/// `Details` is ALWAYS included (universally supported per spec R5; no bridge advertises it).
+pub fn host_capabilities() -> Vec<Capability> {
+    let mut caps = Vec::new();
+    let push = |caps: &mut Vec<Capability>, c: Capability| {
+        if !caps.contains(&c) {
+            caps.push(c);
+        }
+    };
+    if let Some(obj) = bridge_obj() {
+        if let Ok(v) = call_fn(&obj, "capabilities", &js_sys::Array::new()) {
+            for item in js_sys::Array::from(&v).iter() {
+                if let Some(s) = item.as_string() {
+                    if let Some(cap) = Capability::from_str(&s) {
+                        push(&mut caps, cap);
+                    }
+                }
+            }
+        }
+    }
+    // Every client can always play_video and open details, even with no bridge.
+    push(&mut caps, Capability::PlayVideo);
+    push(&mut caps, Capability::Details);
+    caps
+}
+
+fn action_to_js(action: &Action) -> JsValue {
+    let obj = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&obj, &"type".into(), &action.action_type.as_value().into());
+    let _ = js_sys::Reflect::set(&obj, &"value".into(), &action.value.as_str().into());
+    obj.into()
+}
+
+/// Dispatch a NON-video action to the native shell.
+pub async fn launch(action: &Action) -> Result<(), String> {
+    let obj = bridge_obj().ok_or_else(|| "no bridge".to_string())?;
+    let args = js_sys::Array::of1(&action_to_js(action));
+    let res = call_fn(&obj, "launch", &args).map_err(|e| format!("{:?}", e))?;
+    let promise: js_sys::Promise = res.dyn_into().map_err(|_| "launch did not return a Promise".to_string())?;
+    JsFuture::from(promise).await.map(|_| ()).map_err(|e| format!("{:?}", e))
+}
+
+/// Open the native GPU profile picker; returns the chosen profile id or None.
+pub async fn pick_gpu_profile(game_id: &str) -> Option<String> {
+    let obj = bridge_obj()?;
+    let args = js_sys::Array::of1(&JsValue::from_str(game_id));
+    let res = call_fn(&obj, "pickGpuProfile", &args).ok()?;
+    let promise: js_sys::Promise = res.dyn_into().ok()?;
+    let val = JsFuture::from(promise).await.ok()?;
+    val.as_string()
+}
+
+/// If no host installed a bridge, install a browser-only stub advertising only play_video.
+pub fn install_browser_stub_if_absent() {
+    if bridge_obj().is_some() {
+        return;
+    }
+    let win = match web_sys::window() {
+        Some(w) => w,
+        None => return,
+    };
+    let stub = js_sys::Object::new();
+
+    let caps_fn = Closure::<dyn Fn() -> js_sys::Array>::new(|| {
+        js_sys::Array::of1(&JsValue::from_str("play_video"))
+    });
+    let _ = js_sys::Reflect::set(&stub, &"capabilities".into(), caps_fn.as_ref());
+    caps_fn.forget();
+
+    let launch_fn = Closure::<dyn Fn(JsValue) -> js_sys::Promise>::new(|_action: JsValue| {
+        js_sys::Promise::reject(&JsValue::from_str("unsupported in browser"))
+    });
+    let _ = js_sys::Reflect::set(&stub, &"launch".into(), launch_fn.as_ref());
+    launch_fn.forget();
+
+    let pick_fn = Closure::<dyn Fn(JsValue) -> js_sys::Promise>::new(|_game: JsValue| {
+        js_sys::Promise::resolve(&JsValue::NULL)
+    });
+    let _ = js_sys::Reflect::set(&stub, &"pickGpuProfile".into(), pick_fn.as_ref());
+    pick_fn.forget();
+
+    let _ = js_sys::Reflect::set(&win, &"__HOMEPLAYER_BRIDGE__".into(), &stub);
+}
