@@ -1,0 +1,464 @@
+use home_player_web::components::hero::HeroBanner;
+use home_player_web::components::row::ContentRow;
+use home_player_web::model::{Action, ActionType, CardStyle, Item, ItemType, Row};
+use leptos::Callback;
+use wasm_bindgen::JsCast;
+use wasm_bindgen_test::*;
+
+wasm_bindgen_test_configure!(run_in_browser);
+
+// ─── helpers ────────────────────────────────────────────────────────────────
+
+fn mount_container() -> web_sys::HtmlElement {
+    let doc = web_sys::window().unwrap().document().unwrap();
+    let container = doc
+        .create_element("div")
+        .unwrap()
+        .dyn_into::<web_sys::HtmlElement>()
+        .unwrap();
+    doc.body().unwrap().append_child(&container).unwrap();
+    container
+}
+
+fn remove_container(container: &web_sys::HtmlElement) {
+    let doc = web_sys::window().unwrap().document().unwrap();
+    doc.body().unwrap().remove_child(container).unwrap();
+}
+
+fn make_item(id: &str, title: &str) -> Item {
+    Item {
+        id: id.into(),
+        title: title.into(),
+        subtitle: None,
+        item_type: ItemType::Episode,
+        image_url: Some("/proxy/j/Backdrop".into()),
+        poster_url: Some("/proxy/j/Primary".into()),
+        logo_url: None,
+        progress: None,
+        metadata: serde_json::Value::Null,
+        action: Action { action_type: ActionType::Url, value: "u".into() },
+    }
+}
+
+fn make_row(n_items: usize) -> Row {
+    let items = (0..n_items)
+        .map(|i| make_item(&format!("item-{i}"), &format!("Item {i}")))
+        .collect();
+    Row {
+        id: "row-1".into(),
+        title: "Test Row".into(),
+        card_style: CardStyle::Landscape,
+        priority: 10,
+        items,
+    }
+}
+
+// ─── ContentRow DOM tests ────────────────────────────────────────────────────
+
+/// ContentRow renders the row title as an h2 element.
+#[wasm_bindgen_test]
+fn dom_content_row_renders_title() {
+    let container = mount_container();
+    let row = make_row(2);
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <ContentRow row base="http://base".to_string() active=false focused_col=0 />
+        }
+    });
+
+    let h2 = container
+        .query_selector("h2.row-title")
+        .unwrap()
+        .expect("h2.row-title must be present");
+
+    assert_eq!(h2.text_content().unwrap_or_default(), "Test Row");
+
+    remove_container(&container);
+}
+
+/// ContentRow renders N cards for N items.
+#[wasm_bindgen_test]
+fn dom_content_row_renders_correct_card_count() {
+    let container = mount_container();
+    let row = make_row(3);
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <ContentRow row base="http://base".to_string() active=false focused_col=0 />
+        }
+    });
+
+    let row_track = container
+        .query_selector(".row-track")
+        .unwrap()
+        .expect(".row-track must be present");
+
+    // Each landscape card renders a [data-testid="card-landscape"] div
+    let cards = row_track
+        .query_selector_all("[data-testid='card-landscape']")
+        .unwrap();
+    assert_eq!(cards.length(), 3, "expected 3 cards for a row with 3 items");
+
+    remove_container(&container);
+}
+
+/// When active=true, the row title has the "active" class.
+#[wasm_bindgen_test]
+fn dom_content_row_active_title_class() {
+    let container = mount_container();
+    let row = make_row(1);
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <ContentRow row base="http://base".to_string() active=true focused_col=0 />
+        }
+    });
+
+    let h2 = container
+        .query_selector("h2.row-title")
+        .unwrap()
+        .expect("h2.row-title must be present");
+
+    let cls = h2.get_attribute("class").unwrap_or_default();
+    assert!(
+        cls.split_whitespace().any(|c| c == "active"),
+        "expected 'active' in class list when active=true, got: {cls:?}"
+    );
+
+    remove_container(&container);
+}
+
+/// When active=false, the row title does NOT have the "active" class.
+#[wasm_bindgen_test]
+fn dom_content_row_inactive_title_class() {
+    let container = mount_container();
+    let row = make_row(1);
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <ContentRow row base="http://base".to_string() active=false focused_col=0 />
+        }
+    });
+
+    let h2 = container
+        .query_selector("h2.row-title")
+        .unwrap()
+        .expect("h2.row-title must be present");
+
+    let cls = h2.get_attribute("class").unwrap_or_default();
+    assert!(
+        !cls.split_whitespace().any(|c| c == "active"),
+        "expected 'active' to be absent when active=false, got: {cls:?}"
+    );
+
+    remove_container(&container);
+}
+
+/// When active=true and focused_col=1, the second card has the "focused" class.
+#[wasm_bindgen_test]
+fn dom_content_row_focused_card_highlighted() {
+    let container = mount_container();
+    let row = make_row(3);
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <ContentRow row base="http://base".to_string() active=true focused_col=1 />
+        }
+    });
+
+    let cards = container
+        .query_selector_all("[data-testid='card-landscape']")
+        .unwrap();
+
+    assert_eq!(cards.length(), 3);
+
+    // card at index 1 should have "focused"
+    let card1 = cards.get(1).unwrap().dyn_into::<web_sys::Element>().unwrap();
+    let cls = card1.get_attribute("class").unwrap_or_default();
+    assert!(
+        cls.split_whitespace().any(|c| c == "focused"),
+        "expected card[1] to have 'focused' class, got: {cls:?}"
+    );
+
+    // card at index 0 should NOT have "focused"
+    let card0 = cards.get(0).unwrap().dyn_into::<web_sys::Element>().unwrap();
+    let cls0 = card0.get_attribute("class").unwrap_or_default();
+    assert!(
+        !cls0.split_whitespace().any(|c| c == "focused"),
+        "expected card[0] to NOT have 'focused' class, got: {cls0:?}"
+    );
+
+    remove_container(&container);
+}
+
+/// When active=false, no card has the "focused" class even if focused_col=0.
+#[wasm_bindgen_test]
+fn dom_content_row_inactive_no_focused_card() {
+    let container = mount_container();
+    let row = make_row(2);
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <ContentRow row base="http://base".to_string() active=false focused_col=0 />
+        }
+    });
+
+    let cards = container
+        .query_selector_all("[data-testid='card-landscape']")
+        .unwrap();
+
+    for i in 0..cards.length() {
+        let card = cards.get(i).unwrap().dyn_into::<web_sys::Element>().unwrap();
+        let cls = card.get_attribute("class").unwrap_or_default();
+        assert!(
+            !cls.split_whitespace().any(|c| c == "focused"),
+            "expected no 'focused' class on card[{i}] when active=false, got: {cls:?}"
+        );
+    }
+
+    remove_container(&container);
+}
+
+// ─── HeroBanner DOM tests ────────────────────────────────────────────────────
+
+fn hero_item() -> Item {
+    make_item("hero-1", "The Movie")
+}
+
+fn hero_item_with_subtitle() -> Item {
+    Item {
+        subtitle: Some("Season 2 • Episode 3".into()),
+        ..hero_item()
+    }
+}
+
+fn hero_item_with_logo() -> Item {
+    Item {
+        logo_url: Some("/proxy/j/Logo".into()),
+        ..hero_item()
+    }
+}
+
+fn hero_item_with_progress(p: f64) -> Item {
+    Item {
+        progress: Some(p),
+        ..hero_item()
+    }
+}
+
+/// HeroBanner renders a [data-testid="hero"] header element.
+#[wasm_bindgen_test]
+fn dom_hero_banner_renders_root() {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <HeroBanner item=hero_item() base="http://base".to_string() focused=false
+                on_details=Callback::new(|_| {}) />
+        }
+    });
+
+    let hero = container
+        .query_selector("[data-testid='hero']")
+        .unwrap()
+        .expect("[data-testid='hero'] must be present");
+
+    let tag = hero.tag_name().to_lowercase();
+    assert_eq!(tag, "header", "hero root must be a <header>");
+
+    remove_container(&container);
+}
+
+/// Without logo_url, HeroBanner renders the item title as an h1.
+#[wasm_bindgen_test]
+fn dom_hero_banner_title_fallback() {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <HeroBanner item=hero_item() base="http://base".to_string() focused=false
+                on_details=Callback::new(|_| {}) />
+        }
+    });
+
+    let h1 = container
+        .query_selector("h1.hero-title")
+        .unwrap()
+        .expect("h1.hero-title must be present when no logo_url");
+
+    assert_eq!(h1.text_content().unwrap_or_default(), "The Movie");
+
+    remove_container(&container);
+}
+
+/// With logo_url, HeroBanner renders an img.hero-logo (no h1.hero-title).
+#[wasm_bindgen_test]
+fn dom_hero_banner_logo_image() {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <HeroBanner item=hero_item_with_logo() base="http://base".to_string() focused=false
+                on_details=Callback::new(|_| {}) />
+        }
+    });
+
+    let logo = container
+        .query_selector("img.hero-logo")
+        .unwrap()
+        .expect("img.hero-logo must be present when logo_url is set");
+
+    let src = logo.get_attribute("src").expect("img.hero-logo must have src");
+    assert_eq!(src, "http://base/proxy/j/Logo");
+
+    // No title h1 should be rendered
+    let h1 = container.query_selector("h1.hero-title").unwrap();
+    assert!(h1.is_none(), "h1.hero-title must not be present when logo_url is set");
+
+    remove_container(&container);
+}
+
+/// HeroBanner renders the Play button by default (no progress).
+#[wasm_bindgen_test]
+fn dom_hero_banner_play_button() {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <HeroBanner item=hero_item() base="http://base".to_string() focused=false
+                on_details=Callback::new(|_| {}) />
+        }
+    });
+
+    let btn = container
+        .query_selector("[data-testid='hero-play']")
+        .unwrap()
+        .expect("[data-testid='hero-play'] must be present");
+
+    assert_eq!(btn.text_content().unwrap_or_default(), "Play");
+
+    remove_container(&container);
+}
+
+/// HeroBanner renders "Resume" when progress > 0.
+#[wasm_bindgen_test]
+fn dom_hero_banner_resume_button_when_progress() {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <HeroBanner item=hero_item_with_progress(0.4) base="http://base".to_string() focused=false
+                on_details=Callback::new(|_| {}) />
+        }
+    });
+
+    let btn = container
+        .query_selector("[data-testid='hero-play']")
+        .unwrap()
+        .expect("[data-testid='hero-play'] must be present");
+
+    assert_eq!(btn.text_content().unwrap_or_default(), "Resume");
+
+    remove_container(&container);
+}
+
+/// HeroBanner renders the Details button.
+#[wasm_bindgen_test]
+fn dom_hero_banner_details_button() {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <HeroBanner item=hero_item() base="http://base".to_string() focused=false
+                on_details=Callback::new(|_| {}) />
+        }
+    });
+
+    let btn = container
+        .query_selector("[data-testid='hero-details']")
+        .unwrap()
+        .expect("[data-testid='hero-details'] must be present");
+
+    assert_eq!(btn.text_content().unwrap_or_default(), "Details");
+
+    remove_container(&container);
+}
+
+/// HeroBanner renders the progress bar when progress is Some(p).
+#[wasm_bindgen_test]
+fn dom_hero_banner_progress_bar() {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <HeroBanner item=hero_item_with_progress(0.75) base="http://base".to_string() focused=false
+                on_details=Callback::new(|_| {}) />
+        }
+    });
+
+    let fill = container
+        .query_selector(".hero-progress-fill")
+        .unwrap()
+        .expect(".hero-progress-fill must be present when progress is Some");
+
+    let style = fill.get_attribute("style").expect(".hero-progress-fill must have a style attribute");
+    assert_eq!(style, "width:75%");
+
+    remove_container(&container);
+}
+
+/// HeroBanner has "focused" class when focused=true.
+#[wasm_bindgen_test]
+fn dom_hero_banner_focused_class() {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <HeroBanner item=hero_item() base="http://base".to_string() focused=true
+                on_details=Callback::new(|_| {}) />
+        }
+    });
+
+    let hero = container
+        .query_selector("[data-testid='hero']")
+        .unwrap()
+        .expect("[data-testid='hero'] must be present");
+
+    let cls = hero.get_attribute("class").unwrap_or_default();
+    assert!(
+        cls.split_whitespace().any(|c| c == "focused"),
+        "expected 'focused' in class when focused=true, got: {cls:?}"
+    );
+
+    remove_container(&container);
+}
+
+/// HeroBanner renders subtitle when present.
+#[wasm_bindgen_test]
+fn dom_hero_banner_subtitle_rendered() {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <HeroBanner item=hero_item_with_subtitle() base="http://base".to_string() focused=false
+                on_details=Callback::new(|_| {}) />
+        }
+    });
+
+    let subtitle = container
+        .query_selector("p.hero-subtitle")
+        .unwrap()
+        .expect("p.hero-subtitle must be present when subtitle is set");
+
+    assert_eq!(subtitle.text_content().unwrap_or_default(), "Season 2 • Episode 3");
+
+    remove_container(&container);
+}
+
+/// HeroBanner backdrop img src is resolved correctly.
+#[wasm_bindgen_test]
+fn dom_hero_banner_backdrop_src() {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <HeroBanner item=hero_item() base="http://base".to_string() focused=false
+                on_details=Callback::new(|_| {}) />
+        }
+    });
+
+    let img = container
+        .query_selector("img.hero-art")
+        .unwrap()
+        .expect("img.hero-art must be present when image_url is set");
+
+    let src = img.get_attribute("src").expect("img.hero-art must have src");
+    assert_eq!(src, "http://base/proxy/j/Backdrop");
+
+    remove_container(&container);
+}
