@@ -27,7 +27,10 @@ fn ignores_unknown_dir() {
 
 #[wasm_bindgen_test]
 fn maps_keyboard_keys() {
+    assert_eq!(key_to_direction("ArrowUp"), Some(Direction::Up));
     assert_eq!(key_to_direction("ArrowDown"), Some(Direction::Down));
+    assert_eq!(key_to_direction("ArrowLeft"), Some(Direction::Left));
+    assert_eq!(key_to_direction("ArrowRight"), Some(Direction::Right));
     assert_eq!(key_to_direction("Enter"), Some(Direction::Select));
     assert_eq!(key_to_direction("Escape"), Some(Direction::Back));
     assert_eq!(key_to_direction("Backspace"), Some(Direction::Back));
