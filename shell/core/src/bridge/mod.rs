@@ -1,4 +1,5 @@
 pub mod action;
+pub mod dispatch;
 
 pub use action::{Action, CAPABILITIES};
 
@@ -17,6 +18,12 @@ pub trait Bridge: Send + Sync {
     fn capabilities(&self) -> Vec<String>;
     fn launch(&self, action: Action) -> Result<(), BridgeError>;
     fn pick_gpu_profile(&self, game_id: &str) -> Result<Option<String>, BridgeError>;
+}
+
+/// Per-game GPU profile persistence, behind a trait so dispatch is testable.
+pub trait ProfileStore: Send + Sync {
+    fn get(&self, game_id: &str) -> Option<String>;
+    fn set(&self, game_id: &str, profile: &str) -> Result<(), BridgeError>;
 }
 
 /// All OS-touching launch operations, behind a trait so dispatch is testable.
