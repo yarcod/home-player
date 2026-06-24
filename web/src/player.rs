@@ -1,5 +1,6 @@
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlVideoElement;
+use js_sys::Reflect;
 
 /// True if the URL points at an HLS playlist.
 pub fn is_hls(url: &str) -> bool {
@@ -25,6 +26,14 @@ extern "C" {
     fn attach_media(this: &Hls, video: &HtmlVideoElement);
 }
 
+/// Check if the Hls global object is available.
+fn hls_global_present() -> bool {
+    match Reflect::get(&web_sys::window().unwrap(), &"Hls".into()) {
+        Ok(hls_obj) => !hls_obj.is_undefined() && !hls_obj.is_null(),
+        Err(_) => false,
+    }
+}
+
 /// Attach a media source to a <video>. HLS via hls.js where needed; direct otherwise.
 pub fn attach_source(video: &HtmlVideoElement, url: &str) {
     if is_hls(url) {
@@ -33,7 +42,8 @@ pub fn attach_source(video: &HtmlVideoElement, url: &str) {
             video.set_src(url);
             return;
         }
-        if Hls::is_supported() {
+        // Only attempt hls.js if the Hls global is present and supported.
+        if hls_global_present() && Hls::is_supported() {
             let hls = Hls::new();
             hls.load_source(url);
             hls.attach_media(video);
