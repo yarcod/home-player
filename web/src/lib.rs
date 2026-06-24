@@ -5,6 +5,7 @@ pub mod bridge;
 pub mod config;
 pub mod dispatch;
 pub mod hero;
+pub mod input;
 pub mod live;
 pub mod model;
 pub mod nav;
