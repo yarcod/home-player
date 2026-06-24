@@ -40,6 +40,8 @@ fn empty_metadata_yields_no_lines() {
 use home_player_web::components::overlay::DetailOverlay;
 use leptos::Callback;
 use wasm_bindgen::JsCast;
+use std::rc::Rc;
+use std::cell::Cell;
 
 fn mount_container() -> web_sys::HtmlElement {
     let doc = web_sys::window().unwrap().document().unwrap();
@@ -235,6 +237,76 @@ fn dom_overlay_renders_metadata_lines() {
     let text = meta_list.text_content().unwrap_or_default();
     assert!(text.contains("2023"), "metadata must contain year '2023', got: {text:?}");
     assert!(text.contains("120 min"), "metadata must contain '120 min', got: {text:?}");
+
+    remove_container(&container);
+}
+
+/// DetailOverlay fires on_close callback when Close button is clicked.
+#[wasm_bindgen_test]
+fn callback_on_close_fires() {
+    let container = mount_container();
+    let item = make_item("Test Movie");
+    let close_fired = Rc::new(Cell::new(false));
+    let close_fired_clone = close_fired.clone();
+
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <DetailOverlay item base="http://base".to_string()
+                on_close=Callback::new(move |_| { close_fired_clone.set(true); })
+                on_play=Callback::new(|_| {}) />
+        }
+    });
+
+    let close_btn = container
+        .query_selector("[data-testid='overlay-close']")
+        .unwrap()
+        .expect("[data-testid='overlay-close'] must be present");
+
+    let html_elem = close_btn
+        .dyn_into::<web_sys::HtmlElement>()
+        .expect("close button must be an HtmlElement");
+
+    html_elem.click();
+
+    assert!(
+        close_fired.get(),
+        "on_close callback must fire when Close button is clicked"
+    );
+
+    remove_container(&container);
+}
+
+/// DetailOverlay fires on_play callback when Play button is clicked.
+#[wasm_bindgen_test]
+fn callback_on_play_fires() {
+    let container = mount_container();
+    let item = make_item("Test Movie");
+    let play_fired = Rc::new(Cell::new(false));
+    let play_fired_clone = play_fired.clone();
+
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <DetailOverlay item base="http://base".to_string()
+                on_close=Callback::new(|_| {})
+                on_play=Callback::new(move |_| { play_fired_clone.set(true); }) />
+        }
+    });
+
+    let play_btn = container
+        .query_selector("[data-testid='overlay-play']")
+        .unwrap()
+        .expect("[data-testid='overlay-play'] must be present");
+
+    let html_elem = play_btn
+        .dyn_into::<web_sys::HtmlElement>()
+        .expect("play button must be an HtmlElement");
+
+    html_elem.click();
+
+    assert!(
+        play_fired.get(),
+        "on_play callback must fire when Play button is clicked"
+    );
 
     remove_container(&container);
 }
