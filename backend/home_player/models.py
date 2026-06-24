@@ -9,6 +9,8 @@ class ActionType(StrEnum):
     URL = "url"
     EXEC = "exec"
     DBUS = "dbus"
+    MOONLIGHT = "moonlight"
+    DETAILS = "details"
 
 
 class ItemType(StrEnum):
@@ -28,6 +30,24 @@ class CardStyle(StrEnum):
 class Action(BaseModel):
     type: ActionType
     value: str
+
+
+class Capability(StrEnum):
+    PLAY_VIDEO = "play_video"
+    EXEC = "exec"
+    DBUS = "dbus"
+    MOONLIGHT = "moonlight"
+    DETAILS = "details"
+
+    @classmethod
+    def all(cls) -> set[str]:
+        return {c.value for c in cls}
+
+
+class ActionCandidate(BaseModel):
+    type: ActionType
+    value: str
+    requires: Capability
 
 
 class Item(BaseModel):

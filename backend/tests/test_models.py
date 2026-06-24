@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from home_player.models import Action, ActionType, CardStyle, Item, ItemType, Row
+from home_player.models import Action, ActionType, CardStyle, Item, ItemType, Row, ActionCandidate, Capability
 
 
 class TestAction:
@@ -92,3 +92,46 @@ class TestRow:
     def test_empty_row(self):
         row = Row(id="empty", title="Empty", card_style=CardStyle.POSTER, priority=99, items=[])
         assert len(row.items) == 0
+
+
+class TestCapability:
+    def test_vocabulary_exact(self):
+        assert Capability.PLAY_VIDEO == "play_video"
+        assert Capability.EXEC == "exec"
+        assert Capability.DBUS == "dbus"
+        assert Capability.MOONLIGHT == "moonlight"
+        assert Capability.DETAILS == "details"
+
+    def test_all_returns_full_set(self):
+        assert Capability.all() == {
+            "play_video", "exec", "dbus", "moonlight", "details"
+        }
+
+
+class TestActionCandidate:
+    def test_url_candidate_requires_play_video(self):
+        c = ActionCandidate(
+            type=ActionType.URL,
+            value="https://jf/stream.m3u8",
+            requires=Capability.PLAY_VIDEO,
+        )
+        assert c.type == ActionType.URL
+        assert c.requires == "play_video"
+
+    def test_moonlight_candidate(self):
+        c = ActionCandidate(
+            type=ActionType.MOONLIGHT,
+            value="moonlight stream gaming Elden Ring",
+            requires=Capability.MOONLIGHT,
+        )
+        assert c.type == "moonlight"
+        assert c.requires == "moonlight"
+
+    def test_details_candidate(self):
+        c = ActionCandidate(
+            type=ActionType.DETAILS,
+            value="jellyfin:movie:abc",
+            requires=Capability.DETAILS,
+        )
+        assert c.type == "details"
+        assert c.requires == "details"
