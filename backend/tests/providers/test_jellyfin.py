@@ -134,3 +134,24 @@ class TestJellyfinProvider:
             assert movie_row.card_style == CardStyle.POSTER
             ep_row = next(r for r in rows if r.id == "recently-added-episodes")
             assert ep_row.card_style == CardStyle.LANDSCAPE
+
+
+def test_map_item_has_real_stream_url_then_details():
+    from home_player.providers.jellyfin import JellyfinProvider
+    from home_player.models import Capability
+    p = JellyfinProvider()
+    p._user_id = "u"
+    p._token = "secret"
+    raw = {"Id": "abc", "Type": "Movie", "Name": "Dune", "ImageTags": {"Primary": "t"}}
+    item = p._map_item(raw)
+    reqs = [c.requires for c in item.actions]
+    assert reqs == [Capability.PLAY_VIDEO, Capability.DETAILS]
+    url_c, details_c = item.actions
+    assert url_c.type == "url"
+    assert url_c.value.startswith("/stream/jellyfin/Videos/abc/stream")
+    assert "static=true" in url_c.value
+    assert "api_key=secret" in url_c.value
+    assert "jellyfin://" not in url_c.value
+    assert details_c.type == "details"
+    assert details_c.value == "jellyfin:movie:abc"
+    assert item.action.type == "url"

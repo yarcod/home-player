@@ -4,7 +4,7 @@ import logging
 
 import httpx
 
-from home_player.models import Action, ActionType, CardStyle, Item, ItemType, Row
+from home_player.models import Action, ActionCandidate, ActionType, Capability, CardStyle, Item, ItemType, Row
 from home_player.providers import Provider
 
 logger = logging.getLogger(__name__)
@@ -168,8 +168,17 @@ class JellyfinProvider(Provider):
         if year:
             metadata["year"] = year
 
+        full_id = f"jellyfin:{item_type}:{item_id}"
+        stream_url = (
+            f"/stream/jellyfin/Videos/{item_id}/stream"
+            f"?static=true&mediaSourceId={item_id}&api_key={self._token}"
+        )
+        actions = [
+            ActionCandidate(type=ActionType.URL, value=stream_url, requires=Capability.PLAY_VIDEO),
+            ActionCandidate(type=ActionType.DETAILS, value=full_id, requires=Capability.DETAILS),
+        ]
         return Item(
-            id=f"jellyfin:{item_type}:{item_id}",
+            id=full_id,
             title=title,
             subtitle=subtitle,
             type=ItemType(item_type) if item_type in ("episode", "movie") else ItemType.MOVIE,
@@ -178,5 +187,6 @@ class JellyfinProvider(Provider):
             logo_url=logo_url,
             progress=progress,
             metadata=metadata,
-            action=Action(type=ActionType.URL, value=f"jellyfin://play/{item_id}"),
+            actions=actions,
+            action=Action(type=ActionType.URL, value=stream_url),
         )
