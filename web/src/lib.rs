@@ -1,0 +1,10 @@
+use leptos::*;
+
+#[component]
+pub fn App() -> impl IntoView {
+    view! {
+        <main id="home-player-root" data-testid="root">
+            <h1 class="boot">"Home Player"</h1>
+        </main>
+    }
+}

@@ -1,0 +1,9 @@
+:root {
+  --bg: #000000;
+  --accent: #3daee9;
+  --text: #ffffff;
+  --text-dim: rgba(255, 255, 255, 0.6);
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--text); font-family: system-ui, sans-serif; }
+.boot { padding: 2rem; }
