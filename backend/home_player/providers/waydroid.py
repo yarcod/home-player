@@ -4,7 +4,7 @@ import configparser
 import logging
 from pathlib import Path
 
-from home_player.models import Action, ActionType, CardStyle, Item, ItemType, Row
+from home_player.models import Action, ActionCandidate, ActionType, Capability, CardStyle, Item, ItemType, Row
 from home_player.providers import Provider
 
 logger = logging.getLogger(__name__)
@@ -63,10 +63,16 @@ class WaydroidProvider(Provider):
         exec_cmd = entry.get("Exec", "")
         icon = entry.get("Icon")
 
+        full_id = f"waydroid:{path.stem}"
+        actions = [
+            ActionCandidate(type=ActionType.EXEC, value=exec_cmd, requires=Capability.EXEC),
+            ActionCandidate(type=ActionType.DETAILS, value=full_id, requires=Capability.DETAILS),
+        ]
         return Item(
-            id=f"waydroid:{path.stem}",
+            id=full_id,
             title=name,
             type=ItemType.APP,
             poster_url=icon,
+            actions=actions,
             action=Action(type=ActionType.EXEC, value=exec_cmd),
         )

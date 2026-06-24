@@ -41,3 +41,13 @@ class TestWaydroidProvider:
         await p.setup({"enabled": False})
         rows = await p.poll()
         assert rows == []
+
+    async def test_waydroid_app_has_exec_then_details_candidate(self, provider):
+        from home_player.models import Capability
+        rows = await provider.poll()
+        item = rows[0].items[0]
+        reqs = [c.requires for c in item.actions]
+        assert reqs == [Capability.EXEC, Capability.DETAILS]
+        assert item.actions[0].type == "exec"
+        assert item.actions[1].type == "details"
+        assert item.actions[1].value == item.id
