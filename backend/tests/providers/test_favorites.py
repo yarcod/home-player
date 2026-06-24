@@ -1,7 +1,7 @@
 import pytest
 
 from home_player.cache import RowCache
-from home_player.models import Action, ActionType, CardStyle, Item, ItemType, Row
+from home_player.models import Action, ActionCandidate, ActionType, CardStyle, Capability, Item, ItemType, Row
 from home_player.providers.favorites import FavoritesProvider
 
 
@@ -89,3 +89,23 @@ class TestFavoritesProvider:
         # Should resolve from continue-watching, not from favorites row
         assert len(rows[0].items) == 1
         assert rows[0].items[0].title == "Dune"
+
+
+async def test_favorite_preserves_action_candidates():
+    cache = RowCache()
+    cache.update("games", [Row(
+        id="games", title="Games", card_style=CardStyle.LANDSCAPE_INSET, priority=50,
+        items=[Item(
+            id="gamesync:steam-1", title="Elden Ring", type=ItemType.GAME,
+            action=Action(type=ActionType.MOONLIGHT, value="m"),
+            actions=[
+                ActionCandidate(type=ActionType.MOONLIGHT, value="m", requires=Capability.MOONLIGHT),
+                ActionCandidate(type=ActionType.DETAILS, value="gamesync:steam-1", requires=Capability.DETAILS),
+            ],
+        )],
+    )])
+    p = FavoritesProvider(cache=cache)
+    await p.setup({"items": ["gamesync:steam-1"]})
+    rows = await p.poll()
+    fav = rows[0].items[0]
+    assert [c.requires for c in fav.actions] == [Capability.MOONLIGHT, Capability.DETAILS]
