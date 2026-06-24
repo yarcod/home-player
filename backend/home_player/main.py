@@ -9,8 +9,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import httpx
-from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import Response
+from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import Response, StreamingResponse
 
 from home_player.cache import RowCache
 from home_player.capabilities import parse_client_capabilities
@@ -77,10 +77,24 @@ def create_app(
     _config = config or AppConfig()
     _ws_manager = ConnectionManager()
     _poll_tasks: list[asyncio.Task] = []
-    _last_broadcast_hash: str = ""
 
     # Shared httpx client for proxy requests (connection pooling)
     _proxy_client: httpx.AsyncClient | None = proxy_client
+
+    # Mutable container to avoid nonlocal scoping issues across closures.
+    _last_broadcast_hash = {"value": ""}
+
+    async def broadcast_rows() -> None:
+        # Hash the unresolved cache snapshot only to suppress no-op broadcasts.
+        rows = _cache.get_all(order=_config.rows.order, hide_empty=True)
+        snapshot = json.dumps([r.model_dump() for r in rows], sort_keys=True)
+        h = hashlib.md5(snapshot.encode(), usedforsecurity=False).hexdigest()
+        if h == _last_broadcast_hash["value"]:
+            return
+        _last_broadcast_hash["value"] = h
+        # Lightweight refetch signal: clients re-fetch GET /rows with their own
+        # X-Client-Capabilities header so resolution is always per-client-correct.
+        await _ws_manager.broadcast({"type": "rows_updated"})
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -92,24 +106,9 @@ def create_app(
         if registry is not None:
             await registry.setup_all(_config.providers)
             for provider in registry.all():
-                async def make_notify(prov=provider):
-                    async def notify():
-                        nonlocal _last_broadcast_hash
-                        rows = _cache.get_all(
-                            order=_config.rows.order, hide_empty=True
-                        )
-                        rows_data = [r.model_dump() for r in rows]
-                        payload = json.dumps(rows_data, sort_keys=True)
-                        h = hashlib.md5(payload.encode(), usedforsecurity=False).hexdigest()
-                        if h == _last_broadcast_hash:
-                            return  # Nothing changed
-                        _last_broadcast_hash = h
-                        await _ws_manager.broadcast(
-                            {"type": "rows_updated", "rows": rows_data}
-                        )
-                    return notify
-                callback = await make_notify(provider)
-                task = asyncio.create_task(poll_provider(provider, _cache, callback))
+                task = asyncio.create_task(
+                    poll_provider(provider, _cache, broadcast_rows)
+                )
                 _poll_tasks.append(task)
 
         yield
@@ -129,6 +128,7 @@ def create_app(
     app.state.config = _config
     app.state.ws_manager = _ws_manager
     app.state.registry = registry
+    app.state.broadcast_rows = broadcast_rows
 
     @app.get("/health")
     async def health():
@@ -203,6 +203,51 @@ def create_app(
                 )
         except httpx.HTTPError:
             return Response(status_code=502, content=b"Upstream unavailable")
+
+    @app.get("/stream/{provider_id}/{path:path}")
+    async def stream_media(provider_id: str, path: str, request: Request):
+        # SSRF protection: reject path traversal (same as /proxy).
+        if ".." in path.split("/"):
+            raise HTTPException(status_code=400, detail="Invalid path")
+
+        provider_config = _config.providers.get(provider_id, {})
+        base_url = provider_config.get("url")
+        if not base_url:
+            raise HTTPException(status_code=404, detail=f"No URL for provider {provider_id}")
+
+        target = f"{base_url}/{path}"
+        headers: dict[str, str] = {}
+        api_token = provider_config.get("api_token")
+        if api_token:
+            headers["X-Emby-Token"] = api_token  # Jellyfin
+            headers["X-Api-Key"] = api_token      # Sonarr/Radarr
+        # Forward the Range header so the client can seek / fetch partial content.
+        range_header = request.headers.get("range")
+        if range_header:
+            headers["Range"] = range_header
+
+        # Open the upstream stream first so we can read its status + headers
+        # (notably 206 + Content-Range), then stream the body without buffering.
+        cm = _proxy_client.stream("GET", target, headers=headers)
+        upstream = await cm.__aenter__()
+        passthrough = {}
+        for h in ("content-range", "accept-ranges", "content-length"):
+            if h in upstream.headers:
+                passthrough[h] = upstream.headers[h]
+
+        async def body():
+            try:
+                async for chunk in upstream.aiter_bytes():
+                    yield chunk
+            finally:
+                await cm.__aexit__(None, None, None)
+
+        return StreamingResponse(
+            body(),
+            status_code=upstream.status_code,  # 206 for range, 200 for full
+            media_type=upstream.headers.get("content-type", "application/octet-stream"),
+            headers=passthrough,
+        )
 
     return app
 
