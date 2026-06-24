@@ -15,6 +15,7 @@ from fastapi.responses import Response, StreamingResponse
 from home_player.cache import RowCache
 from home_player.capabilities import parse_client_capabilities
 from home_player.config import AppConfig, load_config
+from home_player.identity import read_caller_identity
 from home_player.resolve import resolve_rows
 
 if TYPE_CHECKING:
@@ -133,6 +134,10 @@ def create_app(
     @app.get("/health")
     async def health():
         return {"status": "ok"}
+
+    @app.get("/whoami")
+    async def whoami(x_ipid_identity: str | None = Header(default=None)):
+        return {"identity": read_caller_identity(x_ipid_identity)}
 
     _ITEM_EXCLUDE = {"items": {"__all__": {"actions"}}}
 
