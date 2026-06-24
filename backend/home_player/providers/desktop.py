@@ -5,7 +5,7 @@ import logging
 import re
 from pathlib import Path
 
-from home_player.models import Action, ActionType, CardStyle, Item, ItemType, Row
+from home_player.models import Action, ActionCandidate, ActionType, Capability, CardStyle, Item, ItemType, Row
 from home_player.providers import Provider
 
 # XDG field codes: %f, %F, %u, %U, %d, %D, %n, %N, %i, %c, %k, %v, %m
@@ -78,10 +78,16 @@ class DesktopProvider(Provider):
         if "X-WayDroid-App" in categories:
             return None
 
+        full_id = f"desktop:{app_id}"
+        actions = [
+            ActionCandidate(type=ActionType.EXEC, value=exec_cmd, requires=Capability.EXEC),
+            ActionCandidate(type=ActionType.DETAILS, value=full_id, requires=Capability.DETAILS),
+        ]
         return Item(
-            id=f"desktop:{app_id}",
+            id=full_id,
             title=name,
             type=ItemType.APP,
             poster_url=f"icon://{icon}" if icon else None,
+            actions=actions,
             action=Action(type=ActionType.EXEC, value=exec_cmd),
         )
