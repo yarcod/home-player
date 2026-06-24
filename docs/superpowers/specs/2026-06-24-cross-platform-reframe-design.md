@@ -189,3 +189,47 @@ home-player/
 ## Decisions confirmed by reviewer
 
 - **Web framework: Leptos.** Confirmed 2026-06-24. (Dioxus was the alternative.)
+
+## Reconciliation amendments (2026-06-24)
+
+A cross-plan consistency review of the five implementation plans surfaced collisions and gaps. These amendments are now **authoritative** and override anything in the original sections or the plans that conflicts. (Items marked ⚠️ are sound defaults chosen during reconciliation, pending owner confirmation.)
+
+### R1 — Plan A is a throwaway spike, off the canonical paths
+Plan A (walking skeleton) must NOT create or edit the canonical files owned by B/C/D. It builds its minimal slice under a dedicated `spike/` directory (`spike/web-min/`, `spike/shell-min/`) and makes **no** changes to `backend/home_player/capabilities.py` or the real request handlers — any backend capability gate it needs is a clearly-marked temporary inline block, reverted at the end. A ends by recording its findings (esp. the WebKitGTK HW-decode result) into the spec/risk notes; its `spike/` artifacts are disposable and are deleted before C/D land. The canonical `web/`, `shell/`, and backend changes are owned by B/C/D/E only.
+
+### R2 — Canonical Rust Bridge trait (owned by Plan D)
+Plan D defines, in `shell/src-tauri/src/bridge.rs`, the single Rust bridge contract that E implements:
+```rust
+#[derive(serde::Deserialize)]
+pub struct Action { #[serde(rename = "type")] pub r#type: String, pub value: String }
+pub enum BridgeError { Unsupported(String), Failed(String) }
+pub trait Bridge: Send + Sync {
+    fn capabilities(&self) -> Vec<String>;
+    fn launch(&self, action: Action) -> Result<(), BridgeError>;
+    fn pick_gpu_profile(&self, game_id: &str) -> Result<Option<String>, BridgeError>;
+}
+pub fn select_bridge() -> Box<dyn Bridge>;   // cfg-selects Desktop vs Android
+```
+D's `DesktopBridge` and E's `AndroidBridge` both `impl Bridge`. The Tauri command layer and the injected `window.__HOMEPLAYER_BRIDGE__` call through `dyn Bridge`. The JSON field name is `type` everywhere (`r#type` in Rust).
+
+### R3 — Single IPID seam (owned by Plan D), one crate
+Plan D defines once, in `shell/src-tauri/src/ipid.rs`: `pub trait IpidTransport` (resolves the backend base URL / provides the connection) and `pub enum IpidError`. Exactly **one** real implementation, `RealIpidTransport` (`ipid_real.rs`), wraps a **single** IPID crate — `ipid-ipc` (the gRPC daemon client). D drops `ipid_node`/`DirectController`. The real method calls are confirmed at integration via an explicit task step (`cargo doc -p ipid-ipc` to verify the `DaemonController`/client surface) — flagged as an integration-verification step, not a silent placeholder.
+
+### R4 — ⚠️ Video transport: a streaming media endpoint (Plan B)
+The image `/proxy/{provider}/{path}` (buffered, 20 MB-capped) is for images only. Plan B adds a separate streaming endpoint `GET /stream/{provider_id}/{path}` that does a **range-aware streaming passthrough** (forwards `Range` request headers and upstream `Content-Range`/`Accept-Ranges`, no size cap, streamed not buffered) with the provider's auth headers. All `play_video` action values are real HTTP(S) URLs routed through `/stream/...`. *Default rationale:* keeps playback inside the IPID identity boundary rather than exposing Jellyfin directly. ⚠️ Confirm streaming-through-backend vs direct-to-Jellyfin.
+
+### R5 — Action vocabulary gains `details`; `play_video` values must be real video URLs
+Capability/vocabulary becomes: `play_video`, `exec`, `dbus`, `moonlight`, **`details`**. `details` is **universally supported** — the backend treats every client as having it (it just opens the in-UI detail overlay; no native capability required). Provider action assignments:
+- **Jellyfin media** → `[{type:"url", value:"<real /stream URL>", requires:"play_video"}, {type:"details", value:"<item-id>", requires:"details"}]`.
+- **Sonarr/Radarr upcoming, and any non-streamable/browse-only item** → `[{type:"details", value:"<item-id>", requires:"details"}]` (no `play_video` candidate; they were never playable).
+- **GameSync** → `[{type:"moonlight", ...}, {type:"details", ...}]` (no fake `play_video` fallback unless/until a real game-stream HTTP endpoint exists).
+An item always resolves to at least `details`, so nothing silently vanishes. The web UI dispatch: `url`→play in `<video>`; `details`→open detail overlay; `exec|dbus|moonlight`→`bridge.launch(action)`.
+
+### R6 — WebSocket is a refetch signal, not a payload (Plans B + C)
+`/ws` broadcasts a lightweight signal `{type:"rows_updated"}` (no row payload). On receipt the web UI **re-fetches `GET /rows` with its own `X-Client-Capabilities` header**, guaranteeing per-client-correct resolution on live updates. This removes the dead-card-over-WS gap and simplifies the broadcast (no per-connection resolution needed).
+
+### R7 — Detail-overlay open trigger; input vocabulary gains `info`
+The shared input event `dir` vocabulary becomes: `up`, `down`, `left`, `right`, `select`, `back`, **`info`**. The web UI opens the detail overlay for the focused item on `info` (and the hero "Details" button's `on:click`). Shells (D/E) forward an info affordance (gamepad Y / CEC equivalent) as `dir:"info"`.
+
+### R8 — Dependency graph (authoritative)
+`A` is an independent throwaway spike (blocks nothing). `B` is the backend foundation (no sibling deps). `C` depends on `B`. `D` depends on `B` and `C`. `E` depends on `B`, `C`, and `D`. Plan D's earlier "depends on Plan A for the backend action model" is wrong — that is **Plan B**.
