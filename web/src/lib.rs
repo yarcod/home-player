@@ -2,6 +2,7 @@ use leptos::*;
 
 pub mod api;
 pub mod bridge;
+pub mod components;
 pub mod config;
 pub mod dispatch;
 pub mod hero;
