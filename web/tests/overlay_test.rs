@@ -1,0 +1,240 @@
+use home_player_web::components::overlay::metadata_lines;
+use home_player_web::model::{Action, ActionType, Item, ItemType};
+use wasm_bindgen_test::*;
+
+wasm_bindgen_test_configure!(run_in_browser);
+
+fn item_with(meta: serde_json::Value) -> Item {
+    Item {
+        id: "i".into(), title: "T".into(), subtitle: None, item_type: ItemType::Movie,
+        image_url: None, poster_url: None, logo_url: None, progress: None,
+        metadata: meta,
+        action: Action { action_type: ActionType::Url, value: "u".into() },
+    }
+}
+
+#[wasm_bindgen_test]
+fn formats_year_and_runtime() {
+    let it = item_with(serde_json::json!({"year": 2025, "runtime_minutes": 52}));
+    let lines = metadata_lines(&it);
+    assert!(lines.contains(&"2025".to_string()));
+    assert!(lines.contains(&"52 min".to_string()));
+}
+
+#[wasm_bindgen_test]
+fn formats_status_and_air_date() {
+    let it = item_with(serde_json::json!({"status": "downloaded", "air_date": "2025-03-15"}));
+    let lines = metadata_lines(&it);
+    assert!(lines.contains(&"downloaded".to_string()));
+    assert!(lines.contains(&"2025-03-15".to_string()));
+}
+
+#[wasm_bindgen_test]
+fn empty_metadata_yields_no_lines() {
+    let it = item_with(serde_json::Value::Null);
+    assert!(metadata_lines(&it).is_empty());
+}
+
+// ─── DetailOverlay DOM tests ────────────────────────────────────────────────
+
+use home_player_web::components::overlay::DetailOverlay;
+use leptos::Callback;
+use wasm_bindgen::JsCast;
+
+fn mount_container() -> web_sys::HtmlElement {
+    let doc = web_sys::window().unwrap().document().unwrap();
+    let container = doc
+        .create_element("div")
+        .unwrap()
+        .dyn_into::<web_sys::HtmlElement>()
+        .unwrap();
+    doc.body().unwrap().append_child(&container).unwrap();
+    container
+}
+
+fn remove_container(container: &web_sys::HtmlElement) {
+    let doc = web_sys::window().unwrap().document().unwrap();
+    doc.body().unwrap().remove_child(container).unwrap();
+}
+
+fn make_item(title: &str) -> Item {
+    Item {
+        id: "i1".into(),
+        title: title.into(),
+        subtitle: None,
+        item_type: ItemType::Movie,
+        image_url: Some("/proxy/j/Backdrop".into()),
+        poster_url: None,
+        logo_url: None,
+        progress: None,
+        metadata: serde_json::Value::Null,
+        action: Action { action_type: ActionType::Url, value: "u".into() },
+    }
+}
+
+/// DetailOverlay renders the overlay scrim with data-testid="detail-overlay".
+#[wasm_bindgen_test]
+fn dom_overlay_renders_root() {
+    let container = mount_container();
+    let item = make_item("Test Movie");
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <DetailOverlay item base="http://base".to_string()
+                on_close=Callback::new(|_| {}) on_play=Callback::new(|_| {}) />
+        }
+    });
+
+    let overlay = container
+        .query_selector("[data-testid='detail-overlay']")
+        .unwrap()
+        .expect("[data-testid='detail-overlay'] must be present");
+
+    let cls = overlay.get_attribute("class").unwrap_or_default();
+    assert!(
+        cls.split_whitespace().any(|c| c == "overlay-scrim"),
+        "overlay root must have class 'overlay-scrim', got: {cls:?}"
+    );
+
+    remove_container(&container);
+}
+
+/// DetailOverlay renders the item title as an h1.overlay-title.
+#[wasm_bindgen_test]
+fn dom_overlay_renders_title() {
+    let container = mount_container();
+    let item = make_item("Test Movie");
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <DetailOverlay item base="http://base".to_string()
+                on_close=Callback::new(|_| {}) on_play=Callback::new(|_| {}) />
+        }
+    });
+
+    let h1 = container
+        .query_selector("h1.overlay-title")
+        .unwrap()
+        .expect("h1.overlay-title must be present");
+
+    assert_eq!(h1.text_content().unwrap_or_default(), "Test Movie");
+
+    remove_container(&container);
+}
+
+/// DetailOverlay renders subtitle when present.
+#[wasm_bindgen_test]
+fn dom_overlay_renders_subtitle() {
+    let container = mount_container();
+    let item = Item {
+        subtitle: Some("Season 1 • Episode 2".into()),
+        ..make_item("Show Title")
+    };
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <DetailOverlay item base="http://base".to_string()
+                on_close=Callback::new(|_| {}) on_play=Callback::new(|_| {}) />
+        }
+    });
+
+    let sub = container
+        .query_selector("p.overlay-subtitle")
+        .unwrap()
+        .expect("p.overlay-subtitle must be present when subtitle is set");
+
+    assert_eq!(sub.text_content().unwrap_or_default(), "Season 1 • Episode 2");
+
+    remove_container(&container);
+}
+
+/// DetailOverlay renders the Play button.
+#[wasm_bindgen_test]
+fn dom_overlay_renders_play_button() {
+    let container = mount_container();
+    let item = make_item("Test Movie");
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <DetailOverlay item base="http://base".to_string()
+                on_close=Callback::new(|_| {}) on_play=Callback::new(|_| {}) />
+        }
+    });
+
+    let btn = container
+        .query_selector("[data-testid='overlay-play']")
+        .unwrap()
+        .expect("[data-testid='overlay-play'] must be present");
+
+    assert_eq!(btn.text_content().unwrap_or_default(), "Play");
+
+    remove_container(&container);
+}
+
+/// DetailOverlay renders the Close button.
+#[wasm_bindgen_test]
+fn dom_overlay_renders_close_button() {
+    let container = mount_container();
+    let item = make_item("Test Movie");
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <DetailOverlay item base="http://base".to_string()
+                on_close=Callback::new(|_| {}) on_play=Callback::new(|_| {}) />
+        }
+    });
+
+    let btn = container
+        .query_selector("[data-testid='overlay-close']")
+        .unwrap()
+        .expect("[data-testid='overlay-close'] must be present");
+
+    assert_eq!(btn.text_content().unwrap_or_default(), "Close");
+
+    remove_container(&container);
+}
+
+/// DetailOverlay resolves and renders the backdrop art with correct src.
+#[wasm_bindgen_test]
+fn dom_overlay_backdrop_src() {
+    let container = mount_container();
+    let item = make_item("Test Movie");
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <DetailOverlay item base="http://base".to_string()
+                on_close=Callback::new(|_| {}) on_play=Callback::new(|_| {}) />
+        }
+    });
+
+    let img = container
+        .query_selector("img.overlay-art")
+        .unwrap()
+        .expect("img.overlay-art must be present when image_url is set");
+
+    let src = img.get_attribute("src").expect("img.overlay-art must have src");
+    assert_eq!(src, "http://base/proxy/j/Backdrop");
+
+    remove_container(&container);
+}
+
+/// DetailOverlay renders metadata lines for year and runtime.
+#[wasm_bindgen_test]
+fn dom_overlay_renders_metadata_lines() {
+    let container = mount_container();
+    let item = Item {
+        metadata: serde_json::json!({"year": 2023, "runtime_minutes": 120}),
+        ..make_item("Test Movie")
+    };
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <DetailOverlay item base="http://base".to_string()
+                on_close=Callback::new(|_| {}) on_play=Callback::new(|_| {}) />
+        }
+    });
+
+    let meta_list = container
+        .query_selector("ul.overlay-meta")
+        .unwrap()
+        .expect("ul.overlay-meta must be present");
+
+    let text = meta_list.text_content().unwrap_or_default();
+    assert!(text.contains("2023"), "metadata must contain year '2023', got: {text:?}");
+    assert!(text.contains("120 min"), "metadata must contain '120 min', got: {text:?}");
+
+    remove_container(&container);
+}

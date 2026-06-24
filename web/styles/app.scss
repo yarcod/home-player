@@ -43,3 +43,14 @@ body { background: var(--bg); color: var(--text); font-family: system-ui, sans-s
             background: rgba(255,255,255,.15); color: var(--text); cursor: pointer; }
 .hero-btn.primary { background: var(--accent); color: #000; }
 .hero.focused .hero-btn.primary { box-shadow: 0 0 0 3px #fff; }
+
+.overlay-scrim { position: fixed; inset: 0; background: rgba(0,0,0,.6);
+                 backdrop-filter: blur(18px); display: flex; align-items: center; justify-content: center; z-index: 10; }
+.overlay-panel { position: relative; width: 70vw; max-width: 1000px; border-radius: 14px;
+                 overflow: hidden; background: rgba(20,20,20,.7); }
+.overlay-art { width: 100%; height: 40vh; object-fit: cover; }
+.overlay-body { padding: 1.5rem 2rem 2rem; }
+.overlay-title { margin: 0; }
+.overlay-subtitle { color: var(--text-dim); }
+.overlay-meta { list-style: none; padding: 0; display: flex; gap: 1rem; color: var(--text-dim); }
+.overlay-actions { margin-top: 1.2rem; display: flex; gap: .8rem; }
