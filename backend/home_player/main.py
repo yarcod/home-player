@@ -291,4 +291,6 @@ def build_app(config_path: Path = DEFAULT_CONFIG_PATH) -> FastAPI:
 def cli():
     import uvicorn
     app = build_app()
-    uvicorn.run(app, host=app.state.config.backend.host, port=app.state.config.backend.port)
+    cfg = app.state.config.backend
+    logger.info("Binding Home Player backend to %s", cfg.bind_summary())
+    uvicorn.run(app, host=cfg.host, port=cfg.port)

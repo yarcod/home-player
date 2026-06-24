@@ -50,8 +50,14 @@ def _resolve_secrets_recursive(obj):
 
 
 class BackendConfig(BaseModel):
+    # Bind to loopback by default. For remote/IPID reach, set host to the
+    # IPID-provided interface address (never 0.0.0.0 by default; the operator
+    # or IPID chooses the interface explicitly). See backend/docs/bind-interface.md.
     host: str = "127.0.0.1"
     port: int = 9600
+
+    def bind_summary(self) -> str:
+        return f"{self.host}:{self.port}"
 
 
 class RowsConfig(BaseModel):
