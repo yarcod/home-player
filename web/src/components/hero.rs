@@ -19,7 +19,7 @@ pub fn HeroBanner(item: Item, base: String, focused: bool, on_details: Callback<
                     None => view! { <h1 class="hero-title">{item.title.clone()}</h1> }.into_view(),
                 }}
                 {item.subtitle.clone().map(|s| view! { <p class="hero-subtitle">{s}</p> })}
-                {progress.map(|p| {
+                {progress.filter(|p| *p > 0.0).map(|p| {
                     let pct = format!("{}%", (p * 100.0).round());
                     view! { <div class="hero-progress"><div class="hero-progress-fill" style=format!("width:{pct}") /></div> }
                 })}

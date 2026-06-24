@@ -92,9 +92,9 @@ fn dom_content_row_renders_correct_card_count() {
         .unwrap()
         .expect(".row-track must be present");
 
-    // Each landscape card renders a [data-testid="card-landscape"] div
+    // Each card renders a [data-testid^="card-"] div (landscape, landscape-inset, or poster)
     let cards = row_track
-        .query_selector_all("[data-testid='card-landscape']")
+        .query_selector_all("[data-testid^='card-']")
         .unwrap();
     assert_eq!(cards.length(), 3, "expected 3 cards for a row with 3 items");
 
@@ -373,7 +373,7 @@ fn dom_hero_banner_details_button() {
     remove_container(&container);
 }
 
-/// HeroBanner renders the progress bar when progress is Some(p).
+/// HeroBanner renders the progress bar when progress is Some(p) with p > 0.0.
 #[wasm_bindgen_test]
 fn dom_hero_banner_progress_bar() {
     let container = mount_container();
@@ -387,10 +387,32 @@ fn dom_hero_banner_progress_bar() {
     let fill = container
         .query_selector(".hero-progress-fill")
         .unwrap()
-        .expect(".hero-progress-fill must be present when progress is Some");
+        .expect(".hero-progress-fill must be present when progress is Some with p > 0.0");
 
     let style = fill.get_attribute("style").expect(".hero-progress-fill must have a style attribute");
     assert_eq!(style, "width:75%");
+
+    remove_container(&container);
+}
+
+/// HeroBanner does NOT render the progress bar when progress is Some(0.0).
+#[wasm_bindgen_test]
+fn dom_hero_banner_no_progress_bar_at_zero() {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <HeroBanner item=hero_item_with_progress(0.0) base="http://base".to_string() focused=false
+                on_details=Callback::new(|_| {}) />
+        }
+    });
+
+    let fill = container
+        .query_selector(".hero-progress-fill")
+        .unwrap();
+    assert!(
+        fill.is_none(),
+        "expected no .hero-progress-fill when progress is Some(0.0)"
+    );
 
     remove_container(&container);
 }
