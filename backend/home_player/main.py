@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
 
 from home_player.cache import RowCache
@@ -125,6 +126,17 @@ def create_app(
             await _proxy_client.aclose()
 
     app = FastAPI(title="Home Player Backend", lifespan=lifespan)
+
+    # Allow the browser-served web UI (Plan C, a different localhost port under
+    # `trunk serve`, or a packaged PWA) to read the API cross-origin. QML never
+    # needed this; a browser enforces same-origin. The backend binds locally and
+    # trusts the IPID identity boundary, so permitting loopback origins is safe.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origin_regex=r"^(https?://(127\.0\.0\.1|localhost)(:\d+)?|tauri://localhost|https://tauri\.localhost)$",
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
     app.state.cache = _cache
     app.state.config = _config
     app.state.ws_manager = _ws_manager
