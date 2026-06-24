@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 from unittest.mock import MagicMock
+import httpx
 
 from httpx import ASGITransport, AsyncClient
 
@@ -98,3 +99,25 @@ class TestStream:
         async with await _client(app) as client:
             resp = await client.get("/stream/nope/x.mp4")
         assert resp.status_code == 404
+
+    async def test_upstream_connection_failure_returns_502(self):
+        captured = {}
+        config = AppConfig(providers={
+            "jellyfin": {"url": "http://jellyfin.local:8096", "api_token": "secret"},
+        })
+        mock_client = MagicMock()
+
+        @asynccontextmanager
+        async def mock_stream_error(method, url, headers=None, **kwargs):
+            captured["method"] = method
+            captured["url"] = url
+            raise httpx.ConnectError("Connection refused")
+            yield  # Never reached but needed for async context manager signature
+
+        mock_client.stream = mock_stream_error
+        app = create_app(config=config, proxy_client=mock_client)
+
+        async with await _client(app) as client:
+            resp = await client.get("/stream/jellyfin/Videos/abc/stream.mp4")
+        assert resp.status_code == 502
+        assert resp.content == b"Upstream unavailable"

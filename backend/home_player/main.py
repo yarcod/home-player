@@ -228,8 +228,12 @@ def create_app(
 
         # Open the upstream stream first so we can read its status + headers
         # (notably 206 + Content-Range), then stream the body without buffering.
-        cm = _proxy_client.stream("GET", target, headers=headers)
-        upstream = await cm.__aenter__()
+        try:
+            cm = _proxy_client.stream("GET", target, headers=headers)
+            upstream = await cm.__aenter__()
+        except httpx.HTTPError:
+            return Response(status_code=502, content=b"Upstream unavailable")
+
         passthrough = {}
         for h in ("content-range", "accept-ranges", "content-length"):
             if h in upstream.headers:
