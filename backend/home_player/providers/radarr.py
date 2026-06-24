@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
-from home_player.models import Action, ActionType, CardStyle, Item, ItemType, Row
+from home_player.models import Action, ActionCandidate, ActionType, Capability, CardStyle, Item, ItemType, Row
 from home_player.providers import Provider
 
 
@@ -54,8 +54,9 @@ class RadarrProvider(Provider):
                 movie.get("digitalRelease") or movie.get("physicalRelease") or ""
             )[:10]
 
+            full_id = f"radarr:movie:{movie['id']}"
             items.append(Item(
-                id=f"radarr:movie:{movie['id']}",
+                id=full_id,
                 title=movie.get("title", "Unknown"),
                 subtitle=release_date if release_date else None,
                 type=ItemType.UPCOMING,
@@ -65,7 +66,8 @@ class RadarrProvider(Provider):
                     "year": movie.get("year"),
                     "status": "downloaded" if movie.get("hasFile") else "pending",
                 },
-                action=Action(type=ActionType.URL, value=f"radarr://movie/{movie['id']}"),
+                actions=[ActionCandidate(type=ActionType.DETAILS, value=full_id, requires=Capability.DETAILS)],
+                action=Action(type=ActionType.DETAILS, value=full_id),
             ))
 
         if not items:
