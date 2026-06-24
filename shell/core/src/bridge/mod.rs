@@ -1,5 +1,6 @@
 pub mod action;
 pub mod dispatch;
+pub mod profiles;
 
 pub use action::{Action, CAPABILITIES};
 
