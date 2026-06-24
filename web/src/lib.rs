@@ -3,6 +3,7 @@ use leptos::*;
 pub mod bridge;
 pub mod config;
 pub mod model;
+pub mod nav;
 
 #[component]
 pub fn App() -> impl IntoView {
