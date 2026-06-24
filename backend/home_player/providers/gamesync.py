@@ -40,7 +40,7 @@ class GameSyncProvider(Provider):
                 candidates = [
                     ActionCandidate(
                         type=ActionType.MOONLIGHT,
-                        value=f"moonlight stream {vm_host} \"{sunshine_app}\"",
+                        value=f"{vm_host}\t{sunshine_app}",
                         requires=Capability.MOONLIGHT,
                     ),
                     details_candidate,

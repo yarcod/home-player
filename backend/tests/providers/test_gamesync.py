@@ -49,7 +49,9 @@ class TestGameSyncProvider:
             rows = await provider.poll()
             elden = next(i for i in rows[0].items if "Elden" in i.title)
             assert elden.actions[0].type == _AT.MOONLIGHT
-            assert "moonlight" in elden.actions[0].value
+            assert elden.actions[0].value == "gaming-01\tElden Ring"
+            assert "\t" in elden.actions[0].value
+            assert "moonlight" not in elden.actions[0].value
 
     async def test_uninstalled_game_state_is_not_installed(self, provider):
         with patch.object(provider, "_get", new_callable=AsyncMock, return_value=GAMES_RESPONSE):
@@ -71,7 +73,9 @@ class TestGameSyncProvider:
             reqs = [c.requires for c in elden.actions]
             assert reqs == [Capability.MOONLIGHT, Capability.DETAILS]
             assert elden.actions[0].type == "moonlight"
-            assert "moonlight" in elden.actions[0].value
+            assert elden.actions[0].value == "gaming-01\tElden Ring"
+            assert "\t" in elden.actions[0].value
+            assert "moonlight" not in elden.actions[0].value
             assert elden.actions[1].type == "details"
             assert elden.actions[1].value == elden.id
             assert Capability.PLAY_VIDEO not in reqs
