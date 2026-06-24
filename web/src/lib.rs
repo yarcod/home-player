@@ -1,5 +1,7 @@
 use leptos::*;
 
+pub mod model;
+
 #[component]
 pub fn App() -> impl IntoView {
     view! {
