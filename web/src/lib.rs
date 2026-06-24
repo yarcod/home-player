@@ -7,6 +7,7 @@ pub mod hero;
 pub mod live;
 pub mod model;
 pub mod nav;
+pub mod player;
 
 #[component]
 pub fn App() -> impl IntoView {
