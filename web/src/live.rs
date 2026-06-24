@@ -5,6 +5,7 @@ use futures::StreamExt;
 use gloo_net::websocket::{futures::WebSocket, Message};
 use gloo_timers::future::TimeoutFuture;
 use wasm_bindgen_futures::spawn_local;
+use web_sys::console;
 
 pub fn ws_url(base: &str) -> String {
     let trimmed = base.trim_end_matches('/');
@@ -48,9 +49,13 @@ where
                     }
                 }
                 // WS closed: fall through to polling.
+                console::warn_1(&"home-player: WebSocket closed, falling back to polling".into());
                 poll_loop(base, caps, on_rows).await;
             }
-            Err(_) => poll_loop(base, caps, on_rows).await,
+            Err(_) => {
+                console::warn_1(&"home-player: WebSocket unavailable, falling back to polling".into());
+                poll_loop(base, caps, on_rows).await;
+            }
         }
     });
 }

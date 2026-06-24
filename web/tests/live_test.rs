@@ -23,3 +23,9 @@ fn recognizes_rows_updated_signal() {
 fn ignores_other_message_types() {
     assert!(!is_refetch_signal(r#"{"type":"ping"}"#));
 }
+
+#[wasm_bindgen_test]
+fn handles_malformed_input() {
+    // Malformed JSON should return false, not panic (panic-freedom on invalid input).
+    assert!(!is_refetch_signal("not json at all"));
+}
