@@ -76,8 +76,10 @@ class TestRowsCapabilities:
         resp = await client.get(
             "/rows/games", headers={"X-Client-Capabilities": "play_video"}
         )
-        ids = [i["id"] for i in resp.json()["items"]]
+        data = resp.json()
+        ids = [i["id"] for i in data["items"]]
         assert ids == ["g:stream"]
+        assert data["items"][0]["action"] == {"type": "url", "value": "u"}
 
     async def test_row_by_id_emptied_returns_404(self, client):
         # capabilities that match nothing in a single-exec-item row -> row hidden
@@ -95,3 +97,9 @@ class TestRowsCapabilities:
         async with AsyncClient(transport=transport, base_url="http://test") as cl:
             resp = await cl.get("/rows/apps", headers={"X-Client-Capabilities": "play_video"})
         assert resp.status_code == 404
+        assert resp.json()["detail"] == "Row not found"
+
+    async def test_row_by_id_never_contains_candidate_list(self, client):
+        resp = await client.get("/rows/games", headers={"X-Client-Capabilities": "play_video"})
+        item = resp.json()["items"][0]
+        assert "actions" not in item
