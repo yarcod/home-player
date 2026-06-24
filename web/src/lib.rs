@@ -129,8 +129,20 @@ pub fn App() -> impl IntoView {
                     {hero_item.map(|hi| {
                         // Spec R7: hero "Details" button opens the detail overlay.
                         let hi_for_details = hi.clone();
+                        let hi_for_play = hi.clone();
                         view! {
                             <HeroBanner item=hi base=base.clone() focused=f.on_hero
+                                on_play=Callback::new(move |_| {
+                                    let action = hi_for_play.action.clone();
+                                    spawn_local(async move {
+                                        match dispatch(&action).await {
+                                            Ok(DispatchOutcome::Play(url)) => playing.set(Some(url)),
+                                            Ok(DispatchOutcome::Details(_)) => { /* already in overlay */ }
+                                            Ok(DispatchOutcome::Launched) => {}
+                                            Err(e) => leptos::logging::error!("dispatch error: {e}"),
+                                        }
+                                    });
+                                })
                                 on_details=Callback::new(move |_| overlay.set(Some(hi_for_details.clone()))) />
                         }
                     })}
@@ -150,10 +162,18 @@ pub fn App() -> impl IntoView {
                         on_close=Callback::new(move |_| overlay.set(None))
                         on_play=Callback::new(move |_| {
                             if let Some(it) = overlay.get_untracked() {
-                                if let crate::model::ActionType::Url = it.action.action_type {
-                                    playing.set(Some(it.action.value.clone()));
-                                    overlay.set(None);
-                                }
+                                let action = it.action.clone();
+                                spawn_local(async move {
+                                    match dispatch(&action).await {
+                                        Ok(DispatchOutcome::Play(url)) => {
+                                            playing.set(Some(url));
+                                            overlay.set(None);
+                                        }
+                                        Ok(DispatchOutcome::Details(_)) => { /* already in overlay */ }
+                                        Ok(DispatchOutcome::Launched) => {}
+                                        Err(e) => leptos::logging::error!("dispatch error: {e}"),
+                                    }
+                                });
                             }
                         })
                     />

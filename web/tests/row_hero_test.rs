@@ -2,6 +2,8 @@ use home_player_web::components::hero::HeroBanner;
 use home_player_web::components::row::ContentRow;
 use home_player_web::model::{Action, ActionType, CardStyle, Item, ItemType, Row};
 use leptos::Callback;
+use std::cell::Cell;
+use std::rc::Rc;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::*;
 
@@ -248,7 +250,7 @@ fn dom_hero_banner_renders_root() {
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <HeroBanner item=hero_item() base="http://base".to_string() focused=false
-                on_details=Callback::new(|_| {}) />
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {}) />
         }
     });
 
@@ -270,7 +272,7 @@ fn dom_hero_banner_title_fallback() {
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <HeroBanner item=hero_item() base="http://base".to_string() focused=false
-                on_details=Callback::new(|_| {}) />
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {}) />
         }
     });
 
@@ -291,7 +293,7 @@ fn dom_hero_banner_logo_image() {
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <HeroBanner item=hero_item_with_logo() base="http://base".to_string() focused=false
-                on_details=Callback::new(|_| {}) />
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {}) />
         }
     });
 
@@ -317,7 +319,7 @@ fn dom_hero_banner_play_button() {
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <HeroBanner item=hero_item() base="http://base".to_string() focused=false
-                on_details=Callback::new(|_| {}) />
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {}) />
         }
     });
 
@@ -338,7 +340,7 @@ fn dom_hero_banner_resume_button_when_progress() {
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <HeroBanner item=hero_item_with_progress(0.4) base="http://base".to_string() focused=false
-                on_details=Callback::new(|_| {}) />
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {}) />
         }
     });
 
@@ -359,7 +361,7 @@ fn dom_hero_banner_details_button() {
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <HeroBanner item=hero_item() base="http://base".to_string() focused=false
-                on_details=Callback::new(|_| {}) />
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {}) />
         }
     });
 
@@ -380,7 +382,7 @@ fn dom_hero_banner_progress_bar() {
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <HeroBanner item=hero_item_with_progress(0.75) base="http://base".to_string() focused=false
-                on_details=Callback::new(|_| {}) />
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {}) />
         }
     });
 
@@ -402,7 +404,7 @@ fn dom_hero_banner_no_progress_bar_at_zero() {
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <HeroBanner item=hero_item_with_progress(0.0) base="http://base".to_string() focused=false
-                on_details=Callback::new(|_| {}) />
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {}) />
         }
     });
 
@@ -424,7 +426,7 @@ fn dom_hero_banner_focused_class() {
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <HeroBanner item=hero_item() base="http://base".to_string() focused=true
-                on_details=Callback::new(|_| {}) />
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {}) />
         }
     });
 
@@ -449,7 +451,7 @@ fn dom_hero_banner_subtitle_rendered() {
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <HeroBanner item=hero_item_with_subtitle() base="http://base".to_string() focused=false
-                on_details=Callback::new(|_| {}) />
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {}) />
         }
     });
 
@@ -470,7 +472,7 @@ fn dom_hero_banner_backdrop_src() {
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <HeroBanner item=hero_item() base="http://base".to_string() focused=false
-                on_details=Callback::new(|_| {}) />
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {}) />
         }
     });
 
@@ -481,6 +483,35 @@ fn dom_hero_banner_backdrop_src() {
 
     let src = img.get_attribute("src").expect("img.hero-art must have src");
     assert_eq!(src, "http://base/proxy/j/Backdrop");
+
+    remove_container(&container);
+}
+
+/// Clicking [data-testid="hero-play"] fires the on_play callback.
+#[wasm_bindgen_test]
+fn dom_hero_banner_play_button_fires_callback() {
+    let container = mount_container();
+    let fired = Rc::new(Cell::new(false));
+    let fired_clone = fired.clone();
+    leptos::mount_to(container.clone(), move || {
+        let fired_inner = fired_clone.clone();
+        leptos::view! {
+            <HeroBanner item=hero_item() base="http://base".to_string() focused=false
+                on_play=Callback::new(move |_| fired_inner.set(true))
+                on_details=Callback::new(|_| {}) />
+        }
+    });
+
+    let btn = container
+        .query_selector("[data-testid='hero-play']")
+        .unwrap()
+        .expect("[data-testid='hero-play'] must be present")
+        .dyn_into::<web_sys::HtmlElement>()
+        .unwrap();
+
+    btn.click();
+
+    assert!(fired.get(), "on_play callback must fire when hero-play button is clicked");
 
     remove_container(&container);
 }
