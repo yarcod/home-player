@@ -1,6 +1,6 @@
 import pytest
 from contextlib import asynccontextmanager
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 from httpx import ASGITransport, AsyncClient
 
 from home_player.config import AppConfig

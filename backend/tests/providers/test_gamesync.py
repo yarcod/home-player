@@ -1,7 +1,7 @@
 import pytest
 from unittest.mock import AsyncMock, patch
 
-from home_player.models import ActionType, CardStyle
+from home_player.models import CardStyle
 from home_player.providers.gamesync import GameSyncProvider
 
 GAMES_RESPONSE = {

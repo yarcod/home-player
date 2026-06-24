@@ -2,7 +2,7 @@ import textwrap
 from pathlib import Path
 from unittest.mock import patch
 
-from home_player.config import AppConfig, load_config, resolve_secrets
+from home_player.config import load_config, resolve_secrets
 
 
 class TestResolveSecrets:
