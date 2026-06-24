@@ -9,11 +9,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import httpx
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
 
 from home_player.cache import RowCache
+from home_player.capabilities import parse_client_capabilities
 from home_player.config import AppConfig, load_config
+from home_player.resolve import resolve_rows
 
 if TYPE_CHECKING:
     from home_player.providers import ProviderRegistry
@@ -132,17 +134,25 @@ def create_app(
     async def health():
         return {"status": "ok"}
 
+    _ITEM_EXCLUDE = {"items": {"__all__": {"actions"}}}
+
     @app.get("/rows")
-    async def get_rows():
+    async def get_rows(x_client_capabilities: str | None = Header(default=None)):
+        caps = parse_client_capabilities(x_client_capabilities)
         rows = _cache.get_all(order=_config.rows.order, hide_empty=True)
-        return [row.model_dump() for row in rows]
+        resolved = resolve_rows(rows, caps)
+        return [row.model_dump(exclude=_ITEM_EXCLUDE) for row in resolved]
 
     @app.get("/rows/{row_id}")
-    async def get_row(row_id: str):
+    async def get_row(row_id: str, x_client_capabilities: str | None = Header(default=None)):
+        caps = parse_client_capabilities(x_client_capabilities)
         row = _cache.get(row_id)
         if row is None:
             raise HTTPException(status_code=404, detail="Row not found")
-        return row.model_dump()
+        resolved = resolve_rows([row], caps)
+        if not resolved:
+            raise HTTPException(status_code=404, detail="Row not found")
+        return resolved[0].model_dump(exclude=_ITEM_EXCLUDE)
 
     @app.websocket("/ws")
     async def websocket_endpoint(ws: WebSocket):
