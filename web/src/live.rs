@@ -1,0 +1,68 @@
+use crate::api::fetch_rows;
+use crate::config::Capability;
+use crate::model::{Row, RowsUpdated};
+use futures::StreamExt;
+use gloo_net::websocket::{futures::WebSocket, Message};
+use gloo_timers::future::TimeoutFuture;
+use wasm_bindgen_futures::spawn_local;
+
+pub fn ws_url(base: &str) -> String {
+    let trimmed = base.trim_end_matches('/');
+    let scheme_swapped = if let Some(rest) = trimmed.strip_prefix("https://") {
+        format!("wss://{rest}")
+    } else if let Some(rest) = trimmed.strip_prefix("http://") {
+        format!("ws://{rest}")
+    } else {
+        trimmed.to_string()
+    };
+    format!("{scheme_swapped}/ws")
+}
+
+/// Spec R6: the `/ws` message is a bare refetch SIGNAL — `{type:"rows_updated"}`, no rows.
+/// Returns true when the signal indicates the client should re-fetch `GET /rows`.
+pub fn is_refetch_signal(text: &str) -> bool {
+    matches!(
+        serde_json::from_str::<RowsUpdated>(text),
+        Ok(RowsUpdated { msg_type }) if msg_type == "rows_updated"
+    )
+}
+
+/// Open the WS; on each `rows_updated` signal, RE-FETCH `GET /rows` with this client's
+/// capability header (spec R6) and hand the fresh rows to `on_rows`. On failure or close,
+/// fall back to polling every 15s.
+pub fn spawn_live_updates<F>(base: String, caps: Vec<Capability>, on_rows: F)
+where
+    F: Fn(Vec<Row>) + Clone + 'static,
+{
+    spawn_local(async move {
+        match WebSocket::open(&ws_url(&base)) {
+            Ok(mut ws) => {
+                while let Some(Ok(msg)) = ws.next().await {
+                    if let Message::Text(text) = msg {
+                        if is_refetch_signal(&text) {
+                            // The WS carries no rows; re-fetch with our own capabilities.
+                            if let Ok(rows) = fetch_rows(&base, &caps).await {
+                                on_rows(rows);
+                            }
+                        }
+                    }
+                }
+                // WS closed: fall through to polling.
+                poll_loop(base, caps, on_rows).await;
+            }
+            Err(_) => poll_loop(base, caps, on_rows).await,
+        }
+    });
+}
+
+async fn poll_loop<F>(base: String, caps: Vec<Capability>, on_rows: F)
+where
+    F: Fn(Vec<Row>) + 'static,
+{
+    loop {
+        TimeoutFuture::new(15_000).await;
+        if let Ok(rows) = fetch_rows(&base, &caps).await {
+            on_rows(rows);
+        }
+    }
+}

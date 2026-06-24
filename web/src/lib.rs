@@ -4,6 +4,7 @@ pub mod api;
 pub mod bridge;
 pub mod config;
 pub mod hero;
+pub mod live;
 pub mod model;
 pub mod nav;
 

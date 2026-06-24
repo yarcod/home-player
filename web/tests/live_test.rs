@@ -1,0 +1,25 @@
+use home_player_web::live::{is_refetch_signal, ws_url};
+use wasm_bindgen_test::*;
+
+wasm_bindgen_test_configure!(run_in_browser);
+
+#[wasm_bindgen_test]
+fn http_base_becomes_ws() {
+    assert_eq!(ws_url("http://127.0.0.1:9600"), "ws://127.0.0.1:9600/ws");
+}
+
+#[wasm_bindgen_test]
+fn https_base_becomes_wss() {
+    assert_eq!(ws_url("https://home.example/"), "wss://home.example/ws");
+}
+
+#[wasm_bindgen_test]
+fn recognizes_rows_updated_signal() {
+    // Spec R6: the message is a bare signal with no row payload.
+    assert!(is_refetch_signal(r#"{"type":"rows_updated"}"#));
+}
+
+#[wasm_bindgen_test]
+fn ignores_other_message_types() {
+    assert!(!is_refetch_signal(r#"{"type":"ping"}"#));
+}
