@@ -1,0 +1,194 @@
+/// Directional event vocabulary. as_str() values are the EXACT strings the
+/// web UI's window.__HOMEPLAYER_INPUT__ contract expects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dir {
+    Up,
+    Down,
+    Left,
+    Right,
+    Select,
+    Back,
+    Info,
+}
+
+impl Dir {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Dir::Up => "up",
+            Dir::Down => "down",
+            Dir::Left => "left",
+            Dir::Right => "right",
+            Dir::Select => "select",
+            Dir::Back => "back",
+            Dir::Info => "info",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    Gamepad,
+    Cec,
+    Key,
+}
+
+impl Source {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Source::Gamepad => "gamepad",
+            Source::Cec => "cec",
+            Source::Key => "key",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputEvent {
+    pub dir: Dir,
+    pub source: Source,
+}
+
+impl InputEvent {
+    pub fn to_json(&self) -> String {
+        // Hand-built to guarantee the exact {dir, source} key order/shape.
+        format!(
+            r#"{{"dir":"{}","source":"{}"}}"#,
+            self.dir.as_str(),
+            self.source.as_str()
+        )
+    }
+}
+
+// --- evdev codes (linux/input-event-codes.h) ---
+pub const BTN_SOUTH: u16 = 0x130; // A / cross -> select
+pub const BTN_EAST: u16 = 0x131; // B / circle -> back
+pub const BTN_NORTH: u16 = 0x133; // Y / triangle -> info (open detail overlay)
+pub const KEY_UP: u16 = 103;
+pub const KEY_DOWN: u16 = 108;
+pub const KEY_LEFT: u16 = 105;
+pub const KEY_RIGHT: u16 = 106;
+pub const KEY_ENTER: u16 = 28;
+pub const KEY_ESC: u16 = 1;
+
+/// Map a gamepad key code plus current D-pad hat axis values to a Dir.
+/// `dpad_x`/`dpad_y` are ABS_HAT0X / ABS_HAT0Y (-1, 0, +1); when nonzero
+/// they take precedence (hat motion). Otherwise `code` is a key press.
+pub fn map_gamepad(code: u16, dpad_x: i32, dpad_y: i32) -> Option<Dir> {
+    if dpad_y < 0 {
+        return Some(Dir::Up);
+    }
+    if dpad_y > 0 {
+        return Some(Dir::Down);
+    }
+    if dpad_x < 0 {
+        return Some(Dir::Left);
+    }
+    if dpad_x > 0 {
+        return Some(Dir::Right);
+    }
+    match code {
+        BTN_SOUTH | KEY_ENTER => Some(Dir::Select),
+        BTN_EAST | KEY_ESC => Some(Dir::Back),
+        BTN_NORTH => Some(Dir::Info),
+        KEY_UP => Some(Dir::Up),
+        KEY_DOWN => Some(Dir::Down),
+        KEY_LEFT => Some(Dir::Left),
+        KEY_RIGHT => Some(Dir::Right),
+        _ => None,
+    }
+}
+
+// --- libcec user-control codes (cec_user_control_code) ---
+pub const CEC_UP: u8 = 0x01;
+pub const CEC_DOWN: u8 = 0x02;
+pub const CEC_LEFT: u8 = 0x03;
+pub const CEC_RIGHT: u8 = 0x04;
+pub const CEC_SELECT: u8 = 0x00;
+pub const CEC_EXIT: u8 = 0x0D;
+pub const CEC_DISPLAY_INFORMATION: u8 = 0x35; // -> info (open detail overlay)
+
+/// Map a libcec user-control keycode to a Dir.
+pub fn map_cec(keycode: u8) -> Option<Dir> {
+    match keycode {
+        CEC_UP => Some(Dir::Up),
+        CEC_DOWN => Some(Dir::Down),
+        CEC_LEFT => Some(Dir::Left),
+        CEC_RIGHT => Some(Dir::Right),
+        CEC_SELECT => Some(Dir::Select),
+        CEC_EXIT => Some(Dir::Back),
+        CEC_DISPLAY_INFORMATION => Some(Dir::Info),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dir_strings_are_exact_contract() {
+        assert_eq!(Dir::Up.as_str(), "up");
+        assert_eq!(Dir::Down.as_str(), "down");
+        assert_eq!(Dir::Left.as_str(), "left");
+        assert_eq!(Dir::Right.as_str(), "right");
+        assert_eq!(Dir::Select.as_str(), "select");
+        assert_eq!(Dir::Back.as_str(), "back");
+        assert_eq!(Dir::Info.as_str(), "info");
+    }
+
+    #[test]
+    fn source_strings_are_exact_contract() {
+        assert_eq!(Source::Gamepad.as_str(), "gamepad");
+        assert_eq!(Source::Cec.as_str(), "cec");
+        assert_eq!(Source::Key.as_str(), "key");
+    }
+
+    #[test]
+    fn event_json_matches_shared_shape() {
+        let e = InputEvent { dir: Dir::Left, source: Source::Cec };
+        assert_eq!(e.to_json(), r#"{"dir":"left","source":"cec"}"#);
+    }
+
+    #[test]
+    fn gamepad_dpad_hat_takes_precedence() {
+        assert_eq!(map_gamepad(0, 0, -1), Some(Dir::Up));
+        assert_eq!(map_gamepad(0, 0, 1), Some(Dir::Down));
+        assert_eq!(map_gamepad(0, -1, 0), Some(Dir::Left));
+        assert_eq!(map_gamepad(0, 1, 0), Some(Dir::Right));
+    }
+
+    #[test]
+    fn gamepad_face_buttons() {
+        assert_eq!(map_gamepad(BTN_SOUTH, 0, 0), Some(Dir::Select));
+        assert_eq!(map_gamepad(BTN_EAST, 0, 0), Some(Dir::Back));
+        assert_eq!(map_gamepad(BTN_NORTH, 0, 0), Some(Dir::Info));
+    }
+
+    #[test]
+    fn gamepad_arrow_keys() {
+        assert_eq!(map_gamepad(KEY_UP, 0, 0), Some(Dir::Up));
+        assert_eq!(map_gamepad(KEY_ENTER, 0, 0), Some(Dir::Select));
+        assert_eq!(map_gamepad(KEY_ESC, 0, 0), Some(Dir::Back));
+    }
+
+    #[test]
+    fn gamepad_unknown_code_is_none() {
+        assert_eq!(map_gamepad(9999, 0, 0), None);
+    }
+
+    #[test]
+    fn cec_codes_map_to_dirs() {
+        assert_eq!(map_cec(CEC_UP), Some(Dir::Up));
+        assert_eq!(map_cec(CEC_DOWN), Some(Dir::Down));
+        assert_eq!(map_cec(CEC_LEFT), Some(Dir::Left));
+        assert_eq!(map_cec(CEC_RIGHT), Some(Dir::Right));
+        assert_eq!(map_cec(CEC_SELECT), Some(Dir::Select));
+        assert_eq!(map_cec(CEC_EXIT), Some(Dir::Back));
+        assert_eq!(map_cec(CEC_DISPLAY_INFORMATION), Some(Dir::Info));
+    }
+
+    #[test]
+    fn cec_unknown_code_is_none() {
+        assert_eq!(map_cec(0xFF), None);
+    }
+}
