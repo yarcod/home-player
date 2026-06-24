@@ -1,0 +1,129 @@
+use home_player_web::components::player_view::PlayerView;
+use leptos::Callback;
+use wasm_bindgen::JsCast;
+use wasm_bindgen_test::*;
+use std::rc::Rc;
+use std::cell::Cell;
+
+wasm_bindgen_test_configure!(run_in_browser);
+
+fn mount_container() -> web_sys::HtmlElement {
+    let doc = web_sys::window().unwrap().document().unwrap();
+    let container = doc
+        .create_element("div")
+        .unwrap()
+        .dyn_into::<web_sys::HtmlElement>()
+        .unwrap();
+    doc.body().unwrap().append_child(&container).unwrap();
+    container
+}
+
+fn remove_container(container: &web_sys::HtmlElement) {
+    let doc = web_sys::window().unwrap().document().unwrap();
+    doc.body().unwrap().remove_child(container).unwrap();
+}
+
+/// PlayerView renders the scrim div with data-testid="player".
+#[wasm_bindgen_test]
+fn dom_player_view_renders_root() {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <PlayerView url="http://example.com/video.mp4".to_string()
+                on_close=Callback::new(|_| {}) />
+        }
+    });
+
+    let root = container
+        .query_selector("[data-testid='player']")
+        .unwrap()
+        .expect("[data-testid='player'] must be present");
+
+    let cls = root.get_attribute("class").unwrap_or_default();
+    assert!(
+        cls.split_whitespace().any(|c| c == "player-scrim"),
+        "player root must have class 'player-scrim', got: {cls:?}"
+    );
+
+    remove_container(&container);
+}
+
+/// PlayerView renders a <video> element with class player-video.
+#[wasm_bindgen_test]
+fn dom_player_view_renders_video_element() {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <PlayerView url="http://example.com/video.mp4".to_string()
+                on_close=Callback::new(|_| {}) />
+        }
+    });
+
+    let video = container
+        .query_selector("video.player-video")
+        .unwrap()
+        .expect("video.player-video must be present");
+
+    // video element should exist with expected class
+    let cls = video.get_attribute("class").unwrap_or_default();
+    assert!(
+        cls.split_whitespace().any(|c| c == "player-video"),
+        "video must have class 'player-video', got: {cls:?}"
+    );
+
+    remove_container(&container);
+}
+
+/// PlayerView renders the close button with data-testid="player-close".
+#[wasm_bindgen_test]
+fn dom_player_view_renders_close_button() {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <PlayerView url="http://example.com/video.mp4".to_string()
+                on_close=Callback::new(|_| {}) />
+        }
+    });
+
+    let btn = container
+        .query_selector("[data-testid='player-close']")
+        .unwrap()
+        .expect("[data-testid='player-close'] must be present");
+
+    assert_eq!(btn.text_content().unwrap_or_default(), "Close");
+
+    remove_container(&container);
+}
+
+/// PlayerView fires the on_close callback when the close button is clicked.
+#[wasm_bindgen_test]
+fn dom_player_view_close_callback_fires() {
+    let container = mount_container();
+    let close_fired = Rc::new(Cell::new(false));
+    let close_fired_clone = close_fired.clone();
+
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <PlayerView url="http://example.com/video.mp4".to_string()
+                on_close=Callback::new(move |_| { close_fired_clone.set(true); }) />
+        }
+    });
+
+    let close_btn = container
+        .query_selector("[data-testid='player-close']")
+        .unwrap()
+        .expect("[data-testid='player-close'] must be present");
+
+    let html_elem = close_btn
+        .dyn_into::<web_sys::HtmlElement>()
+        .expect("close button must be an HtmlElement");
+
+    html_elem.click();
+
+    assert!(
+        close_fired.get(),
+        "on_close callback must fire when Close button is clicked"
+    );
+
+    remove_container(&container);
+}

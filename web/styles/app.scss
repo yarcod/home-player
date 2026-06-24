@@ -54,3 +54,7 @@ body { background: var(--bg); color: var(--text); font-family: system-ui, sans-s
 .overlay-subtitle { color: var(--text-dim); }
 .overlay-meta { list-style: none; padding: 0; display: flex; gap: 1rem; color: var(--text-dim); }
 .overlay-actions { margin-top: 1.2rem; display: flex; gap: .8rem; }
+
+.player-scrim { position: fixed; inset: 0; background: #000; z-index: 20; }
+.player-video { width: 100%; height: 100%; object-fit: contain; background: #000; }
+.player-close { position: absolute; top: 1rem; right: 1rem; }

@@ -2,3 +2,4 @@ pub mod cards;
 pub mod row;
 pub mod hero;
 pub mod overlay;
+pub mod player_view;
