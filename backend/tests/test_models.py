@@ -70,6 +70,32 @@ class TestItem:
             )
 
 
+class TestItemActions:
+    def test_actions_default_empty(self):
+        item = Item(
+            id="x:1",
+            title="X",
+            type=ItemType.MOVIE,
+            action=Action(type=ActionType.URL, value="x://1"),
+        )
+        assert item.actions == []
+
+    def test_actions_ordered_candidates(self):
+        item = Item(
+            id="g:1",
+            title="Game",
+            type=ItemType.GAME,
+            action=Action(type=ActionType.URL, value="g://1"),
+            actions=[
+                ActionCandidate(type=ActionType.MOONLIGHT, value="m", requires=Capability.MOONLIGHT),
+                ActionCandidate(type=ActionType.URL, value="u", requires=Capability.PLAY_VIDEO),
+            ],
+        )
+        assert len(item.actions) == 2
+        assert item.actions[0].requires == "moonlight"
+        assert item.actions[1].requires == "play_video"
+
+
 class TestRow:
     def test_row_with_items(self):
         item = Item(

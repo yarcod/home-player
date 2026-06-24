@@ -60,6 +60,7 @@ class Item(BaseModel):
     logo_url: str | None = None
     progress: float | None = Field(default=None, ge=0, le=1)
     metadata: dict = Field(default_factory=dict)
+    actions: list[ActionCandidate] = Field(default_factory=list)
     action: Action
 
 
