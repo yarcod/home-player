@@ -167,6 +167,9 @@ mod tests {
     #[test]
     fn gamepad_arrow_keys() {
         assert_eq!(map_gamepad(KEY_UP, 0, 0), Some(Dir::Up));
+        assert_eq!(map_gamepad(KEY_DOWN, 0, 0), Some(Dir::Down));
+        assert_eq!(map_gamepad(KEY_LEFT, 0, 0), Some(Dir::Left));
+        assert_eq!(map_gamepad(KEY_RIGHT, 0, 0), Some(Dir::Right));
         assert_eq!(map_gamepad(KEY_ENTER, 0, 0), Some(Dir::Select));
         assert_eq!(map_gamepad(KEY_ESC, 0, 0), Some(Dir::Back));
     }
