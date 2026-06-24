@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import httpx
 
-from home_player.models import Action, ActionType, CardStyle, Item, ItemType, Row
+from home_player.models import Action, ActionCandidate, ActionType, Capability, CardStyle, Item, ItemType, Row
 from home_player.providers import Provider
 
 
@@ -31,20 +31,25 @@ class GameSyncProvider(Provider):
         for g in games:
             state = g.get("state", "not_installed")
             sunshine_app = g.get("sunshine_app_name")
+            full_id = f"gamesync:{g['id']}"
+            details_candidate = ActionCandidate(
+                type=ActionType.DETAILS, value=full_id, requires=Capability.DETAILS,
+            )
 
             if state == "installed" and sunshine_app:
-                action = Action(
-                    type=ActionType.EXEC,
-                    value=f"moonlight stream {vm_host} \"{sunshine_app}\"",
-                )
+                candidates = [
+                    ActionCandidate(
+                        type=ActionType.MOONLIGHT,
+                        value=f"moonlight stream {vm_host} \"{sunshine_app}\"",
+                        requires=Capability.MOONLIGHT,
+                    ),
+                    details_candidate,
+                ]
             else:
-                action = Action(
-                    type=ActionType.URL,
-                    value=f"gamesync://game/{g['id']}",
-                )
+                candidates = [details_candidate]
 
             items.append(Item(
-                id=f"gamesync:{g['id']}",
+                id=full_id,
                 title=g["name"],
                 subtitle=g.get("source", "").capitalize(),
                 type=ItemType.GAME,
@@ -55,7 +60,8 @@ class GameSyncProvider(Provider):
                     "gpu_profile": g.get("gpu_profile_recommended"),
                     "source": g.get("source"),
                 },
-                action=action,
+                actions=candidates,
+                action=Action(type=candidates[0].type, value=candidates[0].value),
             ))
 
         if not items:

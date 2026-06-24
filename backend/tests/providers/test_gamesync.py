@@ -44,11 +44,12 @@ class TestGameSyncProvider:
             assert rows[0].card_style == CardStyle.LANDSCAPE_INSET
 
     async def test_installed_game_launches_moonlight(self, provider):
+        from home_player.models import ActionType as _AT
         with patch.object(provider, "_get", new_callable=AsyncMock, return_value=GAMES_RESPONSE):
             rows = await provider.poll()
             elden = next(i for i in rows[0].items if "Elden" in i.title)
-            assert elden.action.type == ActionType.EXEC
-            assert "moonlight" in elden.action.value
+            assert elden.actions[0].type == _AT.MOONLIGHT
+            assert "moonlight" in elden.actions[0].value
 
     async def test_uninstalled_game_has_install_action(self, provider):
         with patch.object(provider, "_get", new_callable=AsyncMock, return_value=GAMES_RESPONSE):
@@ -61,3 +62,25 @@ class TestGameSyncProvider:
             rows = await provider.poll()
             elden = rows[0].items[0]
             assert elden.metadata["gpu_profile"] == "Q-12C"
+
+    async def test_installed_game_has_moonlight_then_details(self, provider):
+        from home_player.models import Capability
+        with patch.object(provider, "_get", new_callable=AsyncMock, return_value=GAMES_RESPONSE):
+            rows = await provider.poll()
+            elden = next(i for i in rows[0].items if "Elden" in i.title)
+            reqs = [c.requires for c in elden.actions]
+            assert reqs == [Capability.MOONLIGHT, Capability.DETAILS]
+            assert elden.actions[0].type == "moonlight"
+            assert "moonlight" in elden.actions[0].value
+            assert elden.actions[1].type == "details"
+            assert elden.actions[1].value == elden.id
+            assert Capability.PLAY_VIDEO not in reqs
+
+    async def test_uninstalled_game_has_details_only(self, provider):
+        from home_player.models import Capability
+        with patch.object(provider, "_get", new_callable=AsyncMock, return_value=GAMES_RESPONSE):
+            rows = await provider.poll()
+            fortnite = next(i for i in rows[0].items if "Fortnite" in i.title)
+            reqs = [c.requires for c in fortnite.actions]
+            assert reqs == [Capability.DETAILS]
+            assert fortnite.actions[0].type == "details"
