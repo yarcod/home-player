@@ -233,3 +233,34 @@ The shared input event `dir` vocabulary becomes: `up`, `down`, `left`, `right`, 
 
 ### R8 — Dependency graph (authoritative)
 `A` is an independent throwaway spike (blocks nothing). `B` is the backend foundation (no sibling deps). `C` depends on `B`. `D` depends on `B` and `C`. `E` depends on `B`, `C`, and `D`. Plan D's earlier "depends on Plan A for the backend action model" is wrong — that is **Plan B**.
+
+### R9 — IPID seam shape, run_shell, and backend test contract (Plans D + E + B)
+A second review found D and E diverged on the IPID seam and E's backend test assumed a non-existent API. These are now authoritative; **Plans D and E must both conform** (D owns the files; the *shape* below wins regardless of D's earlier draft).
+
+**IpidTransport seam (async), defined once in `shell/src-tauri/src/ipid.rs`:**
+```rust
+#[async_trait::async_trait]
+pub trait IpidTransport: Send + Sync {
+    fn local_did(&self) -> String;                                  // this node's DID:IP
+    async fn backend_base_url(&self) -> Result<String, IpidError>;  // resolve home backend over the overlay
+}
+#[derive(Debug)]
+pub enum IpidError { Unavailable(String) }
+```
+**Real impl (`ipid_real.rs`, owned by D), wrapping the single `ipid-ipc` crate:**
+```rust
+impl RealIpidTransport {
+    pub async fn connect(daemon_endpoint: &str, backend_did: &str) -> Result<Self, IpidError> { /* ... */ }
+}
+```
+Until the `ipid-ipc` surface is confirmed by the `cargo doc -p ipid-ipc` integration step, `connect()` and `backend_base_url()` **return `Err(IpidError::Unavailable("ipid-ipc wiring pending integration".into()))` — never `unimplemented!()`/panic**, so the shell degrades gracefully and `run()` exits cleanly on `Err`.
+
+**Builder hook (D), called by both desktop main and the Android entry:**
+```rust
+pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>);
+```
+Callers box the transport: `run_shell(select_bridge(), Box::new(RealIpidTransport::connect(daemon, did).await?))`.
+
+**Backend test contract (binds E's e2e test to the real backend):** `create_app(*, cache=None, config=None, registry=None, proxy_client=None)` is keyword-only with **no `providers` parameter**; tests populate data by pre-loading the cache (`cache = RowCache(); cache.update(provider_id, rows)`) and/or registering a `ProviderRegistry`, mirroring Plan B's fixtures. `GET /rows` returns a **bare JSON array** (not `{"rows": [...]}`); read it as `resp.json()[i]["items"]`. Any shell-side mock of the rows body must also be a bare array.
+
+**capabilities() description alignment:** a host's `bridge.capabilities()` returns the full set that host supports (always includes `play_video`; `exec`/`dbus`/`moonlight` additionally on the TV). The web UI always adds `play_video` + `details` and de-duplicates, so the resolved client capability set is correct regardless. (Implementation was already correct; this only fixes the prose in Plan B's dependency note.)
