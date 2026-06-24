@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
-from home_player.models import Action, ActionType, CardStyle, Item, ItemType, Row
+from home_player.models import Action, ActionCandidate, ActionType, Capability, CardStyle, Item, ItemType, Row
 from home_player.providers import Provider
 
 
@@ -56,8 +56,9 @@ class SonarrProvider(Provider):
                 None,
             )
 
+            full_id = f"sonarr:episode:{ep['id']}"
             items.append(Item(
-                id=f"sonarr:episode:{ep['id']}",
+                id=full_id,
                 title=series_title,
                 subtitle=f"S{s_num} E{e_num} · {ep.get('title', '')}",
                 type=ItemType.UPCOMING,
@@ -67,7 +68,8 @@ class SonarrProvider(Provider):
                     "air_date": air_date,
                     "status": "downloaded" if ep.get("hasFile") else "pending",
                 },
-                action=Action(type=ActionType.URL, value=f"sonarr://episode/{ep['id']}"),
+                actions=[ActionCandidate(type=ActionType.DETAILS, value=full_id, requires=Capability.DETAILS)],
+                action=Action(type=ActionType.DETAILS, value=full_id),
             ))
 
         if not items:
