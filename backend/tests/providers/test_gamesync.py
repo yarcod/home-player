@@ -51,7 +51,7 @@ class TestGameSyncProvider:
             assert elden.actions[0].type == _AT.MOONLIGHT
             assert "moonlight" in elden.actions[0].value
 
-    async def test_uninstalled_game_has_install_action(self, provider):
+    async def test_uninstalled_game_state_is_not_installed(self, provider):
         with patch.object(provider, "_get", new_callable=AsyncMock, return_value=GAMES_RESPONSE):
             rows = await provider.poll()
             fortnite = next(i for i in rows[0].items if "Fortnite" in i.title)
