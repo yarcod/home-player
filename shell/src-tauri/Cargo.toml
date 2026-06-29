@@ -1,0 +1,23 @@
+[package]
+name = "home-player-shell"
+version = "0.1.0"
+edition = "2021"
+description = "Home Player TV kiosk shell (Tauri)"
+default-run = "home-player-shell"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "1"
+home-player-shell-core = { path = "../core" }
+
+[[bin]]
+name = "home-player-shell"
+path = "src/main.rs"
+
+[dev-dependencies]
+tempfile = "3"

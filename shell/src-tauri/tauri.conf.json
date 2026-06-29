@@ -1,0 +1,27 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "home-player-shell",
+  "version": "0.1.0",
+  "identifier": "dev.homeplayer.shell",
+  "build": {
+    "frontendDist": "../../web/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Home Player",
+        "fullscreen": true,
+        "decorations": false,
+        "resizable": false,
+        "focus": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "appimage"]
+  }
+}
