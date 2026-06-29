@@ -148,9 +148,11 @@ def test_map_item_has_real_stream_url_then_details():
     assert reqs == [Capability.PLAY_VIDEO, Capability.DETAILS]
     url_c, details_c = item.actions
     assert url_c.type == "url"
-    assert url_c.value.startswith("/stream/jellyfin/Videos/abc/stream")
-    assert "static=true" in url_c.value
+    # HLS (browser-decodable + seekable), routed through the streaming proxy.
+    assert url_c.value.startswith("/stream/jellyfin/Videos/abc/master.m3u8")
+    assert "TranscodingProtocol=hls" in url_c.value
     assert "api_key=secret" in url_c.value
+    assert "static=true" not in url_c.value  # no longer direct-play
     assert "jellyfin://" not in url_c.value
     assert details_c.type == "details"
     assert details_c.value == "jellyfin:movie:abc"

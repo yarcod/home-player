@@ -169,9 +169,16 @@ class JellyfinProvider(Provider):
             metadata["year"] = year
 
         full_id = f"jellyfin:{item_type}:{item_id}"
+        # HLS (adaptive, browser-decodable + seekable) rather than `static=true`
+        # direct-play, which serves the original container (e.g. MKV) that a
+        # browser <video> cannot decode. Jellyfin's master.m3u8 uses relative
+        # child/segment refs, so it proxies transparently through /stream and
+        # the web UI's hls.js picks it up via the `.m3u8` extension.
         stream_url = (
-            f"/stream/jellyfin/Videos/{item_id}/stream"
-            f"?static=true&mediaSourceId={item_id}&api_key={self._token}"
+            f"/stream/jellyfin/Videos/{item_id}/master.m3u8"
+            f"?api_key={self._token}&MediaSourceId={item_id}"
+            f"&VideoCodec=h264&AudioCodec=aac"
+            f"&TranscodingProtocol=hls&TranscodingContainer=ts"
         )
         actions = [
             ActionCandidate(type=ActionType.URL, value=stream_url, requires=Capability.PLAY_VIDEO),
