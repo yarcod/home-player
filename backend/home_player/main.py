@@ -102,7 +102,11 @@ def create_app(
     async def lifespan(app: FastAPI):
         nonlocal _proxy_client
         if _proxy_client is None:
-            _proxy_client = httpx.AsyncClient(timeout=10, follow_redirects=True)
+            _proxy_client = httpx.AsyncClient(
+                timeout=30,
+                follow_redirects=True,
+                limits=httpx.Limits(max_connections=200, max_keepalive_connections=50),
+            )
 
         # Start provider poll loops
         if registry is not None:
