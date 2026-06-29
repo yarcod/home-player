@@ -70,6 +70,23 @@ class TestStream:
         assert captured["headers"]["Range"] == "bytes=0-1023"
         assert captured["headers"]["X-Emby-Token"] == "secret"
 
+    async def test_forwards_query_string_for_hls(self):
+        # HLS master.m3u8 / playlists / segments carry required query params
+        # (api_key, MediaSourceId, codecs); the proxy must forward them or the
+        # upstream returns 400.
+        captured = {}
+        app = _app_with_mock(_make_stream_response(content=b"#EXTM3U"), captured)
+        async with await _client(app) as client:
+            resp = await client.get(
+                "/stream/jellyfin/Videos/abc/master.m3u8"
+                "?api_key=secret&MediaSourceId=abc&VideoCodec=h264"
+            )
+        assert resp.status_code == 200
+        assert captured["url"] == (
+            "http://jellyfin.local:8096/Videos/abc/master.m3u8"
+            "?api_key=secret&MediaSourceId=abc&VideoCodec=h264"
+        )
+
     async def test_full_request_streams_200(self):
         captured = {}
         resp_obj = _make_stream_response(

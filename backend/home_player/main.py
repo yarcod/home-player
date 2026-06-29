@@ -237,6 +237,11 @@ def create_app(
             raise HTTPException(status_code=404, detail=f"No URL for provider {provider_id}")
 
         target = f"{base_url}/{path}"
+        # Forward the query string — HLS playlists/segments (and Jellyfin's
+        # master.m3u8) carry required params (api_key, MediaSourceId, codecs);
+        # without them the upstream returns 400.
+        if request.url.query:
+            target = f"{target}?{request.url.query}"
         headers: dict[str, str] = {}
         api_token = provider_config.get("api_token")
         if api_token:
