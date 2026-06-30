@@ -16,6 +16,10 @@ thiserror = "1"
 home-player-shell-core = { path = "../core" }
 zbus = { version = "4", default-features = false, features = ["tokio"] }
 
+[lib]
+name = "home_player_shell"
+path = "src/lib.rs"
+
 [[bin]]
 name = "home-player-shell"
 path = "src/main.rs"
