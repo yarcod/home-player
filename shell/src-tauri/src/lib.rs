@@ -78,15 +78,17 @@ pub fn run() {
     let daemon_endpoint = std::env::var("HOMEPLAYER_IPID_DAEMON")
         .unwrap_or_else(|_| "http://127.0.0.1:50051".to_string());
 
-    // connect() is async (spec R9) and returns Err (never panics) until the
-    // ipid-ipc surface is wired; exit cleanly rather than crash on Err.
+    // connect() is async (spec R9) and returns Err when the ipid-ipc daemon is
+    // absent.  On Err, fall back to OfflineTransport so the kiosk always starts;
+    // run_shell already handles Err from backend_base_url() gracefully and the
+    // web UI uses its built-in default backend (http://127.0.0.1:9600).
     let transport: Box<dyn IpidTransport> = match tauri::async_runtime::block_on(
         ipid_real::RealIpidTransport::connect(&daemon_endpoint, &backend_did),
     ) {
         Ok(t) => Box::new(t),
         Err(e) => {
-            eprintln!("ipid connect failed: {e}");
-            return;
+            eprintln!("ipid connect failed ({e}); starting kiosk with offline fallback");
+            Box::new(ipid::OfflineTransport)
         }
     };
     run_shell(bridge, transport);

@@ -53,6 +53,29 @@ pub fn assemble_base_url(host: &str, port: u16) -> String {
     format!("http://{host}:{port}")
 }
 
+// ── Offline fallback transport ─────────────────────────────────────────────
+
+/// A no-op `IpidTransport` used when the IPID daemon is unavailable at startup.
+///
+/// `backend_base_url()` always returns `Err(IpidError::Unavailable)`, which
+/// `run_shell` already handles gracefully: it logs the error and the web UI
+/// falls back to its built-in default backend (`http://127.0.0.1:9600`).
+/// This lets the kiosk start for local/LAN use without any IPID daemon present.
+pub struct OfflineTransport;
+
+#[async_trait]
+impl IpidTransport for OfflineTransport {
+    fn local_did(&self) -> String {
+        String::new()
+    }
+
+    async fn backend_base_url(&self) -> Result<String, IpidError> {
+        Err(IpidError::Unavailable(
+            "ipid offline; web UI uses its default backend".into(),
+        ))
+    }
+}
+
 // ── Tests ──────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -113,5 +136,19 @@ mod tests {
         let t: Box<dyn IpidTransport> = Box::new(FakeTransport);
         assert_eq!(t.local_did(), "did:ip:test-node");
         assert_eq!(t.backend_base_url().await.unwrap(), "http://10.0.0.5:9600");
+    }
+
+    // ── OfflineTransport ───────────────────────────────────────────────────
+
+    /// OfflineTransport returns Err(Unavailable) and empty DID; must not panic.
+    #[tokio::test]
+    async fn offline_transport_returns_err_and_is_boxable() {
+        let t: Box<dyn IpidTransport> = Box::new(OfflineTransport);
+        assert_eq!(t.local_did(), "");
+        let result = t.backend_base_url().await;
+        assert!(
+            matches!(result, Err(IpidError::Unavailable(_))),
+            "expected Err(Unavailable), got {result:?}"
+        );
     }
 }
