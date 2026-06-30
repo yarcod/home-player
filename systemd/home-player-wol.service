@@ -1,0 +1,19 @@
+# SYSTEM service (needs root for ethtool) — re-arms Wake-on-LAN on every boot
+# so Home Assistant can wake the TV box from suspend. Install:
+#   sudo install -m755 scripts/arm-wol.sh /usr/local/bin/home-player-arm-wol
+#   sudo cp systemd/home-player-wol.service /etc/systemd/system/
+#   sudo systemctl enable --now home-player-wol.service
+# (On NetworkManager hosts you may instead persist WoL declaratively — see
+# docs/tv-box-power.md — and skip this unit.)
+[Unit]
+Description=Arm Wake-on-LAN on wired interfaces for the Home Player TV box
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/home-player-arm-wol
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
