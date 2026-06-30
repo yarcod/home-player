@@ -1,7 +1,20 @@
 // Injected by the Home Player TV shell before the web UI loads.
 // Defines window.__HOMEPLAYER_BRIDGE__ delegating to Tauri commands.
 (function () {
-  const invoke = window.__TAURI__.core.invoke;
+  // Resolve invoke lazily so this IIFE never throws at definition time.
+  // By the time the user triggers launch/pickGpuProfile, Tauri's JS runtime
+  // is fully initialised — __TAURI__.core.invoke is the public API when
+  // withGlobalTauri is true; __TAURI_INTERNALS__.invoke is the always-present
+  // internal fallback used by the Tauri JS packages themselves.
+  function getInvoke() {
+    return (
+      (window.__TAURI__ &&
+        window.__TAURI__.core &&
+        window.__TAURI__.core.invoke) ||
+      (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke)
+    );
+  }
+
   window.__HOMEPLAYER_BRIDGE__ = {
     capabilities: function () {
       // Synchronous contract; mirrors the Rust CAPABILITIES the
@@ -11,10 +24,10 @@
     },
     launch: function (action) {
       // action.type is the JSON field (r#type on the Rust Action).
-      return invoke("bridge_launch", { action: action });
+      return getInvoke()("bridge_launch", { action: action });
     },
     pickGpuProfile: function (gameId) {
-      return invoke("bridge_pick_gpu_profile", { gameId: gameId });
+      return getInvoke()("bridge_pick_gpu_profile", { gameId: gameId });
     },
   };
 })();
