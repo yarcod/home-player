@@ -1,5 +1,6 @@
 pub mod desktop;
 pub mod gpu_picker;
+pub mod inject;
 pub mod os_launcher;
 
 // Re-export the canonical cross-plan bridge contract from core.
