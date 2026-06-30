@@ -1,0 +1,17 @@
+[Unit]
+Description=Home Player TV Kiosk
+After=home-player-backend.service graphical-session.target
+Wants=home-player-backend.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/home-player-shell
+Restart=on-failure
+RestartSec=5
+Environment=GDK_BACKEND=wayland,x11
+Environment=WEBKIT_DISABLE_COMPOSITING_MODE=1
+Environment=LD_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu:/usr/lib
+
+[Install]
+WantedBy=graphical-session.target
