@@ -1,3 +1,4 @@
+pub mod cec;
 pub mod forward;
 pub mod gamepad;
 
