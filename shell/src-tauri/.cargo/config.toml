@@ -1,0 +1,9 @@
+# nix-on-Ubuntu: libudev-dev is not installed as a system package, so libcec-sys
+# (which statically links libcec) can't find libudev via pkg-config.
+# Point the linker at the nix store's systemd-minimal-libs so `cargo build
+# --features cec` links cleanly on this dev machine.
+[target.x86_64-unknown-linux-gnu]
+rustflags = [
+    "-L", "/nix/store/1mv4y8dsjsb0bw2rs7c2xpaxp5sdz282-systemd-minimal-libs-259/lib",
+    "-l", "udev",
+]
