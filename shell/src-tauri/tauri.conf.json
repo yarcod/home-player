@@ -7,15 +7,7 @@
     "frontendDist": "../../web/dist"
   },
   "app": {
-    "windows": [
-      {
-        "title": "Home Player",
-        "fullscreen": true,
-        "decorations": false,
-        "resizable": false,
-        "focus": true
-      }
-    ],
+    "windows": [],
     "security": {
       "csp": null
     }

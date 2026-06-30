@@ -37,7 +37,7 @@ pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>) {
             commands::bridge_pick_gpu_profile,
         ])
         .setup(move |app| {
-            use tauri::Manager;
+            use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
             let handle = app.handle().clone();
             app.manage(AppState { bridge: bridge.clone() });
@@ -52,10 +52,23 @@ pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>) {
                 Err(e) => eprintln!("ipid resolve failed: {e}"),
             }
 
-            // Inject the bridge global before the web UI runs.
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.eval(&bridge::inject::bridge_init_script());
-            }
+            // Create the main window programmatically so we can attach the
+            // bridge initialization script BEFORE the page loads.  Using
+            // initialization_script() guarantees window.__HOMEPLAYER_BRIDGE__
+            // is defined before any web-UI scripts run, preventing the
+            // browser-only stub from shadowing the native bridge.
+            WebviewWindowBuilder::new(
+                app,
+                "main",
+                WebviewUrl::App("index.html".into()),
+            )
+            .title("Home Player")
+            .fullscreen(true)
+            .decorations(false)
+            .resizable(false)
+            .focused(true)
+            .initialization_script(bridge::inject::bridge_init_script())
+            .build()?;
 
             // Start input device readers.
             let sink: Arc<dyn InputSink> = Arc::new(WebviewSink { app: handle.clone() });
