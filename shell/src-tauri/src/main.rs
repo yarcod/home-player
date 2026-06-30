@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod bridge;
+
 fn main() {
     // home-player-shell-core is wired here in Task 8a; reference the crate to
     // keep the workspace dependency active during scaffolding.
