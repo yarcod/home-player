@@ -1,65 +1,52 @@
-# Plan D (TV Tauri shell) — Manual Gates
+# Plan D (TV Tauri shell) — Status & Remaining Gates
 
-Plan D's **pure logic** is implemented and natively unit-tested in the `shell/core/`
-crate (no Tauri/WebKitGTK dependency, runs `cargo test` anywhere). The remaining tasks
-require a GUI toolchain and/or hardware that are **not present in the dev sandbox**, so
-they are documented here as manual gates to complete on the TV box.
+**Plan D is implemented and the kiosk is verified running.** The Tauri 2 shell
+(`shell/src-tauri/`) hosts the Leptos web UI in a native WebKitGTK window, with the
+full native bridge active. What remains are **hardware/integration gates** that need the
+actual TV box (CEC adapter, gamepad, gaming VM) or the `ipid-ipc` wiring.
 
-## Why these are gated
-The dev sandbox is missing every GUI/hardware build dependency: `webkit2gtk-4.1`, `gtk+-3.0`,
-`glib-2.0`, `libsoup-3.0` (so the `tauri`/`wry` crates won't compile), `libcec`, the `tauri`
-CLI, and the Android NDK. Any code in a `tauri`-dependent crate therefore cannot be built or
-tested here.
+## ✅ Done & verified (2026-06-30)
+All Plan D tasks (T1, T4, T7, T8, T8a, T9, T10, T11, T12, T14, T15; T16 satisfied by T1)
+are implemented in `shell/src-tauri/` on top of the tested `shell/core/` crate.
+- **Builds + links** against system `webkit2gtk-4.1` (2.52.3) and (feature-gated) `libcec`.
+- **Runs**: launching `home-player-shell` opens a native kiosk window rendering the real
+  Home Player homescreen with live Jellyfin data + artwork.
+- **Native bridge active**: the kiosk's web UI sends
+  `X-Client-Capabilities: play_video,exec,dbus,moonlight,details` (full host set, not the
+  browser stub) — confirming `window.__HOMEPLAYER_BRIDGE__` install + capability detection.
+- **Unit tests**: 50 in `shell/core`, 38 in `shell/src-tauri`, all green.
 
-## What `shell/core/` already delivers (done + tested)
-A `tauri`-free library crate, ~49 native tests green:
-- **`bridge/`** — canonical `Bridge` trait + `Action {r#type,value}` + `BridgeError` (spec R2; Plan E impls this directly), the `OsLauncher` seam, `CAPABILITIES` vocab.
-- **`bridge/dispatch.rs`** — `launch()` routing: exec/dbus/moonlight via `OsLauncher`; play_video/details → `Unsupported`.
-- **`bridge/profiles.rs`** — file-backed per-game GPU `ProfileStore` (`Q-8C`/`Q-12C`/`Q-24C`), XDG path, atomic write (power-loss safe), missing/corrupt → empty.
-- **`input/mapping.rs`** — gamepad(evdev)/CEC/key raw codes → `{dir,source}` (dir vocab exact-matches the web UI's `window.__HOMEPLAYER_INPUT__`, incl. `info`).
-- **`ipid.rs` / `ipid_real.rs`** — the single async `IpidTransport` seam (spec R9) + `RealIpidTransport` graceful Err-stub (no panic) pending the `ipid-ipc` wiring.
-
-## Prerequisites to finish on the TV box
+## Build & run on this machine (nix toolchain + system/apt libs)
+The nix-managed toolchain needs to be pointed at the apt-installed GUI libs:
 ```bash
-# Debian/Ubuntu names (adjust for your distro):
-sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libglib2.0-dev libsoup-3.0-dev \
-                 libcec-dev pkg-config
-cargo install tauri-cli            # the `tauri` CLI
-rustup target add ...              # (already have wasm32 for the web/ build)
+# Build (nix pkg-config must find the apt .pc files):
+PKG_CONFIG_PATH=/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/share/pkgconfig:/usr/lib/pkgconfig \
+  cargo build [--features cec]          # from shell/src-tauri/
+# Run (nix ld-linux must find the system .so):
+LD_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu:/usr/lib ./target/debug/home-player-shell
 ```
+Prereqs (already installed here): `libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev
+libjavascriptcoregtk-4.1-dev libglib2.0-dev libcec-dev pkg-config build-essential`, and
+`cargo install tauri-cli --version "^2.0"` (build WITHOUT `--locked` to avoid an old-rustix
+vs nix-nightly incompatibility).
 
-## Gated tasks (author against `shell/src-tauri/`, depend on `shell/core/`)
-The Tauri binary crate `shell/src-tauri/` depends on `home-player-shell-core` (path dep) +
-`tauri`, and wires the tested core to the runtime. Each task's brief is in
-`docs/superpowers/plans/2026-06-24-d-tv-tauri-shell-bridge.md`.
-
-| Task | What it does | Needs |
+## Remaining gates (need the real TV box / external wiring)
+| Gate | What's left | Needs |
 |---|---|---|
-| **T1** | Scaffold the Tauri 2 crate; fullscreen kiosk window | tauri CLI + WebKitGTK |
-| **T4** | Real `OsLauncher` impl (process spawn, D-Bus via zbus, Moonlight command) | runtime; D-Bus session |
-| **T7** | Input-forwarding sink → JS-eval forwarder (`window.__HOMEPLAYER_INPUT__`) | Tauri webview |
-| **T8** | Tauri command handlers (`bridge_capabilities`/`bridge_launch`/`bridge_pick_gpu_profile`) | tauri |
-| **T8a** | `DesktopBridge` (impl the core `Bridge`) + `select_bridge()` | tauri + core |
-| **T9** | Native GPU-picker dialog + real `GpuPicker` impl | tauri-plugin-dialog |
-| **T10** | Bridge JS injection (preload script defining `window.__HOMEPLAYER_BRIDGE__`) | tauri webview |
-| **T11** | Gamepad reader (evdev) feeding the input sink | gamepad hardware |
-| **T12** | CEC reader (libcec) feeding the input sink | libcec + CEC-capable HDMI |
-| **T14** | Wire everything into the Tauri builder (run entry point) | tauri |
-| **T15** | systemd user service for kiosk autostart | the TV box |
-| **T16** | Point Tauri `frontendDist` at the `web/` Trunk build output | web/ dist (done) |
+| **CEC live** | TV-remote input actually drives nav (reader is built, feature-gated) | CEC-capable HDMI + `--features cec` build |
+| **Gamepad live** | Controller nav end-to-end; also **no hot-plug** (device discovery runs once at startup) | a gamepad on the TV |
+| **GPU picker dialog** | The native dialog appears + selection persists | a real launch flow + display |
+| **App/game/D-Bus launch** | `SystemLauncher` actually spawns apps / Moonlight / D-Bus calls | desktop apps + the gaming VM (Sunshine) |
+| **Fullscreen** | Kiosk did not visibly go fullscreen on this Wayland session (~890×690) | verify on the TV's compositor |
+| **ipid-ipc (Task 13)** | Replace the `RealIpidTransport` Err-stub with real daemon wiring (3 `TODO(ipid-ipc integration gate)` in `shell/core/src/ipid_real.rs`); `cargo doc -p ipid-ipc` to confirm the API. Until then the kiosk uses the `OfflineTransport` fallback (default backend `127.0.0.1:9600`) — which is correct for local/LAN. | the `ipid-ipc` crate API |
 
-The `cargo doc -p ipid-ipc` verification (Task 13's real wiring) is also a gate — confirm the
-`ipid-ipc` daemon-client API, then replace the `RealIpidTransport` Err-stub (3 `TODO(ipid-ipc
-integration gate)` markers in `shell/core/src/ipid_real.rs`).
+## Portability note
+`shell/src-tauri/.cargo/config.toml` (added in T14) carries a nix libudev linker path for
+this machine. **Verify it doesn't break the build on the actual TV box** (it may be
+machine-specific) — see the final review.
 
-## ✅ Resolved: the moonlight action value format
-**Decision (owner, 2026-06-24): Option B — the backend emits structured `{vm_host}\t{sunshine_app}`.**
-`backend/home_player/providers/gamesync.py` now emits the moonlight action `value` as
-tab-separated `{vm_host}\t{sunshine_app}`, matching the shell dispatch parser
-(`shell/core/src/bridge/dispatch.rs`, `split_once('\t')`). The web UI passes the value through
-opaquely, so B↔D now agree. T4's real Moonlight launch (still a gate) consumes `(vm_host,
-sunshine_app)` from the parsed value.
-
-*Note:* the **test-only** `MockBridge` example in `shell/core/src/bridge/mod.rs` historically
-parsed `|`; the canonical `dispatch()` and the real `DesktopBridge` (T8a) use `\t` — follow
-`dispatch()`.
+## Moonlight action format (resolved)
+The moonlight action `value` is tab-separated `{vm_host}\t{sunshine_app}`
+(`backend/.../gamesync.py` emits it; `shell/core/.../dispatch.rs` parses on `\t`). The web
+UI passes it through opaquely; the real Moonlight launch in `SystemLauncher` (T4) consumes
+the parsed `(vm_host, sunshine_app)`.
