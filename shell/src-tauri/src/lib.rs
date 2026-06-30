@@ -40,6 +40,11 @@ pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>) {
             use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
             let handle = app.handle().clone();
+
+            // Arm the GPU picker so DialogGpuPicker::pick() can open a dialog.
+            // Must happen before any pick_gpu_profile command is dispatched.
+            bridge::gpu_picker::set_app_handle(handle.clone());
+
             app.manage(AppState { bridge: bridge.clone() });
 
             // Resolve the backend base URL over IPID (logged; the web UI
@@ -72,6 +77,8 @@ pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>) {
 
             // Start input device readers.
             let sink: Arc<dyn InputSink> = Arc::new(WebviewSink { app: handle.clone() });
+            // evdev (gamepad) is Linux-only; Android uses its own input stack.
+            #[cfg(target_os = "linux")]
             input::gamepad::spawn_gamepad_reader(sink.clone());
             input::cec::spawn_cec_reader(sink);
 

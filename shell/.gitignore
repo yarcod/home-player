@@ -1,2 +1,5 @@
 /src-tauri/target
 /src-tauri/gen
+# Machine-specific linker config for nix dev machines (libudev/libcec path).
+# On normal distros, use PKG_CONFIG_PATH; see shell/README.md.
+/src-tauri/.cargo/config.toml
