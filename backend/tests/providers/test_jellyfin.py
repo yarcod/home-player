@@ -157,3 +157,42 @@ def test_map_item_has_real_stream_url_then_details():
     assert details_c.type == "details"
     assert details_c.value == "jellyfin:movie:abc"
     assert item.action.type == "url"
+
+
+class TestEpisodeSubtitleFallbacks:
+    """Episodes with missing/garbage metadata should not surface "S1 E?" or raw
+    release filenames as subtitles."""
+
+    def _map(self, **overrides):
+        p = JellyfinProvider()
+        p._user_id = "u"
+        p._token = "t"
+        raw = {"Id": "ep1", "Type": "Episode", "SeriesName": "Show", **overrides}
+        return p._map_item(raw)
+
+    def test_full_metadata_unchanged(self):
+        item = self._map(Name="Killahead, Part One", ParentIndexNumber=1, IndexNumber=6)
+        assert item.subtitle == "S1 E6 · Killahead, Part One"
+
+    def test_filename_name_with_missing_episode_number_drops_subtitle(self):
+        item = self._map(
+            Name="BBC.Planet.Earth.II.3of6.Jungles.1080p.HDTV.x265.AAC",
+            ParentIndexNumber=1,
+        )
+        assert item.subtitle == "S1"
+
+    def test_filename_name_with_full_numbers_keeps_numbers_only(self):
+        item = self._map(
+            Name="Historieatarna.S01E06.SWEDiSH.REPACK.720p.HDTV.x264-GRUPP",
+            ParentIndexNumber=1,
+            IndexNumber=6,
+        )
+        assert item.subtitle == "S1 E6"
+
+    def test_clean_name_with_missing_season_keeps_name(self):
+        item = self._map(Name="The Boy in the Iceberg", IndexNumber=1)
+        assert item.subtitle == "E1 · The Boy in the Iceberg"
+
+    def test_no_numbers_filename_name_gives_no_subtitle(self):
+        item = self._map(Name="Some.Show.S01E01.720p.WEB-DL.x264")
+        assert item.subtitle is None

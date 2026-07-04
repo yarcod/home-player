@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 
 import httpx
 
@@ -8,6 +9,29 @@ from home_player.models import Action, ActionCandidate, ActionType, Capability, 
 from home_player.providers import Provider
 
 logger = logging.getLogger(__name__)
+
+# Release-name artifacts (resolution, codec, source tags) that mark an episode
+# "Name" as a raw filename rather than a real title.
+_RELEASE_TAG = re.compile(r"\b(\d{3,4}p|x26[45]|h\.?26[45]|hdtv|web-?dl|webrip|bluray|repack)\b", re.IGNORECASE)
+
+
+def _looks_like_filename(name: str) -> bool:
+    if _RELEASE_TAG.search(name):
+        return True
+    return " " not in name and name.count(".") >= 2
+
+
+def _episode_subtitle(raw: dict) -> str | None:
+    parts = []
+    s = raw.get("ParentIndexNumber")
+    e = raw.get("IndexNumber")
+    se = "".join(f"{p}{n}" for p, n in (("S", s), (" E", e)) if n is not None).strip()
+    if se:
+        parts.append(se)
+    name = raw.get("Name")
+    if name and not _looks_like_filename(name):
+        parts.append(name)
+    return " · ".join(parts) or None
 
 
 class JellyfinProvider(Provider):
@@ -138,9 +162,7 @@ class JellyfinProvider(Provider):
 
         subtitle = None
         if item_type == "episode":
-            s = raw.get("ParentIndexNumber", "?")
-            e = raw.get("IndexNumber", "?")
-            subtitle = f"S{s} E{e} \u00b7 {raw['Name']}"
+            subtitle = _episode_subtitle(raw)
 
         runtime = raw.get("RunTimeTicks")
         runtime_min = int(runtime / 600000000) if runtime else None
