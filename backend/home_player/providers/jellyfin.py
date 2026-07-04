@@ -63,6 +63,20 @@ def _subtitle_tracks(item_id: str, source: dict) -> list[dict]:
     return tracks
 
 
+def _audio_tracks(source: dict) -> list[dict]:
+    return [
+        {
+            "index": stream["Index"],
+            "language": stream.get("Language"),
+            "title": stream.get("DisplayTitle"),
+            "channels": stream.get("Channels"),
+            "codec": stream.get("Codec"),
+        }
+        for stream in source.get("MediaStreams") or []
+        if stream.get("Type") == "Audio"
+    ]
+
+
 # Release-name artifacts (resolution, codec, source tags) that mark an episode
 # "Name" as a raw filename rather than a real title.
 _RELEASE_TAG = re.compile(r"\b(\d{3,4}p|x26[45]|h\.?26[45]|hdtv|web-?dl|webrip|bluray|repack)\b", re.IGNORECASE)
@@ -135,6 +149,8 @@ class JellyfinProvider(Provider):
         video_codecs: list[str],
         audio_codecs: list[str],
         subtitle_stream_index: int | None = None,
+        audio_stream_index: int | None = None,
+        media_source_id: str | None = None,
     ) -> dict:
         """Negotiate playback via PlaybackInfo with a device profile built from
         the client's decodable codecs, so the server stream-copies (remuxes)
@@ -181,6 +197,16 @@ class JellyfinProvider(Provider):
             # silently dropped for direct-playable sources.
             body["SubtitleStreamIndex"] = subtitle_stream_index
             body["EnableDirectPlay"] = False
+        if audio_stream_index is not None:
+            # A non-default audio track only exists in a remux/transcode:
+            # direct play serves the original file and silently drops the
+            # selection.
+            body["AudioStreamIndex"] = audio_stream_index
+            body["EnableDirectPlay"] = False
+        if media_source_id is not None:
+            # Verified live (10.11.8): without a matching MediaSourceId in
+            # the request, Jellyfin silently ignores AudioStreamIndex.
+            body["MediaSourceId"] = media_source_id
         resp = await self._client.post(
             f"/Items/{item_id}/PlaybackInfo", params={"userId": self._user_id}, json=body
         )
@@ -201,12 +227,19 @@ class JellyfinProvider(Provider):
             item_id, session["play_session_id"], session["resume_ticks"],
         )
         subtitles = _subtitle_tracks(item_id, source)
+        tracks = {
+            "subtitles": subtitles,
+            "audio_tracks": _audio_tracks(source),
+            # Which audio stream the negotiated job actually plays — lets the
+            # client mark the active track in its picker.
+            "audio_stream_index": source.get("DefaultAudioStreamIndex"),
+        }
         if source.get("SupportsDirectPlay"):
             url = (
                 f"/stream/jellyfin/Videos/{item_id}/stream?static=true"
                 f"&api_key={self._token}&MediaSourceId={source['Id']}"
             )
-            return {"url": url, "play_method": "direct", "session": session, "subtitles": subtitles}
+            return {"url": url, "play_method": "direct", "session": session, **tracks}
         transcoding_url = source.get("TranscodingUrl")
         if not transcoding_url:
             raise ValueError(f"No playable source for Jellyfin item {item_id}")
@@ -223,7 +256,7 @@ class JellyfinProvider(Provider):
             "url": f"/stream/jellyfin{transcoding_url}",
             "play_method": "hls",
             "session": session,
-            "subtitles": subtitles,
+            **tracks,
         }
 
     async def report_playback(

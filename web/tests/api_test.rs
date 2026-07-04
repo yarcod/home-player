@@ -88,3 +88,39 @@ fn play_resolution_without_subtitles_defaults_to_empty() {
     let res: PlayResolution = serde_json::from_str(json).unwrap();
     assert!(res.subtitles.is_empty());
 }
+
+#[wasm_bindgen_test]
+fn play_resolution_parses_audio_tracks_and_active_index() {
+    use home_player_web::api::PlayResolution;
+    let json = r#"{
+        "url": "/stream/x.m3u8",
+        "play_method": "hls",
+        "audio_tracks": [
+            {"index": 1, "language": "eng", "title": "English - Dolby Digital+ - 5.1",
+             "channels": 6, "codec": "eac3"},
+            {"index": 2, "language": null, "title": null, "channels": null, "codec": null}
+        ],
+        "audio_stream_index": 1
+    }"#;
+    let res: PlayResolution = serde_json::from_str(json).unwrap();
+    assert_eq!(res.audio_tracks.len(), 2);
+    let first = &res.audio_tracks[0];
+    assert_eq!(first.index, 1);
+    assert_eq!(first.language.as_deref(), Some("eng"));
+    assert_eq!(first.title.as_deref(), Some("English - Dolby Digital+ - 5.1"));
+    assert_eq!(first.channels, Some(6));
+    assert_eq!(first.codec.as_deref(), Some("eac3"));
+    let bare = &res.audio_tracks[1];
+    assert_eq!(bare.index, 2);
+    assert!(bare.language.is_none() && bare.title.is_none());
+    assert_eq!(res.audio_stream_index, Some(1));
+}
+
+#[wasm_bindgen_test]
+fn play_resolution_without_audio_tracks_defaults_to_empty() {
+    use home_player_web::api::PlayResolution;
+    let json = r#"{"url": "/stream/x.mp4", "play_method": "direct"}"#;
+    let res: PlayResolution = serde_json::from_str(json).unwrap();
+    assert!(res.audio_tracks.is_empty());
+    assert!(res.audio_stream_index.is_none());
+}

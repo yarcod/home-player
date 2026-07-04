@@ -40,7 +40,8 @@ class TestPlayEndpoint:
         assert data["url"] == "/stream/jellyfin/videos/abc/master.m3u8?x=1"
         assert data["play_method"] == "hls"
         provider.resolve_stream.assert_awaited_once_with(
-            "abc", ["hevc", "h264"], ["aac", "mp3"], subtitle_stream_index=None
+            "abc", ["hevc", "h264"], ["aac", "mp3"],
+            subtitle_stream_index=None, audio_stream_index=None, media_source_id=None
         )
 
     async def test_defaults_to_safe_codecs_when_unspecified(self):
@@ -50,7 +51,7 @@ class TestPlayEndpoint:
         resp = await client.get("/play/jellyfin/abc")
         assert resp.status_code == 200
         provider.resolve_stream.assert_awaited_once_with(
-            "abc", ["h264"], ["aac"], subtitle_stream_index=None
+            "abc", ["h264"], ["aac"], subtitle_stream_index=None, audio_stream_index=None, media_source_id=None
         )
 
     async def test_subtitle_stream_index_forwarded(self):
@@ -60,7 +61,29 @@ class TestPlayEndpoint:
         resp = await client.get("/play/jellyfin/abc?subtitle_stream_index=3")
         assert resp.status_code == 200
         provider.resolve_stream.assert_awaited_once_with(
-            "abc", ["h264"], ["aac"], subtitle_stream_index=3
+            "abc", ["h264"], ["aac"], subtitle_stream_index=3, audio_stream_index=None, media_source_id=None
+        )
+
+    async def test_audio_stream_index_forwarded(self):
+        provider = _fake_jellyfin()
+        app = create_app(config=AppConfig(), registry=_registry_with(provider))
+        client = await _client(app)
+        resp = await client.get("/play/jellyfin/abc?audio_stream_index=2")
+        assert resp.status_code == 200
+        provider.resolve_stream.assert_awaited_once_with(
+            "abc", ["h264"], ["aac"],
+            subtitle_stream_index=None, audio_stream_index=2, media_source_id=None
+        )
+
+    async def test_media_source_id_forwarded(self):
+        provider = _fake_jellyfin()
+        app = create_app(config=AppConfig(), registry=_registry_with(provider))
+        client = await _client(app)
+        resp = await client.get("/play/jellyfin/abc?audio_stream_index=2&media_source_id=ms9")
+        assert resp.status_code == 200
+        provider.resolve_stream.assert_awaited_once_with(
+            "abc", ["h264"], ["aac"],
+            subtitle_stream_index=None, audio_stream_index=2, media_source_id="ms9"
         )
 
     async def test_unknown_provider_404(self):

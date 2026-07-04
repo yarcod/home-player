@@ -169,6 +169,24 @@ fn dom_player_view_hides_subtitle_button_without_tracks() {
     remove_container(&container);
 }
 
+/// No audio button when the stream has no (or only one) audio track.
+#[wasm_bindgen_test]
+fn dom_player_view_hides_audio_button_without_switchable_tracks() {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <PlayerView url="http://example.com/video.mp4".to_string()
+                base="http://127.0.0.1:9600".to_string()
+                on_close=Callback::new(|_| {}) />
+        }
+    });
+    assert!(
+        container.query_selector("[data-testid='player-audio']").unwrap().is_none(),
+        "audio button must be hidden when there is nothing to switch to"
+    );
+    remove_container(&container);
+}
+
 /// Negotiation failure must surface a visible error, not just a console log.
 #[wasm_bindgen_test]
 async fn dom_player_view_negotiation_failure_shows_error() {

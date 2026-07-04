@@ -392,6 +392,121 @@ class TestResolveStream:
         assert "SubtitleStreamIndex" not in body
         assert body["EnableDirectPlay"] is True
 
+    _AUDIO_STREAMS = [
+        {"Type": "Video", "Index": 0, "Codec": "h264"},
+        {"Type": "Audio", "Index": 1, "Codec": "eac3", "Language": "eng",
+         "DisplayTitle": "English - Dolby Digital+ - 5.1", "Channels": 6},
+        {"Type": "Audio", "Index": 2, "Codec": "eac3", "Language": "spa",
+         "DisplayTitle": "Español - Dolby Digital+ - 5.1", "Channels": 6},
+        {"Type": "Subtitle", "Index": 3, "Codec": "subrip", "Language": "eng"},
+    ]
+
+    async def test_audio_streams_listed_for_both_play_methods(self, provider):
+        for source in (
+            {"Id": "ms9", "SupportsDirectPlay": True, "Container": "mp4",
+             "MediaStreams": self._AUDIO_STREAMS},
+            {"Id": "ms9", "SupportsDirectPlay": False,
+             "TranscodingUrl": "/videos/abc/master.m3u8?x=1",
+             "MediaStreams": self._AUDIO_STREAMS},
+        ):
+            cp, cg, _, _ = self._mock_client(provider, self._playback_info(source))
+            with cp, cg:
+                result = await provider.resolve_stream("abc", ["h264"], ["aac"])
+            assert result["audio_tracks"] == [
+                {"index": 1, "language": "eng", "title": "English - Dolby Digital+ - 5.1",
+                 "channels": 6, "codec": "eac3"},
+                {"index": 2, "language": "spa", "title": "Español - Dolby Digital+ - 5.1",
+                 "channels": 6, "codec": "eac3"},
+            ]
+
+    async def test_no_audio_streams_yields_empty_list(self, provider):
+        payload = self._playback_info(
+            {"Id": "ms9", "SupportsDirectPlay": True, "Container": "mp4"}
+        )
+        cp, cg, _, _ = self._mock_client(provider, payload)
+        with cp, cg:
+            result = await provider.resolve_stream("abc", ["h264"], ["aac"])
+        assert result["audio_tracks"] == []
+
+    async def test_default_audio_index_reported_for_active_track_marking(self, provider):
+        payload = self._playback_info({
+            "Id": "ms9", "SupportsDirectPlay": True, "Container": "mp4",
+            "MediaStreams": self._AUDIO_STREAMS,
+            "DefaultAudioStreamIndex": 2,
+        })
+        cp, cg, _, _ = self._mock_client(provider, payload)
+        with cp, cg:
+            result = await provider.resolve_stream("abc", ["h264"], ["aac"])
+        assert result["audio_stream_index"] == 2
+
+    async def test_missing_default_audio_index_yields_none(self, provider):
+        payload = self._playback_info(
+            {"Id": "ms9", "SupportsDirectPlay": True, "Container": "mp4"}
+        )
+        cp, cg, _, _ = self._mock_client(provider, payload)
+        with cp, cg:
+            result = await provider.resolve_stream("abc", ["h264"], ["aac"])
+        assert result["audio_stream_index"] is None
+
+    async def test_explicit_audio_index_selects_track_and_disables_direct_play(self, provider):
+        # A non-default audio track only exists in a remux/transcode: with
+        # direct play left on, Jellyfin serves the original file and the
+        # selection is silently dropped.
+        payload = self._playback_info({
+            "Id": "ms9",
+            "SupportsDirectPlay": False,
+            "TranscodingUrl": "/videos/abc/master.m3u8?AudioStreamIndex=2&VideoCodec=h264",
+        })
+        cp, cg, mock_post, _ = self._mock_client(provider, payload)
+        with cp, cg:
+            result = await provider.resolve_stream(
+                "abc", ["h264"], ["aac"], audio_stream_index=2
+            )
+        body = mock_post.call_args.kwargs["json"]
+        assert body["AudioStreamIndex"] == 2
+        assert body["EnableDirectPlay"] is False
+        assert "AudioStreamIndex=2" in result["url"]
+
+    async def test_media_source_id_included_in_playback_info_body(self, provider):
+        # Verified live (Jellyfin 10.11.8): AudioStreamIndex in the
+        # PlaybackInfo body (or query) is silently ignored unless the request
+        # also names a matching MediaSourceId. The client carries the id from
+        # its session, so re-negotiation passes it back.
+        payload = self._playback_info({
+            "Id": "ms9",
+            "SupportsDirectPlay": False,
+            "TranscodingUrl": "/videos/abc/master.m3u8?AudioStreamIndex=2",
+        })
+        cp, cg, mock_post, _ = self._mock_client(provider, payload)
+        with cp, cg:
+            await provider.resolve_stream(
+                "abc", ["h264"], ["aac"], audio_stream_index=2, media_source_id="ms9"
+            )
+        body = mock_post.call_args.kwargs["json"]
+        assert body["MediaSourceId"] == "ms9"
+        assert body["AudioStreamIndex"] == 2
+
+    async def test_no_media_source_id_omits_field(self, provider):
+        payload = self._playback_info(
+            {"Id": "ms9", "SupportsDirectPlay": True, "Container": "mp4"}
+        )
+        cp, cg, mock_post, _ = self._mock_client(provider, payload)
+        with cp, cg:
+            await provider.resolve_stream("abc", ["h264"], ["aac"])
+        body = mock_post.call_args.kwargs["json"]
+        assert "MediaSourceId" not in body
+
+    async def test_no_audio_index_omits_field_and_keeps_direct_play(self, provider):
+        payload = self._playback_info(
+            {"Id": "ms9", "SupportsDirectPlay": True, "Container": "mp4"}
+        )
+        cp, cg, mock_post, _ = self._mock_client(provider, payload)
+        with cp, cg:
+            await provider.resolve_stream("abc", ["h264"], ["aac"])
+        body = mock_post.call_args.kwargs["json"]
+        assert "AudioStreamIndex" not in body
+        assert body["EnableDirectPlay"] is True
+
     async def test_subtitle_without_display_title_or_language_still_listed(self, provider):
         payload = self._playback_info({
             "Id": "ms9", "SupportsDirectPlay": True, "Container": "mp4",

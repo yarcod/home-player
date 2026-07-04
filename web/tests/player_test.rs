@@ -43,6 +43,8 @@ fn negotiation_request_carries_codec_lists() {
         &["hevc".to_string(), "h264".to_string()],
         &["aac".to_string(), "mp3".to_string()],
         None,
+        None,
+        None,
     );
     assert_eq!(
         url,
@@ -60,10 +62,50 @@ fn negotiation_request_carries_explicit_subtitle_index() {
         &["h264".to_string()],
         &["aac".to_string()],
         Some(3),
+        None,
+        None,
     );
     assert_eq!(
         url,
         "http://127.0.0.1:9600/play/jellyfin/abc?video_codecs=h264&audio_codecs=aac&subtitle_stream_index=3"
+    );
+}
+
+#[wasm_bindgen_test]
+fn negotiation_request_carries_explicit_audio_index() {
+    // Audio-track switch: re-negotiation asks the server for exactly this
+    // audio stream.
+    let url = negotiation_request_url(
+        "http://127.0.0.1:9600",
+        "/play/jellyfin/abc",
+        &["h264".to_string()],
+        &["aac".to_string()],
+        None,
+        Some(2),
+        None,
+    );
+    assert_eq!(
+        url,
+        "http://127.0.0.1:9600/play/jellyfin/abc?video_codecs=h264&audio_codecs=aac&audio_stream_index=2"
+    );
+}
+
+#[wasm_bindgen_test]
+fn negotiation_request_carries_media_source_id() {
+    // Jellyfin ignores AudioStreamIndex unless the request also names the
+    // media source — re-negotiation passes the session's id back.
+    let url = negotiation_request_url(
+        "http://127.0.0.1:9600",
+        "/play/jellyfin/abc",
+        &["h264".to_string()],
+        &["aac".to_string()],
+        None,
+        Some(2),
+        Some("ms9"),
+    );
+    assert_eq!(
+        url,
+        "http://127.0.0.1:9600/play/jellyfin/abc?video_codecs=h264&audio_codecs=aac&audio_stream_index=2&media_source_id=ms9"
     );
 }
 

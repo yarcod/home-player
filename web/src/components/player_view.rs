@@ -1,4 +1,5 @@
-use crate::api::{negotiate_play, SubtitleTrack};
+use crate::api::{negotiate_play, AudioTrack, SubtitleTrack};
+use crate::components::audio_menu::{audio_switchable, AudioMenu};
 use crate::components::subtitle_menu::{subtitle_label, SubtitleMenu};
 use crate::config::resolve_image_url;
 use crate::player::{
@@ -45,18 +46,28 @@ pub fn PlayerView(url: String, base: String, on_close: Callback<()>) -> impl Int
     let active_sub = create_rw_signal(None::<i64>);
     let menu_open = create_rw_signal(false);
 
+    let audio_tracks = create_rw_signal(Vec::<AudioTrack>::new());
+    // What the server picked for the current session vs. what the user chose.
+    // Only an explicit user choice is sent back on re-negotiation — echoing
+    // the server default would needlessly force direct play off.
+    let default_audio = create_rw_signal(None::<i64>);
+    let chosen_audio = create_rw_signal(None::<i64>);
+    let audio_menu_open = create_rw_signal(false);
+
     // Negotiate against the backend and attach the resulting stream.
     // `burn_in` opts into server-side encoding of a bitmap subtitle;
+    // `audio` selects a non-default audio track; `source_id` pins the
+    // session's media source (Jellyfin ignores an audio index without it);
     // `resume_override` carries the pre-switch position across a
     // re-negotiation (otherwise the session's saved resume point is used).
-    let negotiate_and_attach: Rc<dyn Fn(Option<i64>, Option<f64>)> = {
+    let negotiate_and_attach: Rc<dyn Fn(Option<i64>, Option<i64>, Option<String>, Option<f64>)> = {
         let base = base.clone();
         let url = url.clone();
         let attach_handle = attach_handle.clone();
         let report_ctx = report_ctx.clone();
         let resume_to = resume_to.clone();
         let alive = alive.clone();
-        Rc::new(move |burn_in, resume_override| {
+        Rc::new(move |burn_in, audio, source_id: Option<String>, resume_override| {
             let Some(el) = video_ref.get_untracked() else {
                 return;
             };
@@ -67,6 +78,8 @@ pub fn PlayerView(url: String, base: String, on_close: Callback<()>) -> impl Int
                 &detect_video_codecs(),
                 &detect_audio_codecs(),
                 burn_in,
+                audio,
+                source_id.as_deref(),
             );
             let base = base.clone();
             let attach_handle = attach_handle.clone();
@@ -99,6 +112,8 @@ pub fn PlayerView(url: String, base: String, on_close: Callback<()>) -> impl Int
                             })));
                         }
                         subtitles.set(res.subtitles);
+                        audio_tracks.set(res.audio_tracks);
+                        default_audio.set(res.audio_stream_index);
                         let resolved = resolve_image_url(&base, &res.url);
                         attach_handle.replace(Some(attach_source(&video, &resolved, start_at)));
                     }
@@ -123,7 +138,7 @@ pub fn PlayerView(url: String, base: String, on_close: Callback<()>) -> impl Int
                 if is_negotiation_url(&url) {
                     // /play action: ask the backend for a stream negotiated
                     // against this webview's decodable codecs, then attach.
-                    negotiate_and_attach(None, None);
+                    negotiate_and_attach(None, None, None, None);
                 } else {
                     // The backend emits relative /stream/... action URLs;
                     // resolve them against the backend base or the request
@@ -228,33 +243,26 @@ pub fn PlayerView(url: String, base: String, on_close: Callback<()>) -> impl Int
         }
     };
 
-    // Subtitle choice from the menu. Text tracks flip locally; a change in
-    // burn-in state (bitmap picked, or dropped) needs a new server session:
-    // stop the old one, re-negotiate, resume where we were.
-    let on_sub_select = {
+    // Track changes that only exist in a new server job (bitmap burn-in,
+    // audio switch) need a new session: report the old one stopped (kills
+    // its transcode job server-side), re-negotiate, resume where we were.
+    let restart_session: Rc<dyn Fn(Option<i64>, Option<i64>)> = {
         let report_ctx = report_ctx.clone();
         let started_sent = started_sent.clone();
         let session_alive = session_alive.clone();
         let attach_handle = attach_handle.clone();
         let last_position = last_position.clone();
         let negotiate_and_attach = negotiate_and_attach.clone();
-        Callback::new(move |sel: Option<i64>| {
-            menu_open.set(false);
-            let subs = subtitles.get_untracked();
-            let is_burn = |i: &i64| subs.iter().any(|t| t.index == *i && !t.is_text);
-            let prev_burn = active_sub.get_untracked().filter(|i| is_burn(i));
-            let new_burn = sel.filter(|i| is_burn(i));
-            active_sub.set(sel);
-            if let Some(el) = video_ref.get_untracked() {
-                apply_text_modes(&el, sel);
-            }
-            if new_burn == prev_burn {
-                return;
-            }
+        Rc::new(move |burn_in, audio| {
             let position = last_position.get();
+            // Pin the source we were playing: Jellyfin only honors an
+            // explicit audio index when the request names the media source.
+            let source_id = report_ctx
+                .borrow()
+                .as_ref()
+                .map(|ctx| ctx.media_source_id.clone());
             if started_sent.get() {
                 if let Some(ctx) = report_ctx.borrow().clone() {
-                    // Kills the old transcode job server-side.
                     spawn_local(async move {
                         send_report(&ctx, "stopped", position, true).await;
                     });
@@ -270,7 +278,48 @@ pub fn PlayerView(url: String, base: String, on_close: Callback<()>) -> impl Int
                 handle.detach(el.as_deref());
             }
             status.set(PlayerStatus::Loading);
-            negotiate_and_attach(new_burn, Some(position));
+            negotiate_and_attach(burn_in, audio, source_id, Some(position));
+        })
+    };
+
+    // Subtitle choice from the menu. Text tracks flip locally; a change in
+    // burn-in state (bitmap picked, or dropped) restarts the session.
+    let on_sub_select = {
+        let restart_session = restart_session.clone();
+        Callback::new(move |sel: Option<i64>| {
+            menu_open.set(false);
+            let subs = subtitles.get_untracked();
+            let is_burn = |i: &i64| subs.iter().any(|t| t.index == *i && !t.is_text);
+            let prev_burn = active_sub.get_untracked().filter(|i| is_burn(i));
+            let new_burn = sel.filter(|i| is_burn(i));
+            active_sub.set(sel);
+            if let Some(el) = video_ref.get_untracked() {
+                apply_text_modes(&el, sel);
+            }
+            if new_burn == prev_burn {
+                return;
+            }
+            restart_session(new_burn, chosen_audio.get_untracked());
+        })
+    };
+
+    // Audio choice from the menu: a different track only exists in a new
+    // server job, so any change restarts the session at the same position.
+    // The subtitle burn-in choice must survive the restart.
+    let on_audio_select = {
+        let restart_session = restart_session.clone();
+        Callback::new(move |sel: i64| {
+            audio_menu_open.set(false);
+            let current = chosen_audio.get_untracked().or(default_audio.get_untracked());
+            if current == Some(sel) {
+                return;
+            }
+            chosen_audio.set(Some(sel));
+            let subs = subtitles.get_untracked();
+            let burn = active_sub
+                .get_untracked()
+                .filter(|i| subs.iter().any(|t| t.index == *i && !t.is_text));
+            restart_session(burn, Some(sel));
         })
     };
 
@@ -355,6 +404,10 @@ pub fn PlayerView(url: String, base: String, on_close: Callback<()>) -> impl Int
                 _ => None,
             }}
             <div class="player-controls-top">
+                {move || audio_switchable(&audio_tracks.get()).then(|| view! {
+                    <button class="player-audio" data-testid="player-audio"
+                        on:click=move |_| audio_menu_open.set(true)>"Audio"</button>
+                })}
                 {move || (!subtitles.get().is_empty()).then(|| view! {
                     <button class="player-subtitles" data-testid="player-subtitles"
                         on:click=move |_| menu_open.set(true)>"Subtitles"</button>
@@ -368,6 +421,13 @@ pub fn PlayerView(url: String, base: String, on_close: Callback<()>) -> impl Int
                     active=active_sub.get()
                     on_select=on_sub_select
                     on_close=Callback::new(move |_| menu_open.set(false)) />
+            })}
+            {move || audio_menu_open.get().then(|| view! {
+                <AudioMenu
+                    tracks=audio_tracks.get()
+                    active=chosen_audio.get().or(default_audio.get())
+                    on_select=on_audio_select
+                    on_close=Callback::new(move |_| audio_menu_open.set(false)) />
             })}
         </div>
     }

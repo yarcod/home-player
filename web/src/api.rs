@@ -28,6 +28,17 @@ pub struct SubtitleTrack {
     pub url: Option<String>,
 }
 
+/// One audio stream of the negotiated media source. Switching tracks means
+/// re-negotiating with an explicit audio_stream_index.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct AudioTrack {
+    pub index: i64,
+    pub language: Option<String>,
+    pub title: Option<String>,
+    pub channels: Option<i64>,
+    pub codec: Option<String>,
+}
+
 /// Backend /play response: the negotiated stream URL for this client.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct PlayResolution {
@@ -37,6 +48,11 @@ pub struct PlayResolution {
     pub session: Option<PlaySession>,
     #[serde(default)]
     pub subtitles: Vec<SubtitleTrack>,
+    #[serde(default)]
+    pub audio_tracks: Vec<AudioTrack>,
+    /// The audio stream the negotiated job actually plays.
+    #[serde(default)]
+    pub audio_stream_index: Option<i64>,
 }
 
 /// Negotiate playback: GET the /play request URL (built with this client's

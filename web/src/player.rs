@@ -17,13 +17,18 @@ pub fn is_negotiation_url(url: &str) -> bool {
 }
 
 /// Build the /play request URL carrying this client's decodable codecs.
-/// An explicit subtitle index opts into server-side burn-in of that stream.
+/// An explicit subtitle index opts into server-side burn-in of that stream;
+/// an explicit audio index selects that track in the negotiated job.
+/// `media_source_id` pins the session's source on re-negotiation — Jellyfin
+/// silently ignores AudioStreamIndex without it.
 pub fn negotiation_request_url(
     base: &str,
     action_url: &str,
     video_codecs: &[String],
     audio_codecs: &[String],
     subtitle_stream_index: Option<i64>,
+    audio_stream_index: Option<i64>,
+    media_source_id: Option<&str>,
 ) -> String {
     let mut url = format!(
         "{}{}?video_codecs={}&audio_codecs={}",
@@ -34,6 +39,12 @@ pub fn negotiation_request_url(
     );
     if let Some(idx) = subtitle_stream_index {
         url.push_str(&format!("&subtitle_stream_index={idx}"));
+    }
+    if let Some(idx) = audio_stream_index {
+        url.push_str(&format!("&audio_stream_index={idx}"));
+    }
+    if let Some(id) = media_source_id {
+        url.push_str(&format!("&media_source_id={id}"));
     }
     url
 }
