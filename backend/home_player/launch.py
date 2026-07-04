@@ -67,6 +67,10 @@ class LaunchManager:
         s = self._sessions.get(item_id)
         return s.last if s else None
 
+    @staticmethod
+    def _is_terminal(s: _Session) -> bool:
+        return s.last is not None and s.last["phase"] in ("ready", "failed")
+
     def _action(self, s: _Session) -> dict:
         return {"type": "moonlight", "value": f"{s.vm_host}\t{s.sunshine_app}"}
 
@@ -103,14 +107,14 @@ class LaunchManager:
 
     async def confirm(self, item_id: str) -> bool:
         s = self._sessions.get(item_id)
-        if not s or self._client is None:
+        if not s or self._client is None or self._is_terminal(s):
             return False
-        await self._client.put_claim(s.vm, s.profile, preempt_active=True)
+        await self._client.put_claim(s.vm, s.profile, tier="game", preempt_active=True)
         return True
 
     async def cancel(self, item_id: str) -> bool:
         s = self._sessions.get(item_id)
-        if not s:
+        if not s or self._is_terminal(s):
             return False
         if s.task:
             s.task.cancel()
@@ -125,7 +129,7 @@ class LaunchManager:
         q = self._client.subscribe()
         try:
             try:
-                doc = await self._client.put_claim(s.vm, s.profile)
+                doc = await self._client.put_claim(s.vm, s.profile, tier="game")
             except Exception as exc:  # noqa: BLE001 - degrade, don't block the launch
                 logger.warning("gpu-manager unreachable (%s); launching directly", exc)
                 await self._emit(s, "ready", None, [])
@@ -148,6 +152,6 @@ class LaunchManager:
                 try:
                     doc = await asyncio.wait_for(q.get(), timeout=remaining)
                 except asyncio.TimeoutError:
-                    doc = {"claims": []} if s.last is None else doc
+                    pass
         finally:
             self._client.unsubscribe(q)

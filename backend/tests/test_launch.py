@@ -121,3 +121,36 @@ async def test_cancel():
     assert await mgr.cancel("gamesync:7")
     assert client.deleted == ["gaming-1"]
     assert sent[-1]["phase"] == "failed" and sent[-1]["reason"] == "cancelled"
+
+
+async def test_cancel_after_ready_is_noop():
+    sent, broadcast = collector()
+    client = FakeClient()
+    mgr = LaunchManager(client, broadcast, vm_map={}, default_profile="Q-8C")
+    await mgr.start("gamesync:7", "gaming-1", "Elden Ring", None)
+    await asyncio.sleep(0)  # let the session task make its first put_claim call
+    client.push(DOC_READY)
+    await asyncio.sleep(0.01)
+    assert sent[-1]["phase"] == "ready"
+    sent_before = len(sent)
+
+    assert not await mgr.cancel("gamesync:7")
+
+    assert client.deleted == []
+    assert len(sent) == sent_before
+    assert sent[-1]["phase"] == "ready"
+    assert mgr.status("gamesync:7")["phase"] == "ready"
+
+
+async def test_confirm_after_failed_is_noop():
+    sent, broadcast = collector()
+    client = FakeClient()
+    mgr = LaunchManager(client, broadcast, vm_map={}, default_profile="Q-8C", timeout=0.05)
+    await mgr.start("gamesync:7", "gaming-1", "Elden Ring", None)
+    await asyncio.sleep(0.2)
+    assert sent[-1]["phase"] == "failed"
+    claims_before = list(client.claims)
+
+    assert not await mgr.confirm("gamesync:7")
+
+    assert client.claims == claims_before
