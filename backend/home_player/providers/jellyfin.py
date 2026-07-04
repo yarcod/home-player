@@ -97,16 +97,20 @@ class JellyfinProvider(Provider):
         self._user_id = config["user_id"]
         self._genre_rows = config.get("genre_rows", [])
         self._headers = {"X-Emby-Token": self._token}
+        self._client = httpx.AsyncClient(base_url=self._url, headers=self._headers, timeout=10)
+
+    def _report_auth(self, play_session_id: str) -> str:
         # /Sessions/Playing* requires a device identity: with a bare
         # X-Emby-Token the live server hangs the request indefinitely.
-        # NOTE: one shared identity means Jellyfin coalesces concurrent
-        # clients into a single session (fine for one household; per-item
-        # UserData stays correct via the dual-write in report_playback).
-        self._report_auth = (
+        # The DeviceId must be per play session: a shared one coalesces all
+        # playbacks into a single Jellyfin session, whose delayed session
+        # flush then overwrites item UserData with stale positions from the
+        # previously played item (verified live: a movie's 600s resume point
+        # was rewritten seconds after an episode's stopped report).
+        return (
             f'MediaBrowser Token="{self._token}", Client="HomePlayer", '
-            f'Device="Backend", DeviceId="homeplayer-backend", Version="1.0"'
+            f'Device="Backend", DeviceId="homeplayer-backend-{play_session_id}", Version="1.0"'
         )
-        self._client = httpx.AsyncClient(base_url=self._url, headers=self._headers, timeout=10)
 
     async def teardown(self) -> None:
         await self._client.aclose()
@@ -257,7 +261,9 @@ class JellyfinProvider(Provider):
             body["PlayMethod"] = "DirectPlay" if play_method == "direct" else "Transcode"
             body["IsPaused"] = is_paused
             body["CanSeek"] = True
-        resp = await self._client.post(path, json=body, headers={"Authorization": self._report_auth})
+        resp = await self._client.post(
+            path, json=body, headers={"Authorization": self._report_auth(play_session_id)}
+        )
         resp.raise_for_status()
         if event in ("progress", "stopped"):
             update = _user_data_update(position_ticks, runtime_ticks)

@@ -523,6 +523,23 @@ class TestReportPlayback:
         assert 'Token="test-token"' in auth
         assert "DeviceId=" in auth
 
+    async def test_reports_use_per_playback_device_identity(self, provider):
+        # One shared DeviceId coalesces every playback into a single Jellyfin
+        # session, and Jellyfin's own delayed session flush then overwrites
+        # item UserData with stale positions from the *previous* item —
+        # clobbering the explicit dual-write (verified live: a movie's resume
+        # point set to 600s was rewritten seconds after an episode's stopped
+        # report). A DeviceId per play session keeps Jellyfin's bookkeeping
+        # scoped to the item it actually belongs to.
+        ctx, mock_post = self._mock_post(provider)
+        with ctx:
+            calls_a = await self._report(provider, mock_post, play_session_id="ps1")
+            calls_b = await self._report(provider, mock_post, play_session_id="ps2")
+        auth_a = calls_a[0].kwargs["headers"]["Authorization"]
+        auth_b = calls_b[-2].kwargs["headers"]["Authorization"]
+        assert 'DeviceId="homeplayer-backend-ps1"' in auth_a
+        assert 'DeviceId="homeplayer-backend-ps2"' in auth_b
+
 
 class TestEpisodeSubtitleFallbacks:
     """Episodes with missing/garbage metadata should not surface "S1 E?" or raw
