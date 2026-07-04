@@ -58,7 +58,14 @@ class GpuManagerClient:
                 async with self._client.stream("GET", "/v1/events", timeout=None) as resp:
                     async for line in resp.aiter_lines():
                         if line.startswith("data: "):
-                            self._publish(json.loads(line[len("data: ") :]))
+                            try:
+                                doc = json.loads(line[len("data: ") :])
+                            except json.JSONDecodeError:
+                                # One corrupt frame shouldn't drop the whole
+                                # connection - log and wait for the next line.
+                                logger.warning("gpu-manager sent malformed event data: %r", line)
+                                continue
+                            self._publish(doc)
                             # Yield so subscribers run even when the transport
                             # never suspends (e.g. in-memory test transports).
                             await asyncio.sleep(0)

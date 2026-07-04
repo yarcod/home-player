@@ -28,6 +28,31 @@ def games_cache() -> RowCache:
     return cache
 
 
+def games_cache_without_moonlight_candidate() -> RowCache:
+    cache = RowCache()
+    item = Item(
+        id="gamesync:8",
+        title="Stardew Valley",
+        type=ItemType.GAME,
+        metadata={"state": "not_installed"},
+        actions=[],
+        action=Action(type=ActionType.DETAILS, value="details"),
+    )
+    cache.update(
+        "gamesync",
+        [
+            Row(
+                id="games",
+                title="Games",
+                card_style=CardStyle.LANDSCAPE_INSET,
+                priority=50,
+                items=[item],
+            )
+        ],
+    )
+    return cache
+
+
 class RecordingManager(LaunchManager):
     def __init__(self):
         super().__init__(None, self._sink, vm_map={}, default_profile="Q-8C")
@@ -75,3 +100,13 @@ async def test_launch_unknown_item_404(client):
 async def test_confirm_and_cancel_without_session_404(client):
     assert (await client.post("/games/gamesync:7/launch/confirm-preempt")).status_code == 404
     assert (await client.post("/games/gamesync:7/launch/cancel")).status_code == 404
+
+
+async def test_launch_no_moonlight_candidate_409():
+    manager = RecordingManager()
+    app = create_app(cache=games_cache_without_moonlight_candidate(), launch_manager=manager)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as no_moonlight:
+        resp = await no_moonlight.post("/games/gamesync:8/launch", json={})
+    assert resp.status_code == 409
+    assert manager.started == []

@@ -118,8 +118,14 @@ async def test_full_flow_pending_confirm_ready():
 
     client.push(DOC_READY)
     await asyncio.sleep(0.01)
-    assert sent[-1]["phase"] == "ready"
-    assert sent[-1]["action"] == {"type": "moonlight", "value": "gaming\tCyberpunk 2077"}
+    assert sent[-1] == {
+        "type": "launch_session",
+        "item_id": "gamesync:7",
+        "phase": "ready",
+        "reason": None,
+        "blocked_by": [],
+        "action": {"type": "moonlight", "value": "gaming\tCyberpunk 2077"},
+    }
     assert mgr.status("gamesync:7")["phase"] == "ready"
 
 
