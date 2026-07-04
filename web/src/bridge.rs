@@ -62,16 +62,6 @@ pub async fn launch(action: &Action) -> Result<(), String> {
     JsFuture::from(promise).await.map(|_| ()).map_err(|e| format!("{:?}", e))
 }
 
-/// Open the native GPU profile picker; returns the chosen profile id or None.
-pub async fn pick_gpu_profile(game_id: &str) -> Option<String> {
-    let obj = bridge_obj()?;
-    let args = js_sys::Array::of1(&JsValue::from_str(game_id));
-    let res = call_fn(&obj, "pickGpuProfile", &args).ok()?;
-    let promise: js_sys::Promise = res.dyn_into().ok()?;
-    let val = JsFuture::from(promise).await.ok()?;
-    val.as_string()
-}
-
 /// If no host installed a bridge, install a browser-only stub advertising only play_video.
 pub fn install_browser_stub_if_absent() {
     if bridge_obj().is_some() {
@@ -94,12 +84,6 @@ pub fn install_browser_stub_if_absent() {
     });
     let _ = js_sys::Reflect::set(&stub, &"launch".into(), launch_fn.as_ref());
     launch_fn.forget();
-
-    let pick_fn = Closure::<dyn Fn(JsValue) -> js_sys::Promise>::new(|_game: JsValue| {
-        js_sys::Promise::resolve(&JsValue::NULL)
-    });
-    let _ = js_sys::Reflect::set(&stub, &"pickGpuProfile".into(), pick_fn.as_ref());
-    pick_fn.forget();
 
     let _ = js_sys::Reflect::set(&win, &"__HOMEPLAYER_BRIDGE__".into(), &stub);
 }
