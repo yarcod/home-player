@@ -67,6 +67,10 @@ class GpuManagerClient:
             except Exception as exc:  # noqa: BLE001 - reconnect on any transport error
                 logger.warning("gpu-manager event stream lost: %s; reconnecting", exc)
                 await asyncio.sleep(5)
+            else:
+                # Stream ended cleanly (graceful daemon restart); back off before reconnecting
+                logger.debug("gpu-manager event stream ended; reconnecting")
+                await asyncio.sleep(5)
 
     async def aclose(self) -> None:
         await self._client.aclose()

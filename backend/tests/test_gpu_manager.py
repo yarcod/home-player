@@ -57,3 +57,32 @@ async def test_watch_events_updates_state_and_notifies():
         await task
     client.unsubscribe(q)
     await client.aclose()
+
+
+async def test_watch_events_backs_off_on_clean_eof(monkeypatch):
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(200, content="", headers={"content-type": "text/event-stream"})
+
+    client = make_client(handler)
+
+    sleeps: list[float] = []
+    real_sleep = asyncio.sleep
+
+    async def fake_sleep(t):
+        sleeps.append(t)
+        await real_sleep(0)  # Yield control but don't actually sleep
+
+    monkeypatch.setattr("home_player.gpu_manager.asyncio.sleep", fake_sleep)
+    task = asyncio.create_task(client.watch_events())
+    # Give the task time to make multiple connections
+    for _ in range(20):
+        await real_sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert calls["n"] >= 2, f"should have reconnected (calls={calls['n']})"
+    assert 5 in sleeps, f"clean EOF must back off before reconnecting (sleeps={sleeps})"
+    await client.aclose()
