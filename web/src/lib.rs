@@ -7,6 +7,7 @@ pub mod config;
 pub mod dispatch;
 pub mod hero;
 pub mod input;
+pub mod launch_flow;
 pub mod live;
 pub mod model;
 pub mod nav;
@@ -21,11 +22,18 @@ use crate::components::row::ContentRow;
 use crate::config::backend_base_url;
 use crate::dispatch::{dispatch, DispatchOutcome};
 use crate::hero::select_hero;
+use crate::launch_flow::{classify_launch_msg, LaunchMsgAction};
 use crate::model::{Action, ActionType, Item, ItemType, LaunchSession, Row};
 use crate::nav::{move_focus, Direction, Focus, Grid};
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::rc::Rc;
 use wasm_bindgen_futures::spawn_local;
+
+/// The item id of the launch currently shown/tracked, shared by
+/// `try_start_game_launch`, the `on_launch` WS handler, and the cancel
+/// handler. This is the single source of truth for "which session is the
+/// user's" — messages for any other item are dropped (see `classify_launch_msg`).
+type ActiveLaunch = Rc<RefCell<Option<String>>>;
 
 /// Build the spatial-nav grid from visible rows (one entry per row, its item count).
 pub fn focus_grid(rows: &[Row]) -> Grid {
@@ -50,22 +58,23 @@ pub fn selected_action(rows: &[Row], focus: Focus) -> Option<Action> {
 /// the action directly: `POST /games/{id}/launch`, then show a synthetic
 /// `allocating` step immediately so the user gets instant feedback ahead of
 /// the real progress pushed over `/ws`. Real progress (and failure) replace
-/// this signal as `launch_session` messages arrive. Resets `last_ready_dispatch`
-/// so a later `ready` for this same item (a fresh launch, not a resend of a
-/// stale one) is still dispatched. Returns `false` for any other item, so the
-/// caller falls back to its normal dispatch handling.
+/// this signal as `launch_session` messages arrive. Marks this item as the
+/// active launch (`active_launch`) so `classify_launch_msg` accepts messages
+/// for it and drops anything addressed to a previous, no-longer-relevant
+/// launch. Returns `false` for any other item, so the caller falls back to
+/// its normal dispatch handling.
 fn try_start_game_launch(
     base: &str,
     item: &Item,
     launch: RwSignal<Option<LaunchSession>>,
-    last_ready_dispatch: Rc<Cell<Option<String>>>,
+    active_launch: ActiveLaunch,
 ) -> bool {
     if item.item_type != ItemType::Game || item.action.action_type != ActionType::Moonlight {
         return false;
     }
     let base = base.to_string();
     let item_id = item.id.clone();
-    last_ready_dispatch.set(None);
+    *active_launch.borrow_mut() = Some(item_id.clone());
     launch.set(Some(LaunchSession {
         msg_type: "launch_session".into(),
         item_id: item_id.clone(),
@@ -77,6 +86,9 @@ fn try_start_game_launch(
     spawn_local(async move {
         if let Err(e) = api::launch_game(&base, &item_id, None).await {
             leptos::logging::error!("launch_game failed: {e}");
+            // Terminal: show the failure once, then clear the active session
+            // so any later stray message for this item is ignored.
+            *active_launch.borrow_mut() = None;
             launch.set(Some(LaunchSession {
                 msg_type: "launch_session".into(),
                 item_id,
@@ -101,11 +113,12 @@ pub fn App() -> impl IntoView {
     let playing = create_rw_signal(None::<String>);
     let overlay = create_rw_signal(None::<crate::model::Item>);
     let launch = create_rw_signal(None::<LaunchSession>);
-    // Dedupes the ready+action bridge dispatch: guards against the same
-    // `ready` `launch_session` message arriving twice (e.g. a WS redelivery)
-    // triggering Moonlight twice for one launch. Reset per-launch in
-    // `try_start_game_launch` so a later relaunch of the same item still fires.
-    let last_ready_dispatch: Rc<Cell<Option<String>>> = Rc::new(Cell::new(None));
+    // The item id of the launch the user currently has open, shared by every
+    // launch entry point, the WS handler, and cancel. Only messages for this
+    // item are ever applied (see `classify_launch_msg`) — this is what stops
+    // a stale/redelivered message from a previous launch, or one racing a
+    // cancel, from acting on the wrong session.
+    let active_launch: ActiveLaunch = Rc::new(RefCell::new(None));
 
     // Initial fetch.
     {
@@ -122,34 +135,49 @@ pub fn App() -> impl IntoView {
     {
         let base = base.clone();
         let caps = caps.clone();
-        let last_ready_dispatch = last_ready_dispatch.clone();
+        let active_launch = active_launch.clone();
         live::spawn_live_updates(base, caps, move |r| rows.set(r), move |session: LaunchSession| {
-            // Spec: a `ready` session with an action means the VM is up — auto-start
-            // Moonlight via the bridge (same path as a Native action dispatch) and
-            // clear the overlay instead of showing it as just another progress step.
-            if session.phase == "ready" {
-                if let Some(action) = session.action.clone() {
-                    let item_id = session.item_id.clone();
-                    let previous = last_ready_dispatch.replace(Some(item_id.clone()));
-                    if previous.as_deref() != Some(item_id.as_str()) {
+            // Only ever apply a message addressed to the launch the user
+            // currently has open — see `classify_launch_msg` for why (fixes:
+            // a redelivered `ready` starting the wrong game; a `failed`
+            // racing a cancel resurrecting a dismissed overlay).
+            let current = active_launch.borrow().clone();
+            match classify_launch_msg(current.as_deref(), &session) {
+                LaunchMsgAction::Ignore => {}
+                LaunchMsgAction::Show => {
+                    launch.set(Some(session));
+                }
+                LaunchMsgAction::ShowTerminal => {
+                    // Terminal for the active item: show it once, then clear
+                    // active so any later stray message for it is ignored.
+                    *active_launch.borrow_mut() = None;
+                    launch.set(Some(session));
+                }
+                LaunchMsgAction::Dispatch => {
+                    // Spec: a `ready` session with an action means the VM is
+                    // up — auto-start Moonlight via the bridge (same path as
+                    // a Native action dispatch) and clear the overlay instead
+                    // of showing it as just another progress step. Clear
+                    // active first so a duplicate `ready` classifies as
+                    // Ignore rather than dispatching twice.
+                    *active_launch.borrow_mut() = None;
+                    launch.set(None);
+                    if let Some(action) = session.action.clone() {
                         spawn_local(async move {
                             if let Err(e) = bridge::launch(&action).await {
                                 leptos::logging::error!("bridge launch failed: {e}");
                             }
                         });
                     }
-                    launch.set(None);
-                    return;
                 }
             }
-            launch.set(Some(session));
         });
     }
 
     // Input handling.
     {
         let base_for_input = base.clone();
-        let last_ready_dispatch_for_input = last_ready_dispatch.clone();
+        let active_launch_for_input = active_launch.clone();
         input::register_input(move |dir| {
             match dir {
                 Direction::Back => {
@@ -176,7 +204,7 @@ pub fn App() -> impl IntoView {
                             &base_for_input,
                             it,
                             launch,
-                            last_ready_dispatch_for_input.clone(),
+                            active_launch_for_input.clone(),
                         )
                     });
                     if !started_game_launch {
@@ -207,15 +235,15 @@ pub fn App() -> impl IntoView {
 
     let base_for_view = base.clone();
     let base_for_launch = base.clone();
-    let last_ready_dispatch_for_rows = last_ready_dispatch.clone();
-    let last_ready_dispatch_for_overlay = last_ready_dispatch.clone();
+    let active_launch_for_rows = active_launch.clone();
+    let active_launch_for_overlay = active_launch.clone();
     view! {
         <main id="home-player-root" data-testid="root">
             {move || {
                 let rs = rows.get();
                 let f = focus.get();
                 let base = base_for_view.clone();
-                let last_ready_dispatch = last_ready_dispatch_for_rows.clone();
+                let active_launch = active_launch_for_rows.clone();
                 let hero_item = select_hero(&rs);
                 view! {
                     {hero_item.map(|hi| {
@@ -223,7 +251,7 @@ pub fn App() -> impl IntoView {
                         let hi_for_details = hi.clone();
                         let hi_for_play = hi.clone();
                         let base_for_play = base.clone();
-                        let last_ready_dispatch_for_play = last_ready_dispatch.clone();
+                        let active_launch_for_play = active_launch.clone();
                         view! {
                             <HeroBanner item=hi base=base.clone() focused=f.on_hero
                                 on_play=Callback::new(move |_| {
@@ -233,7 +261,7 @@ pub fn App() -> impl IntoView {
                                         &base_for_play,
                                         &hi_for_play,
                                         launch,
-                                        last_ready_dispatch_for_play.clone(),
+                                        active_launch_for_play.clone(),
                                     );
                                     if !started_game_launch {
                                         let action = hi_for_play.action.clone();
@@ -260,7 +288,7 @@ pub fn App() -> impl IntoView {
             {move || overlay.get().map(|item| {
                 let base = base.clone();
                 let base_for_play = base.clone();
-                let last_ready_dispatch_for_play = last_ready_dispatch_for_overlay.clone();
+                let active_launch_for_play = active_launch_for_overlay.clone();
                 view! {
                     <DetailOverlay
                         item
@@ -274,7 +302,7 @@ pub fn App() -> impl IntoView {
                                     &base_for_play,
                                     &it,
                                     launch,
-                                    last_ready_dispatch_for_play.clone(),
+                                    active_launch_for_play.clone(),
                                 );
                                 if started_game_launch {
                                     overlay.set(None);
@@ -303,6 +331,7 @@ pub fn App() -> impl IntoView {
             {
                 let base_for_confirm = base_for_launch.clone();
                 let base_for_cancel = base_for_launch;
+                let active_launch_for_cancel = active_launch.clone();
                 view! {
                     <LaunchOverlay
                         session=launch
@@ -327,6 +356,10 @@ pub fn App() -> impl IntoView {
                                     }
                                 });
                             }
+                            // Clear active first so any launch_session message racing
+                            // this cancel (e.g. a `failed`) classifies as Ignore instead
+                            // of resurrecting the overlay we're about to dismiss.
+                            *active_launch_for_cancel.borrow_mut() = None;
                             launch.set(None);
                         }) />
                 }
