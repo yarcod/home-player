@@ -23,7 +23,15 @@ def games_cache() -> RowCache:
     )
     cache.update(
         "gamesync",
-        [Row(id="games", title="Games", card_style=CardStyle.LANDSCAPE_INSET, priority=50, items=[item])],
+        [
+            Row(
+                id="games",
+                title="Games",
+                card_style=CardStyle.LANDSCAPE_INSET,
+                priority=50,
+                items=[item],
+            )
+        ],
     )
     return cache
 

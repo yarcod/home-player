@@ -98,6 +98,17 @@ def collector():
     return sent, broadcast
 
 
+async def poll_until(predicate, timeout: float = 2.0, interval: float = 0.01) -> None:
+    """Poll `predicate()` until it's truthy, instead of a fixed sleep - keeps
+    these tests from flaking under CI load while still failing fast (within
+    `timeout`) if the session task never reaches the expected state."""
+    deadline = asyncio.get_running_loop().time() + timeout
+    while not predicate():
+        if asyncio.get_running_loop().time() >= deadline:
+            raise AssertionError(f"condition not met within {timeout}s")
+        await asyncio.sleep(interval)
+
+
 async def test_full_flow_pending_confirm_ready():
     sent, broadcast = collector()
     client = FakeClient()
@@ -113,11 +124,10 @@ async def test_full_flow_pending_confirm_ready():
     assert client.claims[-1] == ("gaming-1", "Q-12C", True)
 
     client.push(DOC_RECONF)
-    await asyncio.sleep(0.01)
-    assert sent[-1]["phase"] == "reconfiguring_gpu"
+    await poll_until(lambda: sent and sent[-1]["phase"] == "reconfiguring_gpu")
 
     client.push(DOC_READY)
-    await asyncio.sleep(0.01)
+    await poll_until(lambda: sent and sent[-1]["phase"] == "ready")
     assert sent[-1] == {
         "type": "launch_session",
         "item_id": "gamesync:7",
@@ -142,8 +152,7 @@ async def test_timeout_deletes_claim_and_fails():
     client = FakeClient()
     mgr = LaunchManager(client, broadcast, vm_map={}, default_profile="Q-8C", timeout=0.05)
     await mgr.start("gamesync:7", "gaming-1", "Elden Ring", None)
-    await asyncio.sleep(0.2)
-    assert sent[-1]["phase"] == "failed"
+    await poll_until(lambda: sent and sent[-1]["phase"] == "failed")
     assert client.deleted == ["gaming-1"]
 
 
@@ -165,8 +174,7 @@ async def test_cancel_after_ready_is_noop():
     await mgr.start("gamesync:7", "gaming-1", "Elden Ring", None)
     await asyncio.sleep(0)  # let the session task make its first put_claim call
     client.push(DOC_READY)
-    await asyncio.sleep(0.01)
-    assert sent[-1]["phase"] == "ready"
+    await poll_until(lambda: sent and sent[-1]["phase"] == "ready")
     sent_before = len(sent)
 
     assert not await mgr.cancel("gamesync:7")
@@ -182,8 +190,7 @@ async def test_confirm_after_failed_is_noop():
     client = FakeClient()
     mgr = LaunchManager(client, broadcast, vm_map={}, default_profile="Q-8C", timeout=0.05)
     await mgr.start("gamesync:7", "gaming-1", "Elden Ring", None)
-    await asyncio.sleep(0.2)
-    assert sent[-1]["phase"] == "failed"
+    await poll_until(lambda: sent and sent[-1]["phase"] == "failed")
     claims_before = list(client.claims)
 
     assert not await mgr.confirm("gamesync:7")
