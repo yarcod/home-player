@@ -7,6 +7,8 @@ import contextlib
 import logging
 from dataclasses import dataclass, field
 
+import httpx
+
 from home_player.gpu_manager import GpuManagerClient
 
 logger = logging.getLogger(__name__)
@@ -130,6 +132,14 @@ class LaunchManager:
         try:
             try:
                 doc = await self._client.put_claim(s.vm, s.profile, tier="game")
+            except httpx.HTTPStatusError as exc:
+                # The daemon is reachable and actively rejected the claim (e.g. an
+                # unmapped vm_host). This is not "unreachable" - fail loudly instead
+                # of silently launching without a claim.
+                body = exc.response.text.strip() or "gpu-manager rejected claim"
+                logger.error("gpu-manager rejected claim for %s: %s", s.vm, body)
+                await self._emit(s, "failed", body, [])
+                return
             except Exception as exc:  # noqa: BLE001 - degrade, don't block the launch
                 logger.warning("gpu-manager unreachable (%s); launching directly", exc)
                 await self._emit(s, "ready", None, [])

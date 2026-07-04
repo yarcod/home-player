@@ -1,5 +1,6 @@
 import asyncio
 
+import httpx
 import pytest
 
 from home_player.launch import LaunchManager, derive_phase
@@ -182,3 +183,61 @@ async def test_confirm_after_failed_is_noop():
     assert not await mgr.confirm("gamesync:7")
 
     assert client.claims == claims_before
+
+
+class RejectingClient:
+    """put_claim raises an httpx.HTTPStatusError, like a daemon 400 rejection
+    (e.g. an unmapped vm_host when gpu_manager.vm_map is missing an entry)."""
+
+    def __init__(self, body: str):
+        request = httpx.Request("PUT", "http://gpu-manager.test/v1/claims/gaming")
+        response = httpx.Response(400, text=body, request=request)
+        self._error = httpx.HTTPStatusError("rejected", request=request, response=response)
+
+    async def put_claim(self, vm, profile, tier="game", preempt_active=False):
+        raise self._error
+
+    async def delete_claim(self, vm):
+        pass
+
+    def subscribe(self):
+        return asyncio.Queue()
+
+    def unsubscribe(self, q):
+        pass
+
+
+async def test_daemon_rejection_fails_loudly_no_action():
+    sent, broadcast = collector()
+    client = RejectingClient('unknown vm "gaming"')
+    mgr = LaunchManager(client, broadcast, vm_map={}, default_profile="Q-8C")
+    await mgr.start("gamesync:7", "gaming-1", "Elden Ring", None)
+    await asyncio.sleep(0)
+    assert sent[-1]["phase"] == "failed"
+    assert "unknown vm" in sent[-1]["reason"]
+    assert sent[-1]["action"] is None
+
+
+class UnreachableClient:
+    """put_claim raises a transport-level error, like the daemon being down."""
+
+    async def put_claim(self, vm, profile, tier="game", preempt_active=False):
+        raise httpx.ConnectError("connection refused")
+
+    async def delete_claim(self, vm):
+        pass
+
+    def subscribe(self):
+        return asyncio.Queue()
+
+    def unsubscribe(self, q):
+        pass
+
+
+async def test_daemon_unreachable_still_degrades_to_ready():
+    sent, broadcast = collector()
+    client = UnreachableClient()
+    mgr = LaunchManager(client, broadcast, vm_map={}, default_profile="Q-8C")
+    await mgr.start("gamesync:7", "gaming-1", "Elden Ring", None)
+    await asyncio.sleep(0)
+    assert sent[-1]["phase"] == "ready"
