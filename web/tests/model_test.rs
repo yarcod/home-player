@@ -46,3 +46,22 @@ fn deserializes_a_details_action() {
     assert_eq!(a.action_type, ActionType::Details);
     assert_eq!(a.value, "jellyfin:movie:abc123");
 }
+
+#[wasm_bindgen_test]
+fn launch_session_parses() {
+    let json = r#"{"type":"launch_session","item_id":"gamesync:7","phase":"pending_confirmation",
+        "reason":"blocked by active session on gaming-2","blocked_by":["gaming-2"],"action":null}"#;
+    let msg: home_player_web::model::LaunchSession = serde_json::from_str(json).unwrap();
+    assert_eq!(msg.phase, "pending_confirmation");
+    assert_eq!(msg.blocked_by, vec!["gaming-2"]);
+    assert!(msg.action.is_none());
+}
+
+#[wasm_bindgen_test]
+fn launch_session_ready_carries_action() {
+    let json = r#"{"type":"launch_session","item_id":"gamesync:7","phase":"ready",
+        "reason":null,"blocked_by":[],"action":{"type":"moonlight","value":"gaming\tElden Ring"}}"#;
+    let msg: home_player_web::model::LaunchSession = serde_json::from_str(json).unwrap();
+    assert_eq!(msg.phase, "ready");
+    assert_eq!(msg.action.unwrap().value, "gaming\tElden Ring");
+}

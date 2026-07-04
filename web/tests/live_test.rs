@@ -29,3 +29,14 @@ fn handles_malformed_input() {
     // Malformed JSON should return false, not panic (panic-freedom on invalid input).
     assert!(!is_refetch_signal("not json at all"));
 }
+
+#[wasm_bindgen_test]
+fn parse_launch_session_filters_other_messages() {
+    use home_player_web::live::parse_launch_session;
+    assert!(parse_launch_session(r#"{"type":"rows_updated"}"#).is_none());
+    let msg = parse_launch_session(
+        r#"{"type":"launch_session","item_id":"g","phase":"allocating","reason":null,"blocked_by":[],"action":null}"#,
+    )
+    .unwrap();
+    assert_eq!(msg.phase, "allocating");
+}

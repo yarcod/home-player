@@ -68,7 +68,8 @@ pub fn App() -> impl IntoView {
     {
         let base = base.clone();
         let caps = caps.clone();
-        live::spawn_live_updates(base, caps, move |r| rows.set(r));
+        // TODO(Task 7): wire on_launch into launch-progress UI state.
+        live::spawn_live_updates(base, caps, move |r| rows.set(r), |_| {});
     }
 
     // Input handling.
