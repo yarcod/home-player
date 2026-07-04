@@ -11,6 +11,7 @@ pub mod live;
 pub mod model;
 pub mod nav;
 pub mod player;
+pub mod reporter;
 
 use crate::components::hero::HeroBanner;
 use crate::components::overlay::DetailOverlay;
@@ -180,7 +181,7 @@ pub fn App() -> impl IntoView {
                 }
             })}
             {move || playing.get().map(|url| view! {
-                <PlayerView url on_close=Callback::new(move |_| playing.set(None)) />
+                <PlayerView url base=backend_base_url() on_close=Callback::new(move |_| playing.set(None)) />
             })}
         </main>
     }

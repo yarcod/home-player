@@ -16,6 +16,7 @@ web-sys = { version = "0.3", features = [
   "Window", "Document", "Element", "HtmlElement", "HtmlVideoElement",
   "Event", "KeyboardEvent", "EventTarget", "DomRect",
   "WebSocket", "MessageEvent", "CloseEvent",
+  "MediaSource",
 ] }
 gloo-net = { version = "0.6", features = ["http", "websocket"] }
 gloo-timers = { version = "0.3", features = ["futures"] }

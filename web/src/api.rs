@@ -1,8 +1,43 @@
 use crate::config::{capabilities_header, Capability};
 use crate::model::Row;
 use gloo_net::http::Request;
+use serde::Deserialize;
 
 pub const CAP_HEADER: &str = "X-Client-Capabilities";
+
+/// Session context for playback reporting, negotiated by the backend.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct PlaySession {
+    pub play_session_id: String,
+    pub media_source_id: String,
+    pub runtime_ticks: Option<u64>,
+    pub resume_ticks: Option<u64>,
+    pub report_url: String,
+}
+
+/// Backend /play response: the negotiated stream URL for this client.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct PlayResolution {
+    pub url: String,
+    pub play_method: String,
+    #[serde(default)]
+    pub session: Option<PlaySession>,
+}
+
+/// Negotiate playback: GET the /play request URL (built with this client's
+/// codecs) and return the resolved stream target.
+pub async fn negotiate_play(request_url: &str) -> Result<PlayResolution, String> {
+    let resp = Request::get(request_url)
+        .send()
+        .await
+        .map_err(|e| format!("fetch {request_url} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("{request_url} returned {}", resp.status()));
+    }
+    resp.json::<PlayResolution>()
+        .await
+        .map_err(|e| format!("decode play resolution: {e}"))
+}
 
 /// Returns (header_name, header_value) for the capability set.
 pub fn build_request_headers(caps: &[Capability]) -> (&'static str, String) {

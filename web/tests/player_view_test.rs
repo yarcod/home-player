@@ -30,6 +30,7 @@ fn dom_player_view_renders_root() {
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <PlayerView url="http://example.com/video.mp4".to_string()
+                base="http://127.0.0.1:9600".to_string()
                 on_close=Callback::new(|_| {}) />
         }
     });
@@ -55,6 +56,7 @@ fn dom_player_view_renders_video_element() {
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <PlayerView url="http://example.com/video.mp4".to_string()
+                base="http://127.0.0.1:9600".to_string()
                 on_close=Callback::new(|_| {}) />
         }
     });
@@ -81,6 +83,7 @@ fn dom_player_view_renders_close_button() {
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <PlayerView url="http://example.com/video.mp4".to_string()
+                base="http://127.0.0.1:9600".to_string()
                 on_close=Callback::new(|_| {}) />
         }
     });
@@ -105,6 +108,7 @@ fn dom_player_view_close_callback_fires() {
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <PlayerView url="http://example.com/video.mp4".to_string()
+                base="http://127.0.0.1:9600".to_string()
                 on_close=Callback::new(move |_| { close_fired_clone.set(true); }) />
         }
     });
@@ -125,5 +129,37 @@ fn dom_player_view_close_callback_fires() {
         "on_close callback must fire when Close button is clicked"
     );
 
+    remove_container(&container);
+}
+
+/// A relative stream URL (as the backend emits) must be resolved against the
+/// backend base before it reaches the <video> element.
+#[wasm_bindgen_test]
+async fn dom_player_view_resolves_relative_url_against_base() {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <PlayerView url="/stream/jellyfin/Videos/x/file.mp4".to_string()
+                base="http://127.0.0.1:9600".to_string()
+                on_close=Callback::new(|_| {}) />
+        }
+    });
+
+    // attach_source runs in create_effect after mount — wait one macrotask.
+    let tick = js_sys::Promise::new(&mut |resolve, _| {
+        web_sys::window().unwrap()
+            .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 0)
+            .unwrap();
+    });
+    wasm_bindgen_futures::JsFuture::from(tick).await.unwrap();
+
+    let video = container
+        .query_selector("video.player-video")
+        .unwrap()
+        .expect("video must be present")
+        .dyn_into::<web_sys::HtmlMediaElement>()
+        .unwrap();
+
+    assert_eq!(video.src(), "http://127.0.0.1:9600/stream/jellyfin/Videos/x/file.mp4");
     remove_container(&container);
 }
