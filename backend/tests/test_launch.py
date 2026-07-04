@@ -1,5 +1,7 @@
 import asyncio
 
+import pytest
+
 from home_player.launch import LaunchManager, derive_phase
 
 DOC_PENDING = {
@@ -14,24 +16,50 @@ DOC_PENDING = {
         }
     ]
 }
+# The daemon always includes started_at on an in-progress reconcile.
 DOC_RECONF = {
     "claims": [{"vm": "gaming-1", "profile": "Q-12C", "tier": "game", "status": "reconciling"}],
-    "reconcile": {"phase": "reconfiguring_gpu", "step": "destroy_mdevs"},
+    "reconcile": {
+        "phase": "reconfiguring_gpu",
+        "step": "destroy_mdevs",
+        "started_at": "2026-07-05T12:00:00Z",
+    },
 }
 DOC_READY = {
     "claims": [{"vm": "gaming-1", "profile": "Q-12C", "tier": "game", "status": "satisfied"}]
 }
+# `{"seq":0,...,"vms":null,"claims":null}` is what the daemon emits at boot.
+DOC_BOOT = {
+    "seq": 0,
+    "gpu": {"layout_profile": "", "slices": None},
+    "vms": None,
+    "claims": None,
+}
 
 
-def test_derive_phase_mapping():
-    assert derive_phase(DOC_PENDING, "gaming-1") == (
-        "pending_confirmation",
-        "blocked by active session on gaming-2",
-        ["gaming-2"],
-    )
-    assert derive_phase(DOC_RECONF, "gaming-1") == ("reconfiguring_gpu", None, [])
-    assert derive_phase(DOC_READY, "gaming-1") == ("ready", None, [])
-    assert derive_phase({"claims": []}, "gaming-1") == ("allocating", None, [])
+@pytest.mark.parametrize(
+    ("doc", "vm", "expected"),
+    [
+        pytest.param(
+            DOC_PENDING,
+            "gaming-1",
+            ("pending_confirmation", "blocked by active session on gaming-2", ["gaming-2"]),
+            id="pending-blocked",
+        ),
+        pytest.param(
+            DOC_RECONF,
+            "gaming-1",
+            ("reconfiguring_gpu", None, []),
+            id="claim-reconciling-falls-through-to-phase-map",
+        ),
+        pytest.param(DOC_READY, "gaming-1", ("ready", None, []), id="satisfied"),
+        pytest.param({"claims": []}, "gaming-1", ("allocating", None, []), id="empty-claims"),
+        pytest.param({"claims": None}, "gaming-1", ("allocating", None, []), id="null-claims"),
+        pytest.param(DOC_BOOT, "gaming-1", ("allocating", None, []), id="boot-doc-all-null"),
+    ],
+)
+def test_derive_phase_mapping(doc, vm, expected):
+    assert derive_phase(doc, vm) == expected
 
 
 class FakeClient:

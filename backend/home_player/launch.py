@@ -20,7 +20,7 @@ _PHASE_MAP = {
 
 
 def derive_phase(doc: dict, vm: str) -> tuple[str, str | None, list[str]]:
-    claim = next((c for c in doc.get("claims", []) if c["vm"] == vm), None)
+    claim = next((c for c in (doc.get("claims") or []) if c["vm"] == vm), None)
     if claim is not None:
         status = claim["status"]
         if status == "satisfied":
