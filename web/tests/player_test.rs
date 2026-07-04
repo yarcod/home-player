@@ -42,10 +42,28 @@ fn negotiation_request_carries_codec_lists() {
         "/play/jellyfin/abc",
         &["hevc".to_string(), "h264".to_string()],
         &["aac".to_string(), "mp3".to_string()],
+        None,
     );
     assert_eq!(
         url,
         "http://127.0.0.1:9600/play/jellyfin/abc?video_codecs=hevc,h264&audio_codecs=aac,mp3"
+    );
+}
+
+#[wasm_bindgen_test]
+fn negotiation_request_carries_explicit_subtitle_index() {
+    // Bitmap-subtitle opt-in: re-negotiation asks the server to burn in
+    // exactly this stream.
+    let url = negotiation_request_url(
+        "http://127.0.0.1:9600",
+        "/play/jellyfin/abc",
+        &["h264".to_string()],
+        &["aac".to_string()],
+        Some(3),
+    );
+    assert_eq!(
+        url,
+        "http://127.0.0.1:9600/play/jellyfin/abc?video_codecs=h264&audio_codecs=aac&subtitle_stream_index=3"
     );
 }
 
@@ -79,16 +97,92 @@ fn make_video() -> web_sys::HtmlVideoElement {
 #[wasm_bindgen_test]
 fn attach_source_returns_handle_and_sets_direct_src() {
     let video = make_video();
-    let handle = attach_source(&video, "http://example.com/video.mp4");
+    let handle = attach_source(&video, "http://example.com/video.mp4", None);
     assert!(!handle.is_hls());
     assert_eq!(video.src(), "http://example.com/video.mp4");
+    video.remove();
+}
+
+// --- Text subtitle track switching ---
+
+use home_player_web::player::apply_text_modes;
+
+fn add_track(video: &web_sys::HtmlVideoElement, sub_index: i64) -> web_sys::HtmlTrackElement {
+    let doc = web_sys::window().unwrap().document().unwrap();
+    let track = doc
+        .create_element("track")
+        .unwrap()
+        .dyn_into::<web_sys::HtmlTrackElement>()
+        .unwrap();
+    track.set_kind("subtitles");
+    track.set_attribute("data-sub-index", &sub_index.to_string()).unwrap();
+    video.append_child(&track).unwrap();
+    track
+}
+
+#[wasm_bindgen_test]
+fn apply_text_modes_shows_only_the_active_track() {
+    let video = make_video();
+    let t2 = add_track(&video, 2);
+    let t3 = add_track(&video, 3);
+    apply_text_modes(&video, Some(3));
+    assert_eq!(t2.track().unwrap().mode(), web_sys::TextTrackMode::Disabled);
+    assert_eq!(t3.track().unwrap().mode(), web_sys::TextTrackMode::Showing);
+    video.remove();
+}
+
+#[wasm_bindgen_test]
+fn apply_text_modes_none_disables_everything() {
+    let video = make_video();
+    let t2 = add_track(&video, 2);
+    apply_text_modes(&video, Some(2));
+    apply_text_modes(&video, None);
+    assert_eq!(t2.track().unwrap().mode(), web_sys::TextTrackMode::Disabled);
+    video.remove();
+}
+
+#[wasm_bindgen_test]
+fn apply_text_modes_with_bitmap_index_disables_text_tracks() {
+    // A burn-in selection has no <track> element; every text track goes off.
+    let video = make_video();
+    let t2 = add_track(&video, 2);
+    apply_text_modes(&video, Some(2));
+    apply_text_modes(&video, Some(0));
+    assert_eq!(t2.track().unwrap().mode(), web_sys::TextTrackMode::Disabled);
+    video.remove();
+}
+
+#[wasm_bindgen_test]
+fn attach_source_prefers_hlsjs_and_passes_start_position() {
+    // hls.js must win over native HLS support and receive the resume point
+    // as startPosition config — a post-attach seek races the player's own
+    // start logic (and Chromium's native HLS clamps early seeks to 0).
+    js_sys::eval(
+        r#"
+        window.__hlsCfg = undefined;
+        window.Hls = class {
+            constructor(cfg) { window.__hlsCfg = cfg; }
+            static isSupported() { return true; }
+            loadSource(u) { this.url = u; }
+            attachMedia(v) {}
+            destroy() {}
+        };
+        "#,
+    )
+    .unwrap();
+    let video = make_video();
+    let handle = attach_source(&video, "http://host/master.m3u8", Some(600.5));
+    assert!(handle.is_hls(), "hls.js must be preferred when present");
+    let start = js_sys::eval("window.__hlsCfg.startPosition").unwrap();
+    assert_eq!(start.as_f64(), Some(600.5));
+    js_sys::eval("delete window.Hls; delete window.__hlsCfg;").unwrap();
     video.remove();
 }
 
 #[wasm_bindgen_test]
 fn detach_clears_video_src_and_aborts_load() {
     let video = make_video();
-    let handle = attach_source(&video, "http://example.com/video.mp4");
+    let handle = attach_source(&video, "http://example.com/video.mp4", None);
     handle.detach(Some(&video));
     assert_eq!(video.get_attribute("src"), None);
     video.remove();

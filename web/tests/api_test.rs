@@ -50,3 +50,41 @@ fn play_resolution_without_session_still_parses() {
     let res: PlayResolution = serde_json::from_str(json).unwrap();
     assert!(res.session.is_none());
 }
+
+#[wasm_bindgen_test]
+fn play_resolution_parses_subtitle_tracks() {
+    use home_player_web::api::PlayResolution;
+    let json = r#"{
+        "url": "/stream/x.m3u8",
+        "play_method": "hls",
+        "subtitles": [
+            {"index": 2, "language": "eng", "title": "English", "codec": "subrip",
+             "is_text": true, "url": "/stream/jellyfin/Videos/abc/ms9/Subtitles/2/Stream.vtt"},
+            {"index": 3, "language": null, "title": "Undefined - DVDSUB", "codec": "DVDSUB",
+             "is_text": false, "url": null}
+        ]
+    }"#;
+    let res: PlayResolution = serde_json::from_str(json).unwrap();
+    assert_eq!(res.subtitles.len(), 2);
+    let text = &res.subtitles[0];
+    assert_eq!(text.index, 2);
+    assert_eq!(text.language.as_deref(), Some("eng"));
+    assert_eq!(text.title.as_deref(), Some("English"));
+    assert!(text.is_text);
+    assert_eq!(
+        text.url.as_deref(),
+        Some("/stream/jellyfin/Videos/abc/ms9/Subtitles/2/Stream.vtt")
+    );
+    let bitmap = &res.subtitles[1];
+    assert_eq!(bitmap.index, 3);
+    assert!(!bitmap.is_text);
+    assert!(bitmap.url.is_none());
+}
+
+#[wasm_bindgen_test]
+fn play_resolution_without_subtitles_defaults_to_empty() {
+    use home_player_web::api::PlayResolution;
+    let json = r#"{"url": "/stream/x.mp4", "play_method": "direct"}"#;
+    let res: PlayResolution = serde_json::from_str(json).unwrap();
+    assert!(res.subtitles.is_empty());
+}

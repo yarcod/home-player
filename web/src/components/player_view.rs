@@ -1,8 +1,9 @@
-use crate::api::negotiate_play;
+use crate::api::{negotiate_play, SubtitleTrack};
+use crate::components::subtitle_menu::{subtitle_label, SubtitleMenu};
 use crate::config::resolve_image_url;
 use crate::player::{
-    attach_source, detect_audio_codecs, detect_video_codecs, is_negotiation_url,
-    negotiation_request_url, AttachHandle,
+    apply_text_modes, attach_source, detect_audio_codecs, detect_video_codecs,
+    is_negotiation_url, negotiation_request_url, AttachHandle,
 };
 use crate::reporter::{resume_seconds, send_report, spawn_progress_loop, ReportContext};
 use leptos::*;
@@ -11,6 +12,15 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use web_sys::HtmlVideoElement;
 
+/// Player lifecycle surfaced to the user: spinner while negotiating or
+/// buffering, a message instead of a silent black screen on failure.
+#[derive(Clone, PartialEq)]
+enum PlayerStatus {
+    Loading,
+    Ready,
+    Error(String),
+}
+
 #[component]
 pub fn PlayerView(url: String, base: String, on_close: Callback<()>) -> impl IntoView {
     let video_ref: NodeRef<Video> = create_node_ref();
@@ -18,71 +28,126 @@ pub fn PlayerView(url: String, base: String, on_close: Callback<()>) -> impl Int
     let report_ctx: Rc<RefCell<Option<Rc<ReportContext>>>> = Rc::new(RefCell::new(None));
     let resume_to: Rc<Cell<Option<f64>>> = Rc::new(Cell::new(None));
     let alive = Rc::new(Cell::new(true));
+    // Per-session liveness for the progress loop: re-negotiation must stop
+    // the old session's loop (alive covers only component teardown), or it
+    // keeps reporting a dead play_session_id alongside the new one.
+    let session_alive: Rc<RefCell<Rc<Cell<bool>>>> =
+        Rc::new(RefCell::new(Rc::new(Cell::new(true))));
     let started_sent = Rc::new(Cell::new(false));
     // Read continuously so the final "stopped" report has a position even if
     // the <video> node is already gone during cleanup.
     let last_position = Rc::new(Cell::new(0.0_f64));
 
-    {
+    let status = create_rw_signal(PlayerStatus::Loading);
+    let subtitles = create_rw_signal(Vec::<SubtitleTrack>::new());
+    // Selected subtitle stream index (None = off). Text tracks toggle
+    // locally; a bitmap index means the server is burning it in.
+    let active_sub = create_rw_signal(None::<i64>);
+    let menu_open = create_rw_signal(false);
+
+    // Negotiate against the backend and attach the resulting stream.
+    // `burn_in` opts into server-side encoding of a bitmap subtitle;
+    // `resume_override` carries the pre-switch position across a
+    // re-negotiation (otherwise the session's saved resume point is used).
+    let negotiate_and_attach: Rc<dyn Fn(Option<i64>, Option<f64>)> = {
         let base = base.clone();
         let url = url.clone();
         let attach_handle = attach_handle.clone();
         let report_ctx = report_ctx.clone();
         let resume_to = resume_to.clone();
+        let alive = alive.clone();
+        Rc::new(move |burn_in, resume_override| {
+            let Some(el) = video_ref.get_untracked() else {
+                return;
+            };
+            let video: HtmlVideoElement = (*el).clone();
+            let request = negotiation_request_url(
+                &base,
+                &url,
+                &detect_video_codecs(),
+                &detect_audio_codecs(),
+                burn_in,
+            );
+            let base = base.clone();
+            let attach_handle = attach_handle.clone();
+            let report_ctx = report_ctx.clone();
+            let resume_to = resume_to.clone();
+            let alive = alive.clone();
+            spawn_local(async move {
+                match negotiate_play(&request).await {
+                    Ok(res) => {
+                        if !alive.get() {
+                            return;
+                        }
+                        let start_at = match &res.session {
+                            Some(sess) => {
+                                resume_override.or_else(|| resume_seconds(sess.resume_ticks))
+                            }
+                            None => resume_override,
+                        };
+                        // hls.js starts at start_at via config; the
+                        // loadedmetadata seek (via resume_to) covers
+                        // direct/native playback.
+                        resume_to.set(start_at);
+                        if let Some(sess) = res.session {
+                            report_ctx.replace(Some(Rc::new(ReportContext {
+                                report_url: resolve_image_url(&base, &sess.report_url),
+                                play_session_id: sess.play_session_id,
+                                media_source_id: sess.media_source_id,
+                                play_method: res.play_method.clone(),
+                                runtime_ticks: sess.runtime_ticks.unwrap_or(0),
+                            })));
+                        }
+                        subtitles.set(res.subtitles);
+                        let resolved = resolve_image_url(&base, &res.url);
+                        attach_handle.replace(Some(attach_source(&video, &resolved, start_at)));
+                    }
+                    Err(e) => {
+                        logging::error!("playback negotiation failed: {e}");
+                        if alive.get() {
+                            status.set(PlayerStatus::Error(e));
+                        }
+                    }
+                }
+            });
+        })
+    };
+
+    {
+        let base = base.clone();
+        let url = url.clone();
+        let attach_handle = attach_handle.clone();
+        let negotiate_and_attach = negotiate_and_attach.clone();
         create_effect(move |_| {
             if let Some(el) = video_ref.get() {
-                let video: HtmlVideoElement = (*el).clone();
-                let base = base.clone();
-                let url = url.clone();
-                let attach_handle = attach_handle.clone();
-                let report_ctx = report_ctx.clone();
-                let resume_to = resume_to.clone();
                 if is_negotiation_url(&url) {
                     // /play action: ask the backend for a stream negotiated
                     // against this webview's decodable codecs, then attach.
-                    spawn_local(async move {
-                        let request = negotiation_request_url(
-                            &base,
-                            &url,
-                            &detect_video_codecs(),
-                            &detect_audio_codecs(),
-                        );
-                        match negotiate_play(&request).await {
-                            Ok(res) => {
-                                if let Some(sess) = res.session {
-                                    resume_to.set(resume_seconds(sess.resume_ticks));
-                                    report_ctx.replace(Some(Rc::new(ReportContext {
-                                        report_url: resolve_image_url(&base, &sess.report_url),
-                                        play_session_id: sess.play_session_id,
-                                        media_source_id: sess.media_source_id,
-                                        play_method: res.play_method.clone(),
-                                        runtime_ticks: sess.runtime_ticks.unwrap_or(0),
-                                    })));
-                                }
-                                let resolved = resolve_image_url(&base, &res.url);
-                                attach_handle.replace(Some(attach_source(&video, &resolved)));
-                            }
-                            Err(e) => logging::error!("playback negotiation failed: {e}"),
-                        }
-                    });
+                    negotiate_and_attach(None, None);
                 } else {
                     // The backend emits relative /stream/... action URLs;
                     // resolve them against the backend base or the request
                     // goes to whatever host serves the UI.
+                    let video: HtmlVideoElement = (*el).clone();
                     let resolved = resolve_image_url(&base, &url);
-                    attach_handle.replace(Some(attach_source(&video, &resolved)));
+                    attach_handle.replace(Some(attach_source(&video, &resolved, None)));
                 }
             }
         });
     }
 
     // Resume before any report can fire: loadedmetadata precedes `playing`,
-    // so a saved position is never clobbered by a position-0 report.
+    // so a saved position is never clobbered by a position-0 report. Track
+    // modes are re-applied here too: after a re-negotiation the <track>
+    // elements are freshly created and default to disabled.
     let on_loadedmetadata = {
         let resume_to = resume_to.clone();
         move |_| {
-            if let (Some(secs), Some(el)) = (resume_to.take(), video_ref.get_untracked()) {
-                el.set_current_time(secs);
+            if let Some(el) = video_ref.get_untracked() {
+                if let Some(secs) = resume_to.take() {
+                    el.set_current_time(secs);
+                }
+                apply_text_modes(&el, active_sub.get_untracked());
             }
         }
     };
@@ -91,8 +156,9 @@ pub fn PlayerView(url: String, base: String, on_close: Callback<()>) -> impl Int
     let on_playing = {
         let report_ctx = report_ctx.clone();
         let started_sent = started_sent.clone();
-        let alive = alive.clone();
+        let session_alive = session_alive.clone();
         move |_| {
+            status.set(PlayerStatus::Ready);
             if started_sent.get() {
                 return;
             }
@@ -107,7 +173,25 @@ pub fn PlayerView(url: String, base: String, on_close: Callback<()>) -> impl Int
                         send_report(&ctx, "started", position, false).await;
                     });
                 }
-                spawn_progress_loop(ctx, video, alive.clone());
+                spawn_progress_loop(ctx, video, session_alive.borrow().clone());
+            }
+        }
+    };
+
+    // Stall mid-playback: bring the spinner back (never over an error).
+    let on_waiting = move |_| {
+        if status.get_untracked() == PlayerStatus::Ready {
+            status.set(PlayerStatus::Loading);
+        }
+    };
+
+    // <video> element error (bad stream, network death): surface it. The
+    // alive guard skips events triggered by our own teardown.
+    let on_error = {
+        let alive = alive.clone();
+        move |_| {
+            if alive.get() {
+                status.set(PlayerStatus::Error("Video stream failed to load".into()));
             }
         }
     };
@@ -144,14 +228,62 @@ pub fn PlayerView(url: String, base: String, on_close: Callback<()>) -> impl Int
         }
     };
 
+    // Subtitle choice from the menu. Text tracks flip locally; a change in
+    // burn-in state (bitmap picked, or dropped) needs a new server session:
+    // stop the old one, re-negotiate, resume where we were.
+    let on_sub_select = {
+        let report_ctx = report_ctx.clone();
+        let started_sent = started_sent.clone();
+        let session_alive = session_alive.clone();
+        let attach_handle = attach_handle.clone();
+        let last_position = last_position.clone();
+        let negotiate_and_attach = negotiate_and_attach.clone();
+        Callback::new(move |sel: Option<i64>| {
+            menu_open.set(false);
+            let subs = subtitles.get_untracked();
+            let is_burn = |i: &i64| subs.iter().any(|t| t.index == *i && !t.is_text);
+            let prev_burn = active_sub.get_untracked().filter(|i| is_burn(i));
+            let new_burn = sel.filter(|i| is_burn(i));
+            active_sub.set(sel);
+            if let Some(el) = video_ref.get_untracked() {
+                apply_text_modes(&el, sel);
+            }
+            if new_burn == prev_burn {
+                return;
+            }
+            let position = last_position.get();
+            if started_sent.get() {
+                if let Some(ctx) = report_ctx.borrow().clone() {
+                    // Kills the old transcode job server-side.
+                    spawn_local(async move {
+                        send_report(&ctx, "stopped", position, true).await;
+                    });
+                }
+            }
+            // End the old session's progress loop; the new session gets a
+            // fresh flag when its `playing` event starts a new loop.
+            session_alive.borrow().set(false);
+            *session_alive.borrow_mut() = Rc::new(Cell::new(true));
+            started_sent.set(false);
+            if let Some(handle) = attach_handle.borrow_mut().take() {
+                let el = video_ref.get_untracked();
+                handle.detach(el.as_deref());
+            }
+            status.set(PlayerStatus::Loading);
+            negotiate_and_attach(new_burn, Some(position));
+        })
+    };
+
     {
         let alive = alive.clone();
         let report_ctx = report_ctx.clone();
         let started_sent = started_sent.clone();
         let attach_handle = attach_handle.clone();
         let last_position = last_position.clone();
+        let session_alive = session_alive.clone();
         on_cleanup(move || {
             alive.set(false);
+            session_alive.borrow().set(false);
             if started_sent.get() {
                 if let Some(ctx) = report_ctx.borrow().clone() {
                     let position = last_position.get();
@@ -179,17 +311,64 @@ pub fn PlayerView(url: String, base: String, on_close: Callback<()>) -> impl Int
     };
     let on_seeked = move |_| progress_now();
 
+    let base_for_tracks = base.clone();
     view! {
         <div class="player-scrim" data-testid="player">
             <video node_ref=video_ref class="player-video" controls autoplay=true playsinline=true
+                crossorigin="anonymous"
                 on:loadedmetadata=on_loadedmetadata
                 on:playing=on_playing
+                on:waiting=on_waiting
+                on:error=on_error
                 on:pause=on_pause
                 on:play=on_play
                 on:seeked=on_seeked
-                on:timeupdate=on_timeupdate />
-            <button class="player-close" data-testid="player-close"
-                on:click=move |_| on_close.call(())>"Close"</button>
+                on:timeupdate=on_timeupdate>
+                {move || {
+                    let base = base_for_tracks.clone();
+                    subtitles.get().into_iter()
+                        .filter_map(|t| t.url.clone().map(|u| (t, u)))
+                        .map(|(t, u)| {
+                            // Absolute src: a relative path would resolve
+                            // against the UI origin, not the backend.
+                            let src = resolve_image_url(&base, &u);
+                            view! {
+                                <track kind="subtitles" src=src
+                                    srclang=t.language.clone().unwrap_or_default()
+                                    label=subtitle_label(&t)
+                                    data-sub-index=t.index.to_string() />
+                            }
+                        })
+                        .collect_view()
+                }}
+            </video>
+            {move || (status.get() == PlayerStatus::Loading).then(|| view! {
+                <div class="player-spinner" data-testid="player-spinner"></div>
+            })}
+            {move || match status.get() {
+                PlayerStatus::Error(detail) => Some(view! {
+                    <div class="player-error" data-testid="player-error">
+                        <p class="player-error-title">"Playback failed"</p>
+                        <p class="player-error-detail">{detail}</p>
+                    </div>
+                }),
+                _ => None,
+            }}
+            <div class="player-controls-top">
+                {move || (!subtitles.get().is_empty()).then(|| view! {
+                    <button class="player-subtitles" data-testid="player-subtitles"
+                        on:click=move |_| menu_open.set(true)>"Subtitles"</button>
+                })}
+                <button class="player-close" data-testid="player-close"
+                    on:click=move |_| on_close.call(())>"Close"</button>
+            </div>
+            {move || menu_open.get().then(|| view! {
+                <SubtitleMenu
+                    subtitles=subtitles.get()
+                    active=active_sub.get()
+                    on_select=on_sub_select
+                    on_close=Callback::new(move |_| menu_open.set(false)) />
+            })}
         </div>
     }
 }

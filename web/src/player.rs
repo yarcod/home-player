@@ -1,5 +1,6 @@
 use wasm_bindgen::prelude::*;
-use web_sys::HtmlVideoElement;
+use wasm_bindgen::JsCast;
+use web_sys::{HtmlTrackElement, HtmlVideoElement, TextTrackMode};
 use js_sys::Reflect;
 
 /// True if the URL points at an HLS playlist.
@@ -16,19 +17,25 @@ pub fn is_negotiation_url(url: &str) -> bool {
 }
 
 /// Build the /play request URL carrying this client's decodable codecs.
+/// An explicit subtitle index opts into server-side burn-in of that stream.
 pub fn negotiation_request_url(
     base: &str,
     action_url: &str,
     video_codecs: &[String],
     audio_codecs: &[String],
+    subtitle_stream_index: Option<i64>,
 ) -> String {
-    format!(
+    let mut url = format!(
         "{}{}?video_codecs={}&audio_codecs={}",
         base.trim_end_matches('/'),
         action_url,
         video_codecs.join(","),
         audio_codecs.join(","),
-    )
+    );
+    if let Some(idx) = subtitle_stream_index {
+        url.push_str(&format!("&subtitle_stream_index={idx}"));
+    }
+    url
 }
 
 fn mse_supports(mime: &str) -> bool {
@@ -72,6 +79,32 @@ pub fn detect_audio_codecs() -> Vec<String> {
     codecs
 }
 
+/// Show exactly the text track whose data-sub-index matches `active`,
+/// disable the rest. Matching by our own attribute (not TextTrack list
+/// position) keeps inband tracks hls.js may add out of the equation; a
+/// bitmap/burn-in index simply matches nothing and turns all text off.
+pub fn apply_text_modes(video: &HtmlVideoElement, active: Option<i64>) {
+    let Ok(nodes) = video.query_selector_all("track") else {
+        return;
+    };
+    for i in 0..nodes.length() {
+        let Some(track_el) = nodes.item(i).and_then(|n| n.dyn_into::<HtmlTrackElement>().ok())
+        else {
+            continue;
+        };
+        let idx = track_el
+            .get_attribute("data-sub-index")
+            .and_then(|s| s.parse::<i64>().ok());
+        let mode = match (idx, active) {
+            (Some(i), Some(a)) if i == a => TextTrackMode::Showing,
+            _ => TextTrackMode::Disabled,
+        };
+        if let Some(track) = track_el.track() {
+            track.set_mode(mode);
+        }
+    }
+}
+
 #[wasm_bindgen]
 extern "C" {
     #[wasm_bindgen(js_name = Hls)]
@@ -81,7 +114,7 @@ extern "C" {
     fn is_supported() -> bool;
 
     #[wasm_bindgen(constructor, js_class = "Hls")]
-    fn new() -> Hls;
+    fn new(config: &JsValue) -> Hls;
 
     #[wasm_bindgen(method, js_name = loadSource)]
     fn load_source(this: &Hls, url: &str);
@@ -132,19 +165,37 @@ fn hls_global_present() -> bool {
 
 /// Attach a media source to a <video>. HLS via hls.js where needed; direct otherwise.
 /// The returned handle must be detached when playback ends.
-pub fn attach_source(video: &HtmlVideoElement, url: &str) -> AttachHandle {
+///
+/// `start_at`: resume position in seconds. hls.js must get it as
+/// startPosition config — it enforces its own start (0 for VOD) once the
+/// first fragment loads, so a plain currentTime seek around loadedmetadata
+/// races it and only sometimes survives. Direct/native playback ignores it
+/// here; the caller seeks on loadedmetadata instead.
+pub fn attach_source(
+    video: &HtmlVideoElement,
+    url: &str,
+    start_at: Option<f64>,
+) -> AttachHandle {
     if is_hls(url) {
-        // Native HLS (WebKit/Safari) plays .m3u8 directly.
-        if video.can_play_type("application/vnd.apple.mpegurl") != "" {
-            video.set_src(url);
-            return AttachHandle::Direct;
-        }
-        // Only attempt hls.js if the Hls global is present and supported.
+        // hls.js first even where native HLS exists (Chromium with bundled
+        // ffmpeg answers "maybe"): the native player treats Jellyfin's
+        // growing event playlist as live and clamps early seeks, so resume
+        // lands at 0 depending on timing. hls.js honors startPosition
+        // deterministically.
         if hls_global_present() && Hls::is_supported() {
-            let hls = Hls::new();
+            let config = js_sys::Object::new();
+            if let Some(secs) = start_at {
+                let _ = Reflect::set(&config, &"startPosition".into(), &secs.into());
+            }
+            let hls = Hls::new(&config);
             hls.load_source(url);
             hls.attach_media(video);
             return AttachHandle::HlsJs(hls);
+        }
+        // Native HLS fallback (e.g. iOS Safari without MSE).
+        if video.can_play_type("application/vnd.apple.mpegurl") != "" {
+            video.set_src(url);
+            return AttachHandle::Direct;
         }
     }
     video.set_src(url);

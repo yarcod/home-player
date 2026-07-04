@@ -15,6 +15,19 @@ pub struct PlaySession {
     pub report_url: String,
 }
 
+/// One subtitle stream of the negotiated media source. Text tracks carry a
+/// delivery URL for <track> side-loading; bitmap tracks (url: None) can only
+/// be burned in server-side via re-negotiation.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct SubtitleTrack {
+    pub index: i64,
+    pub language: Option<String>,
+    pub title: Option<String>,
+    pub codec: Option<String>,
+    pub is_text: bool,
+    pub url: Option<String>,
+}
+
 /// Backend /play response: the negotiated stream URL for this client.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct PlayResolution {
@@ -22,6 +35,8 @@ pub struct PlayResolution {
     pub play_method: String,
     #[serde(default)]
     pub session: Option<PlaySession>,
+    #[serde(default)]
+    pub subtitles: Vec<SubtitleTrack>,
 }
 
 /// Negotiate playback: GET the /play request URL (built with this client's
