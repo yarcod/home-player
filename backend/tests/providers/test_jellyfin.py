@@ -136,7 +136,7 @@ class TestJellyfinProvider:
             assert ep_row.card_style == CardStyle.LANDSCAPE
 
 
-def test_map_item_has_real_stream_url_then_details():
+def test_map_item_action_is_playback_negotiation_url():
     from home_player.providers.jellyfin import JellyfinProvider
     from home_player.models import Capability
     p = JellyfinProvider()
@@ -148,15 +148,295 @@ def test_map_item_has_real_stream_url_then_details():
     assert reqs == [Capability.PLAY_VIDEO, Capability.DETAILS]
     url_c, details_c = item.actions
     assert url_c.type == "url"
-    # HLS (browser-decodable + seekable), routed through the streaming proxy.
-    assert url_c.value.startswith("/stream/jellyfin/Videos/abc/master.m3u8")
-    assert "TranscodingProtocol=hls" in url_c.value
-    assert "api_key=secret" in url_c.value
-    assert "static=true" not in url_c.value  # no longer direct-play
-    assert "jellyfin://" not in url_c.value
+    # Playback is negotiated at play time (PlaybackInfo + device profile), so
+    # the action points at the backend /play endpoint — not a pre-baked
+    # transcode URL that would force h264 on the server.
+    assert url_c.value == "/play/jellyfin/abc"
     assert details_c.type == "details"
     assert details_c.value == "jellyfin:movie:abc"
     assert item.action.type == "url"
+    assert item.action.value == "/play/jellyfin/abc"
+
+
+class TestResolveStream:
+    @pytest.fixture
+    async def provider(self):
+        p = JellyfinProvider()
+        await p.setup({
+            "url": "http://jellyfin:8096",
+            "api_token": "test-token",
+            "user_id": "user1",
+            "genre_rows": [],
+        })
+        return p
+
+    def _playback_info(self, media_source):
+        return {"MediaSources": [media_source], "PlaySessionId": "ps1"}
+
+    def _mock_client(self, provider, payload, user_data=None, get_side_effect=None):
+        """Patch post (PlaybackInfo) and get (UserData resume fetch) together."""
+        post_resp = AsyncMock()
+        post_resp.json = lambda: payload
+        post_resp.raise_for_status = lambda: None
+        mock_post = AsyncMock(return_value=post_resp)
+        get_resp = AsyncMock()
+        get_resp.json = lambda: user_data or {}
+        get_resp.raise_for_status = lambda: None
+        if get_side_effect is not None:
+            mock_get = AsyncMock(side_effect=get_side_effect)
+        else:
+            mock_get = AsyncMock(return_value=get_resp)
+        ctx_post = patch.object(provider._client, "post", mock_post)
+        ctx_get = patch.object(provider._client, "get", mock_get)
+        return ctx_post, ctx_get, mock_post, mock_get
+
+    async def test_transcoding_url_routed_through_stream_proxy(self, provider):
+        payload = self._playback_info({
+            "Id": "abc",
+            "SupportsDirectPlay": False,
+            "TranscodingUrl": "/videos/abc/master.m3u8?DeviceId=d&api_key=test-token&VideoCodec=hevc,h264",
+        })
+        cp, cg, _, _ = self._mock_client(provider, payload)
+        with cp, cg:
+            result = await provider.resolve_stream("abc", ["hevc", "h264"], ["aac"])
+        assert result["play_method"] == "hls"
+        assert result["url"] == (
+            "/stream/jellyfin/videos/abc/master.m3u8?DeviceId=d&api_key=test-token&VideoCodec=hevc,h264"
+        )
+
+    async def test_direct_play_returns_static_stream_url(self, provider):
+        payload = self._playback_info({
+            "Id": "abc",
+            "SupportsDirectPlay": True,
+            "Container": "mp4",
+        })
+        cp, cg, _, _ = self._mock_client(provider, payload)
+        with cp, cg:
+            result = await provider.resolve_stream("abc", ["hevc", "h264"], ["aac"])
+        assert result["play_method"] == "direct"
+        assert result["url"].startswith("/stream/jellyfin/Videos/abc/stream")
+        assert "static=true" in result["url"]
+        assert "api_key=test-token" in result["url"]
+        assert "MediaSourceId=abc" in result["url"]
+
+    async def test_session_context_included_in_resolution(self, provider):
+        for source, method in (
+            ({"Id": "ms9", "SupportsDirectPlay": True, "Container": "mp4", "RunTimeTicks": 33000000000}, "direct"),
+            ({"Id": "ms9", "SupportsDirectPlay": False, "TranscodingUrl": "/videos/abc/master.m3u8?x=1",
+              "RunTimeTicks": 33000000000}, "hls"),
+        ):
+            cp, cg, _, _ = self._mock_client(provider, self._playback_info(source))
+            with cp, cg:
+                result = await provider.resolve_stream("abc", ["h264"], ["aac"])
+            assert result["play_method"] == method
+            session = result["session"]
+            assert session["play_session_id"] == "ps1"
+            assert session["media_source_id"] == "ms9"
+            assert session["runtime_ticks"] == 33000000000
+            assert session["resume_ticks"] == 0
+
+    async def test_resume_position_fetched_from_user_data(self, provider):
+        payload = self._playback_info({"Id": "abc", "SupportsDirectPlay": True, "Container": "mp4"})
+        cp, cg, _, mock_get = self._mock_client(
+            provider, payload, user_data={"PlaybackPositionTicks": 1230000000}
+        )
+        with cp, cg:
+            result = await provider.resolve_stream("abc", ["h264"], ["aac"])
+        assert result["session"]["resume_ticks"] == 1230000000
+        args, kwargs = mock_get.call_args
+        assert args[0] == "/UserItems/abc/UserData"
+        assert kwargs["params"]["userId"] == "user1"
+
+    async def test_resume_fetch_failure_yields_zero_resume(self, provider):
+        import httpx
+        payload = self._playback_info({"Id": "abc", "SupportsDirectPlay": True, "Container": "mp4"})
+        cp, cg, _, _ = self._mock_client(
+            provider, payload, get_side_effect=httpx.ConnectError("boom")
+        )
+        with cp, cg:
+            result = await provider.resolve_stream("abc", ["h264"], ["aac"])
+        assert result["session"]["resume_ticks"] == 0
+
+    async def test_device_profile_advertises_client_codecs(self, provider):
+        payload = self._playback_info({
+            "Id": "abc",
+            "SupportsDirectPlay": False,
+            "TranscodingUrl": "/videos/abc/master.m3u8?api_key=test-token",
+        })
+        cp, cg, mock_post, _ = self._mock_client(provider, payload)
+        with cp, cg:
+            await provider.resolve_stream("abc", ["hevc", "h264"], ["aac", "mp3"])
+        args, kwargs = mock_post.call_args
+        assert args[0] == "/Items/abc/PlaybackInfo"
+        assert kwargs["params"]["userId"] == "user1"
+        body = kwargs["json"]
+        # High LAN bitrate ceiling — never let Jellyfin fall back to its tiny
+        # default (which produced 416x234 @ 256kbps).
+        assert body["MaxStreamingBitrate"] >= 100_000_000
+        profile = body["DeviceProfile"]
+        ts = [t for t in profile["TranscodingProfiles"] if t["Type"] == "Video"]
+        assert len(ts) == 1
+        # fMP4 HLS with the client's codec list => hevc sources stream-copy
+        # instead of transcoding to h264 on the server.
+        assert ts[0]["Protocol"] == "hls"
+        assert ts[0]["Container"] == "mp4"
+        assert ts[0]["VideoCodec"] == "hevc,h264"
+        assert ts[0]["AudioCodec"] == "aac,mp3"
+        dp = [d for d in profile["DirectPlayProfiles"] if d["Type"] == "Video"]
+        assert dp and dp[0]["VideoCodec"] == "hevc,h264"
+        # Text subtitles must be declared deliverable out-of-band; otherwise
+        # Jellyfin burns them into the video, which forces a full re-encode
+        # (observed: TranscodeReasons=SubtitleCodecNotSupported).
+        sub_formats = {s["Format"] for s in profile["SubtitleProfiles"]}
+        assert {"vtt", "srt", "subrip", "ass", "ssa"} <= sub_formats
+        assert all(s["Method"] == "External" for s in profile["SubtitleProfiles"])
+
+    async def test_burnin_subtitle_params_stripped_from_transcoding_url(self, provider):
+        # Jellyfin auto-selects a subtitle track from user prefs and ignores
+        # SubtitleStreamIndex=-1; a bitmap pick (DVDSUB/PGS) means burn-in =
+        # full video re-encode on the server. The player renders no subs yet,
+        # so drop the subtitle params from the transcode job entirely.
+        # (Verified live: with params 260KB re-encoded segment [x264 v164],
+        # without 5.6MB stream-copied segment [source x264 v140].)
+        payload = self._playback_info({
+            "Id": "abc",
+            "SupportsDirectPlay": False,
+            "TranscodingUrl": (
+                "/videos/abc/master.m3u8?DeviceId=d&VideoCodec=h264"
+                "&SubtitleStreamIndex=0&SubtitleMethod=Encode"
+                "&TranscodeReasons=SubtitleCodecNotSupported"
+            ),
+        })
+        cp, cg, _, _ = self._mock_client(provider, payload)
+        with cp, cg:
+            result = await provider.resolve_stream("abc", ["h264"], ["aac"])
+        assert "SubtitleStreamIndex" not in result["url"]
+        assert "SubtitleMethod" not in result["url"]
+        assert "DeviceId=d" in result["url"]
+        assert "VideoCodec=h264" in result["url"]
+
+    async def test_no_media_sources_raises(self, provider):
+        cp, cg, _, _ = self._mock_client(provider, {"MediaSources": []})
+        with cp, cg:
+            with pytest.raises(ValueError):
+                await provider.resolve_stream("abc", ["h264"], ["aac"])
+
+
+class TestReportPlayback:
+    @pytest.fixture
+    async def provider(self):
+        p = JellyfinProvider()
+        await p.setup({
+            "url": "http://jellyfin:8096",
+            "api_token": "test-token",
+            "user_id": "user1",
+            "genre_rows": [],
+        })
+        return p
+
+    def _mock_post(self, provider):
+        resp = AsyncMock()
+        resp.json = lambda: {}
+        resp.raise_for_status = lambda: None
+        mock_post = AsyncMock(return_value=resp)
+        return patch.object(provider._client, "post", mock_post), mock_post
+
+    async def _report(self, provider, mock_post, **overrides):
+        kwargs = dict(
+            item_id="abc",
+            event="progress",
+            position_ticks=3000000000,
+            play_session_id="ps1",
+            media_source_id="ms9",
+            play_method="hls",
+            is_paused=False,
+            runtime_ticks=33000000000,
+        )
+        kwargs.update(overrides)
+        await provider.report_playback(**kwargs)
+        return mock_post.call_args_list
+
+    async def test_started_maps_to_sessions_playing(self, provider):
+        ctx, mock_post = self._mock_post(provider)
+        with ctx:
+            calls = await self._report(
+                provider, mock_post, event="started", play_method="direct", position_ticks=0
+            )
+        # Started: session report only, no UserData dual-write yet.
+        assert len(calls) == 1
+        args, kwargs = calls[0]
+        assert args[0] == "/Sessions/Playing"
+        body = kwargs["json"]
+        assert body["ItemId"] == "abc"
+        assert body["MediaSourceId"] == "ms9"
+        assert body["PlaySessionId"] == "ps1"
+        assert body["PlayMethod"] == "DirectPlay"
+        assert body["IsPaused"] is False
+        assert body["CanSeek"] is True
+
+    async def test_progress_carries_position_pause_and_transcode_playmethod(self, provider):
+        ctx, mock_post = self._mock_post(provider)
+        with ctx:
+            calls = await self._report(provider, mock_post, is_paused=True)
+        args, kwargs = calls[0]
+        assert args[0] == "/Sessions/Playing/Progress"
+        assert kwargs["json"]["PlayMethod"] == "Transcode"
+        assert kwargs["json"]["IsPaused"] is True
+        assert kwargs["json"]["PositionTicks"] == 3000000000
+        # H1 fallback: API-key sessions aren't user-attributed, so the position
+        # must be dual-written to UserData or Continue Watching never updates.
+        args2, kwargs2 = calls[1]
+        assert args2[0] == "/UserItems/abc/UserData"
+        assert kwargs2["params"]["userId"] == "user1"
+        body2 = kwargs2["json"]
+        assert body2["PlaybackPositionTicks"] == 3000000000
+        # Verified live: without LastPlayedDate the item never shows up in
+        # Jellyfin's Resume (Continue Watching) list, position alone is not
+        # enough.
+        assert body2["LastPlayedDate"].endswith("Z") or "+" in body2["LastPlayedDate"]
+
+    async def test_stopped_posts_stopped_without_playstate_fields(self, provider):
+        ctx, mock_post = self._mock_post(provider)
+        with ctx:
+            calls = await self._report(provider, mock_post, event="stopped")
+        args, kwargs = calls[0]
+        assert args[0] == "/Sessions/Playing/Stopped"
+        body = kwargs["json"]
+        assert body["Failed"] is False
+        assert "IsPaused" not in body
+        assert "PlayMethod" not in body
+
+    async def test_stopped_past_90pct_marks_played(self, provider):
+        ctx, mock_post = self._mock_post(provider)
+        with ctx:
+            calls = await self._report(
+                provider, mock_post, event="stopped",
+                position_ticks=31000000000, runtime_ticks=33000000000,
+            )
+        _, kwargs2 = calls[1]
+        body2 = kwargs2["json"]
+        assert body2["Played"] is True
+        assert body2["PlaybackPositionTicks"] == 0
+        assert "LastPlayedDate" in body2
+
+    async def test_position_below_min_resets_to_zero(self, provider):
+        ctx, mock_post = self._mock_post(provider)
+        with ctx:
+            calls = await self._report(provider, mock_post, position_ticks=600000000)
+        _, kwargs2 = calls[1]
+        assert kwargs2["json"] == {"PlaybackPositionTicks": 0}
+
+    async def test_reports_use_mediabrowser_auth_header(self, provider):
+        # Bare X-Emby-Token hangs /Sessions/Playing* on the live server; the
+        # MediaBrowser Authorization header (with a device identity) is required.
+        ctx, mock_post = self._mock_post(provider)
+        with ctx:
+            calls = await self._report(provider, mock_post)
+        _, kwargs = calls[0]
+        auth = kwargs["headers"]["Authorization"]
+        assert auth.startswith("MediaBrowser ")
+        assert 'Token="test-token"' in auth
+        assert "DeviceId=" in auth
 
 
 class TestEpisodeSubtitleFallbacks:

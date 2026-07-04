@@ -12,6 +12,8 @@ import httpx
 from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
+from pydantic import BaseModel
+from typing import Literal
 
 from home_player.cache import RowCache
 from home_player.capabilities import parse_client_capabilities
@@ -26,6 +28,16 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "home-player" / "config.yaml"
 MAX_PROXY_SIZE = 20 * 1024 * 1024  # 20MB
+
+
+class PlaybackReport(BaseModel):
+    event: Literal["started", "progress", "stopped"]
+    position_ticks: int = 0
+    play_session_id: str
+    media_source_id: str
+    play_method: str = "direct"
+    is_paused: bool = False
+    runtime_ticks: int = 0
 
 
 class ConnectionManager:
@@ -174,6 +186,48 @@ def create_app(
         if not resolved:
             raise HTTPException(status_code=404, detail="Row not found")
         return resolved[0].model_dump(exclude=_ITEM_EXCLUDE)
+
+    @app.get("/play/{provider_id}/{item_id}")
+    async def play(provider_id: str, item_id: str, video_codecs: str = "h264", audio_codecs: str = "aac"):
+        """Negotiate playback: the client reports what it can decode and gets
+        back a /stream/... URL that direct-plays or stream-copies when possible."""
+        provider = registry.get(provider_id) if registry else None
+        resolve = getattr(provider, "resolve_stream", None)
+        if resolve is None:
+            raise HTTPException(status_code=404, detail=f"No playback negotiation for provider {provider_id}")
+        vcodecs = [c.strip() for c in video_codecs.split(",") if c.strip()] or ["h264"]
+        acodecs = [c.strip() for c in audio_codecs.split(",") if c.strip()] or ["aac"]
+        try:
+            result = await resolve(item_id, vcodecs, acodecs)
+        except (httpx.HTTPError, ValueError):
+            logger.exception("Playback negotiation failed for %s/%s", provider_id, item_id)
+            return Response(status_code=502, content=b"Playback negotiation failed")
+        # Server-driven report URL: the client posts playback state here and
+        # never has to re-derive provider/item routing itself.
+        if result.get("session") is not None:
+            result["session"]["report_url"] = f"/play/{provider_id}/{item_id}/report"
+        return result
+
+    @app.post("/play/{provider_id}/{item_id}/report", status_code=204)
+    async def report_playback(provider_id: str, item_id: str, report: PlaybackReport):
+        provider = registry.get(provider_id) if registry else None
+        forward = getattr(provider, "report_playback", None)
+        if forward is None:
+            raise HTTPException(status_code=404, detail=f"No playback reporting for provider {provider_id}")
+        try:
+            await forward(
+                item_id=item_id,
+                event=report.event,
+                position_ticks=report.position_ticks,
+                play_session_id=report.play_session_id,
+                media_source_id=report.media_source_id,
+                play_method=report.play_method,
+                is_paused=report.is_paused,
+                runtime_ticks=report.runtime_ticks,
+            )
+        except httpx.HTTPError:
+            logger.exception("Playback report failed for %s/%s", provider_id, item_id)
+            return Response(status_code=502, content=b"Playback report failed")
 
     @app.websocket("/ws")
     async def websocket_endpoint(ws: WebSocket):

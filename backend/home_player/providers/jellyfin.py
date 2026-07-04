@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import datetime, timezone
 
 import httpx
 
@@ -9,6 +10,27 @@ from home_player.models import Action, ActionCandidate, ActionType, Capability, 
 from home_player.providers import Provider
 
 logger = logging.getLogger(__name__)
+
+# Bitrate ceiling sent in PlaybackInfo. LAN-sized: high enough that no local
+# source ever gets quality-capped, low enough to be a sane remote default.
+_MAX_STREAMING_BITRATE = 120_000_000
+
+# Resume thresholds mirroring Jellyfin's own: near the end counts as watched,
+# and the first couple of minutes shouldn't create a resume point.
+_MIN_RESUME_TICKS = 3 * 60 * 10_000_000  # 3 minutes
+_PLAYED_FRACTION = 0.9
+
+
+def _user_data_update(position_ticks: int, runtime_ticks: int) -> dict:
+    # LastPlayedDate is required for the item to appear in Jellyfin's Resume
+    # (Continue Watching) list — a bare position update never surfaces there.
+    now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    if runtime_ticks and position_ticks >= runtime_ticks * _PLAYED_FRACTION:
+        return {"Played": True, "PlaybackPositionTicks": 0, "LastPlayedDate": now}
+    if position_ticks < _MIN_RESUME_TICKS:
+        return {"PlaybackPositionTicks": 0}
+    return {"PlaybackPositionTicks": position_ticks, "LastPlayedDate": now}
+
 
 # Release-name artifacts (resolution, codec, source tags) that mark an episode
 # "Name" as a raw filename rather than a real title.
@@ -44,6 +66,15 @@ class JellyfinProvider(Provider):
         self._user_id = config["user_id"]
         self._genre_rows = config.get("genre_rows", [])
         self._headers = {"X-Emby-Token": self._token}
+        # /Sessions/Playing* requires a device identity: with a bare
+        # X-Emby-Token the live server hangs the request indefinitely.
+        # NOTE: one shared identity means Jellyfin coalesces concurrent
+        # clients into a single session (fine for one household; per-item
+        # UserData stays correct via the dual-write in report_playback).
+        self._report_auth = (
+            f'MediaBrowser Token="{self._token}", Client="HomePlayer", '
+            f'Device="Backend", DeviceId="homeplayer-backend", Version="1.0"'
+        )
         self._client = httpx.AsyncClient(base_url=self._url, headers=self._headers, timeout=10)
 
     async def teardown(self) -> None:
@@ -62,6 +93,133 @@ class JellyfinProvider(Provider):
         resp = await self._client.get(path, params=params)
         resp.raise_for_status()
         return resp.json()
+
+    async def resolve_stream(
+        self, item_id: str, video_codecs: list[str], audio_codecs: list[str]
+    ) -> dict:
+        """Negotiate playback via PlaybackInfo with a device profile built from
+        the client's decodable codecs, so the server stream-copies (remuxes)
+        instead of transcoding whenever the receiver can decode the source."""
+        vcodecs = ",".join(video_codecs)
+        acodecs = ",".join(audio_codecs)
+        profile = {
+            "DirectPlayProfiles": [
+                {"Type": "Video", "Container": "mp4,m4v", "VideoCodec": vcodecs, "AudioCodec": acodecs},
+            ],
+            "TranscodingProfiles": [
+                {
+                    "Type": "Video",
+                    "Container": "mp4",  # fMP4 segments — TS can't carry hevc for hls.js
+                    "Protocol": "hls",
+                    "VideoCodec": vcodecs,
+                    "AudioCodec": acodecs,
+                    "Context": "Streaming",
+                    "MinSegments": 1,
+                    "BreakOnNonKeyFrames": True,
+                },
+            ],
+            "CodecProfiles": [],
+            # Text subs must be deliverable out-of-band or Jellyfin burns them
+            # into the video, forcing a full re-encode even when the video
+            # codec could stream-copy (TranscodeReasons=SubtitleCodecNotSupported).
+            "SubtitleProfiles": [
+                {"Format": fmt, "Method": "External"}
+                for fmt in ("vtt", "srt", "subrip", "ass", "ssa")
+            ],
+        }
+        body = {
+            "DeviceProfile": profile,
+            # High LAN ceiling: without it Jellyfin falls back to a tiny
+            # default bitrate (observed 416x234 @ 256kbps).
+            "MaxStreamingBitrate": _MAX_STREAMING_BITRATE,
+            "AutoOpenLiveStream": False,
+            "EnableDirectPlay": True,
+            "EnableDirectStream": True,
+        }
+        resp = await self._client.post(
+            f"/Items/{item_id}/PlaybackInfo", params={"userId": self._user_id}, json=body
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        sources = data.get("MediaSources") or []
+        if not sources:
+            raise ValueError(f"No media sources for Jellyfin item {item_id}")
+        source = sources[0]
+        session = {
+            "play_session_id": data.get("PlaySessionId"),
+            "media_source_id": source.get("Id"),
+            "runtime_ticks": source.get("RunTimeTicks") or 0,
+            "resume_ticks": await self._fetch_resume_ticks(item_id),
+        }
+        if source.get("SupportsDirectPlay"):
+            url = (
+                f"/stream/jellyfin/Videos/{item_id}/stream?static=true"
+                f"&api_key={self._token}&MediaSourceId={source['Id']}"
+            )
+            return {"url": url, "play_method": "direct", "session": session}
+        transcoding_url = source.get("TranscodingUrl")
+        if not transcoding_url:
+            raise ValueError(f"No playable source for Jellyfin item {item_id}")
+        # Jellyfin auto-selects a subtitle track from user prefs (and ignores
+        # SubtitleStreamIndex=-1). A bitmap pick (DVDSUB/PGS) means burn-in —
+        # a full video re-encode on the server. The player renders no
+        # subtitles yet, so drop them from the transcode job entirely; the
+        # remaining params then allow plain stream copy.
+        transcoding_url = re.sub(r"&Subtitle(StreamIndex|Method)=[^&]*", "", transcoding_url)
+        return {"url": f"/stream/jellyfin{transcoding_url}", "play_method": "hls", "session": session}
+
+    async def report_playback(
+        self,
+        item_id: str,
+        event: str,
+        position_ticks: int,
+        play_session_id: str,
+        media_source_id: str,
+        play_method: str,
+        is_paused: bool,
+        runtime_ticks: int = 0,
+    ) -> None:
+        """Forward playback state to Jellyfin.
+
+        Two writes are needed: the /Sessions report keeps Now Playing accurate
+        and (on stop) kills the server transcode job, but an API-key session
+        has no user attached, so UserData (resume position / watched state)
+        must be written explicitly or Continue Watching never updates.
+        """
+        path = {
+            "started": "/Sessions/Playing",
+            "progress": "/Sessions/Playing/Progress",
+            "stopped": "/Sessions/Playing/Stopped",
+        }[event]
+        body: dict = {
+            "ItemId": item_id,
+            "MediaSourceId": media_source_id,
+            "PlaySessionId": play_session_id,
+            "PositionTicks": position_ticks,
+        }
+        if event == "stopped":
+            body["Failed"] = False
+        else:
+            body["PlayMethod"] = "DirectPlay" if play_method == "direct" else "Transcode"
+            body["IsPaused"] = is_paused
+            body["CanSeek"] = True
+        resp = await self._client.post(path, json=body, headers={"Authorization": self._report_auth})
+        resp.raise_for_status()
+        if event in ("progress", "stopped"):
+            update = _user_data_update(position_ticks, runtime_ticks)
+            resp = await self._client.post(
+                f"/UserItems/{item_id}/UserData", params={"userId": self._user_id}, json=update
+            )
+            resp.raise_for_status()
+
+    async def _fetch_resume_ticks(self, item_id: str) -> int:
+        """Saved resume position; playback must not fail because this does."""
+        try:
+            data = await self._get(f"/UserItems/{item_id}/UserData", userId=self._user_id)
+            return int(data.get("PlaybackPositionTicks") or 0)
+        except Exception:
+            logger.warning("Resume position fetch failed for %s", item_id, exc_info=True)
+            return 0
 
     async def _fetch_continue_watching(self) -> list[Row]:
         data = await self._get(
@@ -191,17 +349,10 @@ class JellyfinProvider(Provider):
             metadata["year"] = year
 
         full_id = f"jellyfin:{item_type}:{item_id}"
-        # HLS (adaptive, browser-decodable + seekable) rather than `static=true`
-        # direct-play, which serves the original container (e.g. MKV) that a
-        # browser <video> cannot decode. Jellyfin's master.m3u8 uses relative
-        # child/segment refs, so it proxies transparently through /stream and
-        # the web UI's hls.js picks it up via the `.m3u8` extension.
-        stream_url = (
-            f"/stream/jellyfin/Videos/{item_id}/master.m3u8"
-            f"?api_key={self._token}&MediaSourceId={item_id}"
-            f"&VideoCodec=h264&AudioCodec=aac"
-            f"&TranscodingProtocol=hls&TranscodingContainer=ts"
-        )
+        # Playback is negotiated at play time via /play (PlaybackInfo + device
+        # profile) so the server stream-copies whatever the client can decode.
+        # A pre-baked transcode URL here would force h264 for every item.
+        stream_url = f"/play/jellyfin/{item_id}"
         actions = [
             ActionCandidate(type=ActionType.URL, value=stream_url, requires=Capability.PLAY_VIDEO),
             ActionCandidate(type=ActionType.DETAILS, value=full_id, requires=Capability.DETAILS),
