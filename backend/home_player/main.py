@@ -188,7 +188,13 @@ def create_app(
         return resolved[0].model_dump(exclude=_ITEM_EXCLUDE)
 
     @app.get("/play/{provider_id}/{item_id}")
-    async def play(provider_id: str, item_id: str, video_codecs: str = "h264", audio_codecs: str = "aac"):
+    async def play(
+        provider_id: str,
+        item_id: str,
+        video_codecs: str = "h264",
+        audio_codecs: str = "aac",
+        subtitle_stream_index: int | None = None,
+    ):
         """Negotiate playback: the client reports what it can decode and gets
         back a /stream/... URL that direct-plays or stream-copies when possible."""
         provider = registry.get(provider_id) if registry else None
@@ -198,7 +204,7 @@ def create_app(
         vcodecs = [c.strip() for c in video_codecs.split(",") if c.strip()] or ["h264"]
         acodecs = [c.strip() for c in audio_codecs.split(",") if c.strip()] or ["aac"]
         try:
-            result = await resolve(item_id, vcodecs, acodecs)
+            result = await resolve(item_id, vcodecs, acodecs, subtitle_stream_index=subtitle_stream_index)
         except (httpx.HTTPError, ValueError):
             logger.exception("Playback negotiation failed for %s/%s", provider_id, item_id)
             return Response(status_code=502, content=b"Playback negotiation failed")

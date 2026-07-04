@@ -321,6 +321,91 @@ class TestResolveStream:
             with pytest.raises(ValueError):
                 await provider.resolve_stream("abc", ["h264"], ["aac"])
 
+    _MEDIA_STREAMS = [
+        {"Type": "Video", "Index": 0, "Codec": "h264"},
+        {"Type": "Audio", "Index": 1, "Codec": "aac", "Language": "eng"},
+        {"Type": "Subtitle", "Index": 2, "Codec": "subrip", "Language": "eng",
+         "DisplayTitle": "English"},
+        {"Type": "Subtitle", "Index": 3, "Codec": "dvdsub", "Language": "swe",
+         "DisplayTitle": "Swedish (DVDSUB)"},
+    ]
+
+    async def test_subtitle_streams_listed_for_both_play_methods(self, provider):
+        for source in (
+            {"Id": "ms9", "SupportsDirectPlay": True, "Container": "mp4",
+             "MediaStreams": self._MEDIA_STREAMS},
+            {"Id": "ms9", "SupportsDirectPlay": False,
+             "TranscodingUrl": "/videos/abc/master.m3u8?x=1",
+             "MediaStreams": self._MEDIA_STREAMS},
+        ):
+            cp, cg, _, _ = self._mock_client(provider, self._playback_info(source))
+            with cp, cg:
+                result = await provider.resolve_stream("abc", ["h264"], ["aac"])
+            assert result["subtitles"] == [
+                {"index": 2, "language": "eng", "title": "English", "codec": "subrip",
+                 "is_text": True,
+                 "url": "/stream/jellyfin/Videos/abc/ms9/Subtitles/2/Stream.vtt"},
+                {"index": 3, "language": "swe", "title": "Swedish (DVDSUB)",
+                 "codec": "dvdsub", "is_text": False, "url": None},
+            ]
+
+    async def test_no_subtitle_streams_yields_empty_list(self, provider):
+        payload = self._playback_info(
+            {"Id": "ms9", "SupportsDirectPlay": True, "Container": "mp4"}
+        )
+        cp, cg, _, _ = self._mock_client(provider, payload)
+        with cp, cg:
+            result = await provider.resolve_stream("abc", ["h264"], ["aac"])
+        assert result["subtitles"] == []
+
+    async def test_explicit_subtitle_index_forces_burnin_transcode(self, provider):
+        # Explicit bitmap-subtitle opt-in: the index goes into the
+        # PlaybackInfo body, direct play is disabled (burn-in only exists in
+        # a transcode), and the subtitle params survive in the TranscodingUrl.
+        payload = self._playback_info({
+            "Id": "ms9",
+            "SupportsDirectPlay": False,
+            "TranscodingUrl": (
+                "/videos/abc/master.m3u8?DeviceId=d&VideoCodec=h264"
+                "&SubtitleStreamIndex=3&SubtitleMethod=Encode"
+            ),
+        })
+        cp, cg, mock_post, _ = self._mock_client(provider, payload)
+        with cp, cg:
+            result = await provider.resolve_stream(
+                "abc", ["h264"], ["aac"], subtitle_stream_index=3
+            )
+        body = mock_post.call_args.kwargs["json"]
+        assert body["SubtitleStreamIndex"] == 3
+        assert body["EnableDirectPlay"] is False
+        assert "SubtitleStreamIndex=3" in result["url"]
+        assert "SubtitleMethod=Encode" in result["url"]
+
+    async def test_no_subtitle_index_omits_field_and_keeps_direct_play(self, provider):
+        payload = self._playback_info(
+            {"Id": "ms9", "SupportsDirectPlay": True, "Container": "mp4"}
+        )
+        cp, cg, mock_post, _ = self._mock_client(provider, payload)
+        with cp, cg:
+            await provider.resolve_stream("abc", ["h264"], ["aac"])
+        body = mock_post.call_args.kwargs["json"]
+        assert "SubtitleStreamIndex" not in body
+        assert body["EnableDirectPlay"] is True
+
+    async def test_subtitle_without_display_title_or_language_still_listed(self, provider):
+        payload = self._playback_info({
+            "Id": "ms9", "SupportsDirectPlay": True, "Container": "mp4",
+            "MediaStreams": [{"Type": "Subtitle", "Index": 4, "Codec": "ass"}],
+        })
+        cp, cg, _, _ = self._mock_client(provider, payload)
+        with cp, cg:
+            result = await provider.resolve_stream("abc", ["h264"], ["aac"])
+        assert result["subtitles"] == [
+            {"index": 4, "language": None, "title": None, "codec": "ass",
+             "is_text": True,
+             "url": "/stream/jellyfin/Videos/abc/ms9/Subtitles/4/Stream.vtt"},
+        ]
+
 
 class TestReportPlayback:
     @pytest.fixture

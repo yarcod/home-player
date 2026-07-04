@@ -39,7 +39,9 @@ class TestPlayEndpoint:
         data = resp.json()
         assert data["url"] == "/stream/jellyfin/videos/abc/master.m3u8?x=1"
         assert data["play_method"] == "hls"
-        provider.resolve_stream.assert_awaited_once_with("abc", ["hevc", "h264"], ["aac", "mp3"])
+        provider.resolve_stream.assert_awaited_once_with(
+            "abc", ["hevc", "h264"], ["aac", "mp3"], subtitle_stream_index=None
+        )
 
     async def test_defaults_to_safe_codecs_when_unspecified(self):
         provider = _fake_jellyfin()
@@ -47,7 +49,19 @@ class TestPlayEndpoint:
         client = await _client(app)
         resp = await client.get("/play/jellyfin/abc")
         assert resp.status_code == 200
-        provider.resolve_stream.assert_awaited_once_with("abc", ["h264"], ["aac"])
+        provider.resolve_stream.assert_awaited_once_with(
+            "abc", ["h264"], ["aac"], subtitle_stream_index=None
+        )
+
+    async def test_subtitle_stream_index_forwarded(self):
+        provider = _fake_jellyfin()
+        app = create_app(config=AppConfig(), registry=_registry_with(provider))
+        client = await _client(app)
+        resp = await client.get("/play/jellyfin/abc?subtitle_stream_index=3")
+        assert resp.status_code == 200
+        provider.resolve_stream.assert_awaited_once_with(
+            "abc", ["h264"], ["aac"], subtitle_stream_index=3
+        )
 
     async def test_unknown_provider_404(self):
         app = create_app(config=AppConfig(), registry=ProviderRegistry())

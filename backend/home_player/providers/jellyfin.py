@@ -32,6 +32,37 @@ def _user_data_update(position_ticks: int, runtime_ticks: int) -> dict:
     return {"PlaybackPositionTicks": position_ticks, "LastPlayedDate": now}
 
 
+# Subtitle codecs deliverable as external text tracks (mirrors the
+# SubtitleProfiles declared in resolve_stream). Anything else is bitmap
+# (PGS/DVDSUB) and can only be burned in server-side.
+_TEXT_SUBTITLE_CODECS = {"vtt", "webvtt", "srt", "subrip", "ass", "ssa"}
+
+
+def _subtitle_tracks(item_id: str, source: dict) -> list[dict]:
+    tracks = []
+    for stream in source.get("MediaStreams") or []:
+        if stream.get("Type") != "Subtitle":
+            continue
+        codec = (stream.get("Codec") or "").lower()
+        is_text = codec in _TEXT_SUBTITLE_CODECS
+        url = None
+        if is_text:
+            # Server-side conversion to VTT — what <track> elements can render.
+            url = (
+                f"/stream/jellyfin/Videos/{item_id}/{source['Id']}"
+                f"/Subtitles/{stream['Index']}/Stream.vtt"
+            )
+        tracks.append({
+            "index": stream["Index"],
+            "language": stream.get("Language"),
+            "title": stream.get("DisplayTitle"),
+            "codec": stream.get("Codec"),
+            "is_text": is_text,
+            "url": url,
+        })
+    return tracks
+
+
 # Release-name artifacts (resolution, codec, source tags) that mark an episode
 # "Name" as a raw filename rather than a real title.
 _RELEASE_TAG = re.compile(r"\b(\d{3,4}p|x26[45]|h\.?26[45]|hdtv|web-?dl|webrip|bluray|repack)\b", re.IGNORECASE)
@@ -95,7 +126,11 @@ class JellyfinProvider(Provider):
         return resp.json()
 
     async def resolve_stream(
-        self, item_id: str, video_codecs: list[str], audio_codecs: list[str]
+        self,
+        item_id: str,
+        video_codecs: list[str],
+        audio_codecs: list[str],
+        subtitle_stream_index: int | None = None,
     ) -> dict:
         """Negotiate playback via PlaybackInfo with a device profile built from
         the client's decodable codecs, so the server stream-copies (remuxes)
@@ -136,6 +171,12 @@ class JellyfinProvider(Provider):
             "EnableDirectPlay": True,
             "EnableDirectStream": True,
         }
+        if subtitle_stream_index is not None:
+            # Explicit bitmap-subtitle opt-in: burn-in only exists in a
+            # transcode, so direct play must be off or the selection is
+            # silently dropped for direct-playable sources.
+            body["SubtitleStreamIndex"] = subtitle_stream_index
+            body["EnableDirectPlay"] = False
         resp = await self._client.post(
             f"/Items/{item_id}/PlaybackInfo", params={"userId": self._user_id}, json=body
         )
@@ -151,22 +192,35 @@ class JellyfinProvider(Provider):
             "runtime_ticks": source.get("RunTimeTicks") or 0,
             "resume_ticks": await self._fetch_resume_ticks(item_id),
         }
+        logger.info(
+            "Negotiated %s: session=%s resume_ticks=%s",
+            item_id, session["play_session_id"], session["resume_ticks"],
+        )
+        subtitles = _subtitle_tracks(item_id, source)
         if source.get("SupportsDirectPlay"):
             url = (
                 f"/stream/jellyfin/Videos/{item_id}/stream?static=true"
                 f"&api_key={self._token}&MediaSourceId={source['Id']}"
             )
-            return {"url": url, "play_method": "direct", "session": session}
+            return {"url": url, "play_method": "direct", "session": session, "subtitles": subtitles}
         transcoding_url = source.get("TranscodingUrl")
         if not transcoding_url:
             raise ValueError(f"No playable source for Jellyfin item {item_id}")
         # Jellyfin auto-selects a subtitle track from user prefs (and ignores
         # SubtitleStreamIndex=-1). A bitmap pick (DVDSUB/PGS) means burn-in —
-        # a full video re-encode on the server. The player renders no
-        # subtitles yet, so drop them from the transcode job entirely; the
-        # remaining params then allow plain stream copy.
-        transcoding_url = re.sub(r"&Subtitle(StreamIndex|Method)=[^&]*", "", transcoding_url)
-        return {"url": f"/stream/jellyfin{transcoding_url}", "play_method": "hls", "session": session}
+        # a full video re-encode on the server. Text subs are delivered as
+        # external tracks instead, so drop them from the transcode job
+        # entirely; the remaining params then allow plain stream copy.
+        # Exception: an explicit subtitle_stream_index is the user opting
+        # into exactly that burn-in — keep the params.
+        if subtitle_stream_index is None:
+            transcoding_url = re.sub(r"&Subtitle(StreamIndex|Method)=[^&]*", "", transcoding_url)
+        return {
+            "url": f"/stream/jellyfin{transcoding_url}",
+            "play_method": "hls",
+            "session": session,
+            "subtitles": subtitles,
+        }
 
     async def report_playback(
         self,
