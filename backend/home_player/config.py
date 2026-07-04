@@ -75,10 +75,19 @@ class RowsConfig(BaseModel):
     ])
 
 
+class GpuManagerConfig(BaseModel):
+    """Connection to the gpu-manager daemon on the Proxmox host."""
+
+    url: str
+    vm_map: dict[str, str] = {}
+    default_profile: str = "Q-8C"
+
+
 class AppConfig(BaseModel):
     backend: BackendConfig = Field(default_factory=BackendConfig)
     providers: dict[str, dict] = Field(default_factory=dict)
     rows: RowsConfig = Field(default_factory=RowsConfig)
+    gpu_manager: GpuManagerConfig | None = None
 
 
 def load_config(path: Path) -> AppConfig:
