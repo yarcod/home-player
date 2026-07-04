@@ -18,6 +18,7 @@ from typing import Literal
 from home_player.cache import RowCache
 from home_player.capabilities import parse_client_capabilities
 from home_player.config import AppConfig, load_config
+from home_player.gpu_profiles import GpuProfileStore
 from home_player.identity import read_caller_identity
 from home_player.resolve import resolve_rows
 
@@ -28,6 +29,10 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "home-player" / "config.yaml"
 MAX_PROXY_SIZE = 20 * 1024 * 1024  # 20MB
+
+
+class GpuProfileBody(BaseModel):
+    profile: Literal["Q-8C", "Q-12C", "Q-24C"]
 
 
 class PlaybackReport(BaseModel):
@@ -86,9 +91,13 @@ def create_app(
     config: AppConfig | None = None,
     registry: ProviderRegistry | None = None,
     proxy_client: httpx.AsyncClient | None = None,
+    gpu_profile_store: GpuProfileStore | None = None,
 ) -> FastAPI:
     _cache = cache or RowCache()
     _config = config or AppConfig()
+    _gpu_profiles = gpu_profile_store or GpuProfileStore(
+        Path.home() / ".config" / "home-player" / "gpu-profiles.json"
+    )
     _ws_manager = ConnectionManager()
     _poll_tasks: list[asyncio.Task] = []
 
@@ -158,6 +167,7 @@ def create_app(
     app.state.ws_manager = _ws_manager
     app.state.registry = registry
     app.state.broadcast_rows = broadcast_rows
+    app.state.gpu_profiles = _gpu_profiles
 
     @app.get("/health")
     async def health():
@@ -166,6 +176,14 @@ def create_app(
     @app.get("/whoami")
     async def whoami(x_ipid_identity: str | None = Header(default=None)):
         return {"identity": read_caller_identity(x_ipid_identity)}
+
+    @app.get("/games/{item_id}/gpu-profile")
+    async def get_gpu_profile(item_id: str) -> dict:
+        return {"profile": _gpu_profiles.get(item_id)}
+
+    @app.put("/games/{item_id}/gpu-profile", status_code=204)
+    async def put_gpu_profile(item_id: str, body: GpuProfileBody) -> None:
+        _gpu_profiles.set(item_id, body.profile)
 
     _ITEM_EXCLUDE = {"items": {"__all__": {"actions"}}}
 
