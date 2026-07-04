@@ -1,0 +1,123 @@
+import asyncio
+
+from home_player.launch import LaunchManager, derive_phase
+
+DOC_PENDING = {
+    "claims": [
+        {
+            "vm": "gaming-1",
+            "profile": "Q-12C",
+            "tier": "game",
+            "status": "pending",
+            "reason": "blocked by active session on gaming-2",
+            "blocked_by_active": ["gaming-2"],
+        }
+    ]
+}
+DOC_RECONF = {
+    "claims": [{"vm": "gaming-1", "profile": "Q-12C", "tier": "game", "status": "reconciling"}],
+    "reconcile": {"phase": "reconfiguring_gpu", "step": "destroy_mdevs"},
+}
+DOC_READY = {
+    "claims": [{"vm": "gaming-1", "profile": "Q-12C", "tier": "game", "status": "satisfied"}]
+}
+
+
+def test_derive_phase_mapping():
+    assert derive_phase(DOC_PENDING, "gaming-1") == (
+        "pending_confirmation",
+        "blocked by active session on gaming-2",
+        ["gaming-2"],
+    )
+    assert derive_phase(DOC_RECONF, "gaming-1") == ("reconfiguring_gpu", None, [])
+    assert derive_phase(DOC_READY, "gaming-1") == ("ready", None, [])
+    assert derive_phase({"claims": []}, "gaming-1") == ("allocating", None, [])
+
+
+class FakeClient:
+    def __init__(self):
+        self.claims: list[tuple] = []
+        self.deleted: list[str] = []
+        self._queues: list[asyncio.Queue] = []
+
+    async def put_claim(self, vm, profile, tier="game", preempt_active=False):
+        self.claims.append((vm, profile, preempt_active))
+        return DOC_PENDING
+
+    async def delete_claim(self, vm):
+        self.deleted.append(vm)
+
+    def subscribe(self):
+        q = asyncio.Queue()
+        self._queues.append(q)
+        return q
+
+    def unsubscribe(self, q):
+        self._queues.remove(q)
+
+    def push(self, doc):
+        for q in self._queues:
+            q.put_nowait(doc)
+
+
+def collector():
+    sent = []
+
+    async def broadcast(payload):
+        sent.append(payload)
+
+    return sent, broadcast
+
+
+async def test_full_flow_pending_confirm_ready():
+    sent, broadcast = collector()
+    client = FakeClient()
+    mgr = LaunchManager(client, broadcast, vm_map={"gaming": "gaming-1"}, default_profile="Q-8C")
+
+    await mgr.start("gamesync:7", "gaming", "Cyberpunk 2077", "Q-12C")
+    await asyncio.sleep(0)  # let the session task run to its first await
+    assert client.claims == [("gaming-1", "Q-12C", False)]
+    assert sent[-1]["phase"] == "pending_confirmation"
+    assert sent[-1]["blocked_by"] == ["gaming-2"]
+
+    assert await mgr.confirm("gamesync:7")
+    assert client.claims[-1] == ("gaming-1", "Q-12C", True)
+
+    client.push(DOC_RECONF)
+    await asyncio.sleep(0.01)
+    assert sent[-1]["phase"] == "reconfiguring_gpu"
+
+    client.push(DOC_READY)
+    await asyncio.sleep(0.01)
+    assert sent[-1]["phase"] == "ready"
+    assert sent[-1]["action"] == {"type": "moonlight", "value": "gaming\tCyberpunk 2077"}
+    assert mgr.status("gamesync:7")["phase"] == "ready"
+
+
+async def test_degraded_mode_is_instant_ready():
+    sent, broadcast = collector()
+    mgr = LaunchManager(None, broadcast, vm_map={}, default_profile="Q-8C")
+    await mgr.start("gamesync:7", "gaming", "Elden Ring", None)
+    assert sent[-1]["phase"] == "ready"
+    assert sent[-1]["action"]["value"] == "gaming\tElden Ring"
+
+
+async def test_timeout_deletes_claim_and_fails():
+    sent, broadcast = collector()
+    client = FakeClient()
+    mgr = LaunchManager(client, broadcast, vm_map={}, default_profile="Q-8C", timeout=0.05)
+    await mgr.start("gamesync:7", "gaming-1", "Elden Ring", None)
+    await asyncio.sleep(0.2)
+    assert sent[-1]["phase"] == "failed"
+    assert client.deleted == ["gaming-1"]
+
+
+async def test_cancel():
+    sent, broadcast = collector()
+    client = FakeClient()
+    mgr = LaunchManager(client, broadcast, vm_map={}, default_profile="Q-8C")
+    await mgr.start("gamesync:7", "gaming-1", "Elden Ring", None)
+    await asyncio.sleep(0)
+    assert await mgr.cancel("gamesync:7")
+    assert client.deleted == ["gaming-1"]
+    assert sent[-1]["phase"] == "failed" and sent[-1]["reason"] == "cancelled"
