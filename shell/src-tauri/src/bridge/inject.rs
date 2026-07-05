@@ -14,10 +14,12 @@ mod tests {
     }
 
     #[test]
-    fn exposes_the_three_methods() {
+    fn exposes_exactly_the_two_methods() {
         assert!(BRIDGE_JS.contains("capabilities"));
         assert!(BRIDGE_JS.contains("launch"));
-        assert!(BRIDGE_JS.contains("pickGpuProfile"));
+        // The bridge object defines exactly two `name: function` entries
+        // (capabilities, launch) — no third method hangs off it.
+        assert_eq!(BRIDGE_JS.matches(": function").count(), 2);
     }
 
     #[test]
@@ -32,6 +34,7 @@ mod tests {
     #[test]
     fn delegates_to_the_named_tauri_commands() {
         assert!(BRIDGE_JS.contains("bridge_launch"));
-        assert!(BRIDGE_JS.contains("bridge_pick_gpu_profile"));
+        // bridge_launch is the ONLY invoke target left in the script.
+        assert_eq!(BRIDGE_JS.matches("getInvoke()(").count(), 1);
     }
 }

@@ -30,20 +30,14 @@ impl InputSink for WebviewSink {
 pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>) {
     let bridge: Arc<dyn Bridge> = Arc::from(bridge);
     tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             commands::bridge_capabilities,
             commands::bridge_launch,
-            commands::bridge_pick_gpu_profile,
         ])
         .setup(move |app| {
             use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
             let handle = app.handle().clone();
-
-            // Arm the GPU picker so DialogGpuPicker::pick() can open a dialog.
-            // Must happen before any pick_gpu_profile command is dispatched.
-            bridge::gpu_picker::set_app_handle(handle.clone());
 
             app.manage(AppState { bridge: bridge.clone() });
 
@@ -90,7 +84,7 @@ pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>) {
 
 /// Desktop entry point: wires the DesktopBridge + RealIpidTransport.
 pub fn run() {
-    let bridge = bridge::select_bridge(); // DesktopBridge w/ deferred-handle picker
+    let bridge = bridge::select_bridge(); // DesktopBridge (system launcher only)
 
     // The home backend's DID:IP and the local ipid-ipc daemon endpoint.
     let backend_did =

@@ -1,6 +1,5 @@
 pub mod action;
 pub mod dispatch;
-pub mod profiles;
 
 pub use action::{Action, CAPABILITIES};
 
@@ -18,13 +17,6 @@ pub enum BridgeError {
 pub trait Bridge: Send + Sync {
     fn capabilities(&self) -> Vec<String>;
     fn launch(&self, action: Action) -> Result<(), BridgeError>;
-    fn pick_gpu_profile(&self, game_id: &str) -> Result<Option<String>, BridgeError>;
-}
-
-/// Per-game GPU profile persistence, behind a trait so dispatch is testable.
-pub trait ProfileStore: Send + Sync {
-    fn get(&self, game_id: &str) -> Option<String>;
-    fn set(&self, game_id: &str, profile: &str) -> Result<(), BridgeError>;
 }
 
 /// All OS-touching launch operations, behind a trait so dispatch is testable.
@@ -32,12 +24,7 @@ pub trait ProfileStore: Send + Sync {
 pub trait OsLauncher: Send + Sync {
     fn exec(&self, value: &str) -> Result<(), BridgeError>;
     fn dbus(&self, value: &str) -> Result<(), BridgeError>;
-    fn moonlight(
-        &self,
-        vm_host: &str,
-        sunshine_app: &str,
-        gpu_profile: Option<&str>,
-    ) -> Result<(), BridgeError>;
+    fn moonlight(&self, vm_host: &str, sunshine_app: &str) -> Result<(), BridgeError>;
 }
 
 #[cfg(test)]
@@ -79,14 +66,8 @@ mod tests {
             Ok(())
         }
 
-        fn moonlight(
-            &self,
-            vm_host: &str,
-            sunshine_app: &str,
-            gpu_profile: Option<&str>,
-        ) -> Result<(), BridgeError> {
-            let profile = gpu_profile.unwrap_or("none");
-            self.calls.lock().unwrap().push(format!("moonlight:{vm_host}|{sunshine_app}|{profile}"));
+        fn moonlight(&self, vm_host: &str, sunshine_app: &str) -> Result<(), BridgeError> {
+            self.calls.lock().unwrap().push(format!("moonlight:{vm_host}|{sunshine_app}"));
             Ok(())
         }
     }
@@ -124,17 +105,13 @@ mod tests {
                             action.value
                         )));
                     }
-                    self.os.moonlight(parts[0], parts[1], None)
+                    self.os.moonlight(parts[0], parts[1])
                 }
                 "play_video" => Err(BridgeError::Unsupported(
                     "play_video is handled by the web layer, not the OS launcher".to_string(),
                 )),
                 other => Err(BridgeError::Unsupported(format!("unknown action type: {other}"))),
             }
-        }
-
-        fn pick_gpu_profile(&self, _game_id: &str) -> Result<Option<String>, BridgeError> {
-            Ok(None)
         }
     }
 
@@ -169,7 +146,7 @@ mod tests {
             value: "192.168.1.100|Cyberpunk 2077".to_string(),
         };
         b.launch(action).unwrap();
-        assert_eq!(b.os.calls(), vec!["moonlight:192.168.1.100|Cyberpunk 2077|none"]);
+        assert_eq!(b.os.calls(), vec!["moonlight:192.168.1.100|Cyberpunk 2077"]);
     }
 
     #[test]
@@ -208,13 +185,6 @@ mod tests {
         };
         let err = b.launch(action).unwrap_err();
         assert!(matches!(err, BridgeError::Failed(_)));
-    }
-
-    #[test]
-    fn pick_gpu_profile_returns_none_by_default() {
-        let b = MockBridge::new();
-        let result = b.pick_gpu_profile("game-123").unwrap();
-        assert!(result.is_none());
     }
 
     #[test]
