@@ -1,4 +1,5 @@
 use crate::model::LaunchSession;
+use crate::nav::Direction;
 
 /// What the caller should do with an incoming `launch_session` WS message,
 /// given which item (if any) is the currently active launch.
@@ -35,5 +36,37 @@ pub fn classify_launch_msg(active: Option<&str>, session: &LaunchSession) -> Lau
             }
         }
         _ => LaunchMsgAction::Ignore,
+    }
+}
+
+/// What a directional input should do while the launch overlay is showing
+/// (i.e. `launch` is `Some`). The overlay owns input exclusively while
+/// visible — see `App`'s input closure, which checks this before any of the
+/// normal focus/select handling runs.
+///
+/// Spec (final-review fix: the overlay was mouse-only, stranding remote/gamepad
+/// users — unreachable confirm/cancel buttons, focus moving under the opaque
+/// overlay, Enter re-triggering Select on a hidden card):
+/// - `Select` while `pending_confirmation` mirrors the overlay's "Suspend it"
+///   button (`Confirm`).
+/// - `Back` always cancels, regardless of phase (`Cancel`) — this is also the
+///   only escape hatch if the WS drops mid-launch and no terminal message ever
+///   arrives.
+/// - Everything else (including `Select` on any other phase) is swallowed so
+///   focus can't move under the overlay and hidden cards can't be launched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaunchInputAction {
+    Confirm,
+    Cancel,
+    Swallow,
+}
+
+/// Pure classifier for input while the launch overlay is active. See
+/// `LaunchInputAction` for the full behavior contract.
+pub fn launch_input_action(phase: &str, dir: Direction) -> LaunchInputAction {
+    match dir {
+        Direction::Back => LaunchInputAction::Cancel,
+        Direction::Select if phase == "pending_confirmation" => LaunchInputAction::Confirm,
+        _ => LaunchInputAction::Swallow,
     }
 }

@@ -22,7 +22,7 @@ use crate::components::row::ContentRow;
 use crate::config::backend_base_url;
 use crate::dispatch::{dispatch, DispatchOutcome};
 use crate::hero::select_hero;
-use crate::launch_flow::{classify_launch_msg, LaunchMsgAction};
+use crate::launch_flow::{classify_launch_msg, launch_input_action, LaunchInputAction, LaunchMsgAction};
 use crate::model::{Action, ActionType, Item, ItemType, LaunchSession, Row};
 use crate::nav::{move_focus, Direction, Focus, Grid};
 use std::cell::RefCell;
@@ -102,6 +102,43 @@ fn try_start_game_launch(
     true
 }
 
+/// Confirm a `pending_confirmation` launch (preempt the blocking session).
+/// Shared by the launch overlay's "Suspend it" button and the remote-input
+/// `Select` handler (see `launch_input_action`) so there's exactly one
+/// implementation of what "confirm" does.
+fn confirm_launch(base: &str, launch: RwSignal<Option<LaunchSession>>) {
+    if let Some(s) = launch.get_untracked() {
+        let base = base.to_string();
+        let item_id = s.item_id.clone();
+        spawn_local(async move {
+            if let Err(e) = api::launch_confirm(&base, &item_id).await {
+                leptos::logging::error!("launch_confirm failed: {e}");
+            }
+        });
+    }
+}
+
+/// Cancel the current launch session (any phase). Shared by the launch
+/// overlay's Cancel/Close button and the remote-input `Back` handler — the
+/// latter is also the only escape hatch if the WS drops mid-launch and no
+/// terminal message ever arrives.
+fn cancel_launch(base: &str, launch: RwSignal<Option<LaunchSession>>, active_launch: ActiveLaunch) {
+    if let Some(s) = launch.get_untracked() {
+        let base = base.to_string();
+        let item_id = s.item_id.clone();
+        spawn_local(async move {
+            if let Err(e) = api::launch_cancel(&base, &item_id).await {
+                leptos::logging::error!("launch_cancel failed: {e}");
+            }
+        });
+    }
+    // Clear active first so any launch_session message racing this cancel
+    // (e.g. a `failed`) classifies as Ignore instead of resurrecting the
+    // overlay we're about to dismiss.
+    *active_launch.borrow_mut() = None;
+    launch.set(None);
+}
+
 #[component]
 pub fn App() -> impl IntoView {
     bridge::install_browser_stub_if_absent();
@@ -179,6 +216,20 @@ pub fn App() -> impl IntoView {
         let base_for_input = base.clone();
         let active_launch_for_input = active_launch.clone();
         input::register_input(move |dir| {
+            // The launch overlay owns input exclusively while visible: its
+            // buttons are otherwise unreachable on a remote/gamepad-only TV,
+            // and focus must not move under the opaque overlay. Checked first,
+            // before any playing/overlay/focus handling below.
+            if let Some(session) = launch.get_untracked() {
+                match launch_input_action(&session.phase, dir) {
+                    LaunchInputAction::Confirm => confirm_launch(&base_for_input, launch),
+                    LaunchInputAction::Cancel => {
+                        cancel_launch(&base_for_input, launch, active_launch_for_input.clone())
+                    }
+                    LaunchInputAction::Swallow => {}
+                }
+                return;
+            }
             match dir {
                 Direction::Back => {
                     if playing.get_untracked().is_some() {
@@ -335,32 +386,9 @@ pub fn App() -> impl IntoView {
                 view! {
                     <LaunchOverlay
                         session=launch
-                        on_confirm=Callback::new(move |_| {
-                            if let Some(s) = launch.get_untracked() {
-                                let base = base_for_confirm.clone();
-                                let item_id = s.item_id.clone();
-                                spawn_local(async move {
-                                    if let Err(e) = api::launch_confirm(&base, &item_id).await {
-                                        leptos::logging::error!("launch_confirm failed: {e}");
-                                    }
-                                });
-                            }
-                        })
+                        on_confirm=Callback::new(move |_| confirm_launch(&base_for_confirm, launch))
                         on_cancel=Callback::new(move |_| {
-                            if let Some(s) = launch.get_untracked() {
-                                let base = base_for_cancel.clone();
-                                let item_id = s.item_id.clone();
-                                spawn_local(async move {
-                                    if let Err(e) = api::launch_cancel(&base, &item_id).await {
-                                        leptos::logging::error!("launch_cancel failed: {e}");
-                                    }
-                                });
-                            }
-                            // Clear active first so any launch_session message racing
-                            // this cancel (e.g. a `failed`) classifies as Ignore instead
-                            // of resurrecting the overlay we're about to dismiss.
-                            *active_launch_for_cancel.borrow_mut() = None;
-                            launch.set(None);
+                            cancel_launch(&base_for_cancel, launch, active_launch_for_cancel.clone())
                         }) />
                 }
             }
