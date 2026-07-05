@@ -40,3 +40,10 @@ fn parse_launch_session_filters_other_messages() {
     .unwrap();
     assert_eq!(msg.phase, "allocating");
 }
+
+#[wasm_bindgen_test]
+fn parse_launch_session_handles_malformed_input() {
+    use home_player_web::live::parse_launch_session;
+    // Malformed JSON should return None, not panic (panic-freedom on invalid input).
+    assert!(parse_launch_session("not json").is_none());
+}

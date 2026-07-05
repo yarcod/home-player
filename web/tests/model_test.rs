@@ -65,3 +65,21 @@ fn launch_session_ready_carries_action() {
     assert_eq!(msg.phase, "ready");
     assert_eq!(msg.action.unwrap().value, "gaming\tElden Ring");
 }
+
+#[wasm_bindgen_test]
+fn action_value_roundtrips_with_escapes() {
+    // Verify that action values with tab and other escape sequences deserialize correctly.
+    let a: Action = serde_json::from_str(r#"{"type":"moonlight","value":"gaming\tElden Ring"}"#).unwrap();
+    assert_eq!(a.value, "gaming\tElden Ring");
+    assert!(a.value.contains('\t'));
+}
+
+#[wasm_bindgen_test]
+fn launch_session_with_absent_keys() {
+    // Test that reason and action keys being entirely absent (not null) still parse.
+    let json = r#"{"type":"launch_session","item_id":"gamesync:7","phase":"ready","blocked_by":[]}"#;
+    let msg: home_player_web::model::LaunchSession = serde_json::from_str(json).unwrap();
+    assert_eq!(msg.phase, "ready");
+    assert_eq!(msg.reason, None);
+    assert_eq!(msg.action, None);
+}
