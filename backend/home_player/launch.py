@@ -114,6 +114,19 @@ class LaunchManager:
         await self._client.put_claim(s.vm, s.profile, tier="game", preempt_active=True)
         return True
 
+    async def aclose(self) -> None:
+        """Shut down every live session task cleanly. Wired into the app
+        lifespan's shutdown, before the GPU client/proxy client close, so a
+        `_run` still awaiting `q.get()` isn't destroyed pending at teardown,
+        and a timeout-path `delete_claim` can't fire against an
+        already-closed client. `_sessions` is left intact - the status
+        endpoint may still be queried while shutdown is in progress."""
+        tasks = [s.task for s in self._sessions.values() if s.task and not s.task.done()]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
     async def cancel(self, item_id: str) -> bool:
         s = self._sessions.get(item_id)
         if not s or self._is_terminal(s):
@@ -141,6 +154,10 @@ class LaunchManager:
                 await self._emit(s, "failed", body, [])
                 return
             except Exception as exc:  # noqa: BLE001 - degrade, don't block the launch
+                # Fail-open here is intentional (review Minor #3): anything that
+                # isn't an HTTPStatusError above is treated as "daemon
+                # unreachable", not "daemon rejected the claim", so the game
+                # still launches without a claim rather than getting stuck.
                 logger.warning("gpu-manager unreachable (%s); launching directly", exc)
                 await self._emit(s, "ready", None, [])
                 return

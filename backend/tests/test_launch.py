@@ -254,3 +254,49 @@ async def test_daemon_unreachable_still_degrades_to_ready():
     await mgr.start("gamesync:7", "gaming-1", "Elden Ring", None)
     await asyncio.sleep(0)
     assert sent[-1]["phase"] == "ready"
+
+
+async def test_aclose_cancels_pending_session_task():
+    """A session stuck awaiting q.get() forever (daemon never pushes another
+    doc, no timeout hit) must not be left dangling at app shutdown - that's
+    the "Task was destroyed but it is pending" teardown warning, and a
+    timeout firing after the client closed would delete_claim against a dead
+    client."""
+    sent, broadcast = collector()
+    client = FakeClient()
+    mgr = LaunchManager(client, broadcast, vm_map={}, default_profile="Q-8C")
+
+    await mgr.start("gamesync:7", "gaming-1", "Elden Ring", None)
+    await asyncio.sleep(0)  # let _run make its first put_claim call and block on q.get()
+    task = mgr._sessions["gamesync:7"].task
+    assert task is not None and not task.done()
+
+    await mgr.aclose()  # must not raise
+
+    assert task.done()
+    assert task.cancelled()
+    # Status endpoint may still be queried during shutdown - sessions survive.
+    assert mgr.status("gamesync:7") is not None
+
+
+async def test_aclose_is_a_noop_with_no_sessions():
+    sent, broadcast = collector()
+    mgr = LaunchManager(None, broadcast, vm_map={}, default_profile="Q-8C")
+    await mgr.aclose()  # must not raise
+
+
+async def test_aclose_skips_already_finished_session_tasks():
+    sent, broadcast = collector()
+    client = FakeClient()
+    mgr = LaunchManager(client, broadcast, vm_map={}, default_profile="Q-8C")
+
+    await mgr.start("gamesync:7", "gaming-1", "Elden Ring", None)
+    await asyncio.sleep(0)
+    client.push(DOC_READY)
+    await poll_until(lambda: sent and sent[-1]["phase"] == "ready")
+    task = mgr._sessions["gamesync:7"].task
+    assert task.done() and not task.cancelled()
+
+    await mgr.aclose()  # must not raise or re-cancel a finished task
+
+    assert task.done() and not task.cancelled()

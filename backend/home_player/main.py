@@ -165,6 +165,9 @@ def create_app(
         await asyncio.gather(*_poll_tasks, return_exceptions=True)
         if registry is not None:
             await registry.teardown_all()
+        # Close live launch sessions before the GPU client so a `_run` task
+        # can't be destroyed mid-await or delete_claim against a closed client.
+        await _launch_manager.aclose()
         if gpu_client is not None:
             await gpu_client.aclose()
         if _proxy_client and not proxy_client:
