@@ -38,6 +38,9 @@ pub trait OsLauncher: Send + Sync {
         sunshine_app: &str,
         gpu_profile: Option<&str>,
     ) -> Result<(), BridgeError>;
+    /// Open a pair request against `vm_host` using a backend-issued PIN. The
+    /// backend feeds the same PIN to Sunshine, so the user never sees one.
+    fn moonlight_pair(&self, vm_host: &str, pin: &str) -> Result<(), BridgeError>;
 }
 
 #[cfg(test)]
@@ -87,6 +90,11 @@ mod tests {
         ) -> Result<(), BridgeError> {
             let profile = gpu_profile.unwrap_or("none");
             self.calls.lock().unwrap().push(format!("moonlight:{vm_host}|{sunshine_app}|{profile}"));
+            Ok(())
+        }
+
+        fn moonlight_pair(&self, vm_host: &str, pin: &str) -> Result<(), BridgeError> {
+            self.calls.lock().unwrap().push(format!("moonlight_pair:{vm_host}|{pin}"));
             Ok(())
         }
     }

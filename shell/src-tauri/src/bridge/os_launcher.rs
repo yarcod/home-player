@@ -22,6 +22,18 @@ pub fn build_moonlight_args(
     args
 }
 
+/// Build the argv for pairing: `moonlight pair <vm_host> --pin <pin>`.
+/// Supplying the PIN is what removes the human step — without `--pin` Moonlight
+/// generates its own and expects someone to type it into Sunshine's web UI.
+pub fn build_moonlight_pair_args(vm_host: &str, pin: &str) -> Vec<String> {
+    vec![
+        "pair".to_string(),
+        vm_host.to_string(),
+        "--pin".to_string(),
+        pin.to_string(),
+    ]
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct DbusCall {
     pub service: String,
@@ -106,6 +118,15 @@ impl OsLauncher for SystemLauncher {
             .map(|_| ())
             .map_err(|e| BridgeError::Failed(format!("moonlight: {e}")))
     }
+
+    fn moonlight_pair(&self, vm_host: &str, pin: &str) -> Result<(), BridgeError> {
+        let args = build_moonlight_pair_args(vm_host, pin);
+        Command::new("moonlight")
+            .args(&args)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| BridgeError::Failed(format!("moonlight pair: {e}")))
+    }
 }
 
 #[cfg(test)]
@@ -125,6 +146,14 @@ mod tests {
         assert_eq!(
             build_moonlight_args("gaming", "Doom", Some("Q-24C")),
             vec!["stream", "gaming", "Doom", "--gpu-profile", "Q-24C"]
+        );
+    }
+
+    #[test]
+    fn moonlight_pair_args_supply_the_pin() {
+        assert_eq!(
+            build_moonlight_pair_args("192.168.1.172", "0421"),
+            vec!["pair", "192.168.1.172", "--pin", "0421"]
         );
     }
 

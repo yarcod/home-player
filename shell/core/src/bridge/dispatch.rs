@@ -27,6 +27,12 @@ pub fn dispatch(
             let chosen = profiles.get(&profile);
             launcher.moonlight(vm_host, sunshine_app, chosen.as_deref())
         }
+        "moonlight_pair" => {
+            let (vm_host, pin) = action.value.split_once('\t').ok_or_else(|| {
+                BridgeError::Failed("moonlight_pair value must be '<vm_host>\\t<pin>'".into())
+            })?;
+            launcher.moonlight_pair(vm_host, pin)
+        }
         other => Err(BridgeError::Failed(format!("unknown action type: {other}"))),
     }
 }
@@ -65,6 +71,12 @@ mod tests {
                 "moonlight:{vm_host}/{sunshine_app}/{}",
                 gpu_profile.unwrap_or("none")
             ));
+            Ok(())
+        }
+        fn moonlight_pair(&self, vm_host: &str, pin: &str) -> Result<(), BridgeError> {
+            self.calls
+                .borrow_mut()
+                .push(format!("moonlight_pair:{vm_host}/{pin}"));
             Ok(())
         }
     }
@@ -127,6 +139,34 @@ mod tests {
         let l = FakeLauncher::default();
         let p = FakeProfiles { profile: None };
         let err = dispatch(&l, &p, &act("moonlight", "no-tab-here")).unwrap_err();
+        assert!(matches!(err, BridgeError::Failed(_)));
+    }
+
+    #[test]
+    fn moonlight_pair_routes_host_and_pin() {
+        let l = FakeLauncher::default();
+        let p = FakeProfiles { profile: None };
+        dispatch(&l, &p, &act("moonlight_pair", "192.168.1.172\t0421")).unwrap();
+        assert_eq!(
+            l.calls.borrow().as_slice(),
+            ["moonlight_pair:192.168.1.172/0421"]
+        );
+    }
+
+    #[test]
+    fn moonlight_pair_ignores_gpu_profile_store() {
+        // Pairing is not a launch; a persisted profile must not leak into it.
+        let l = FakeLauncher::default();
+        let p = FakeProfiles { profile: Some("Q-24C".into()) };
+        dispatch(&l, &p, &act("moonlight_pair", "gaming\t1234")).unwrap();
+        assert_eq!(l.calls.borrow().as_slice(), ["moonlight_pair:gaming/1234"]);
+    }
+
+    #[test]
+    fn moonlight_pair_bad_value_is_rejected() {
+        let l = FakeLauncher::default();
+        let p = FakeProfiles { profile: None };
+        let err = dispatch(&l, &p, &act("moonlight_pair", "no-tab")).unwrap_err();
         assert!(matches!(err, BridgeError::Failed(_)));
     }
 
