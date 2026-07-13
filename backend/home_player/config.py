@@ -18,7 +18,11 @@ _OP_PATTERN = re.compile(r"\$\{(op://[^}]+)\}")
 # `op read` blocks indefinitely when the CLI wants an interactive unlock, which
 # on a headless TV means the backend never finishes starting. Bound it: a secret
 # we cannot fetch is a degraded feature, never a hung boot.
-_OP_TIMEOUT_SECONDS = 10
+#
+# Generous enough that a desktop-integration approval prompt can be answered, but
+# note that flow cannot work unattended — a headless deployment wants
+# OP_SERVICE_ACCOUNT_TOKEN, which resolves without prompting.
+_OP_TIMEOUT_SECONDS = 30
 
 
 def _op_read(ref: str) -> str:
