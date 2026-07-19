@@ -36,6 +36,19 @@ pub fn select_hero(rows: &[Row]) -> Option<Item> {
             return Some(it.clone());
         }
     }
-    // 5th: favorites.
+    // 5th: recently installed game with real backdrop art and a logo.
+    // (Backend orders the games row recently-installed-first; has_backdrop
+    // distinguishes a true backdrop from the 600x900 cover fallback that
+    // would letterbox the hero.)
+    if let Some(r) = row(rows, "games") {
+        if let Some(it) = r.items.iter().find(|i| {
+            i.logo_url.is_some()
+                && i.metadata.get("has_backdrop").and_then(|v| v.as_bool()).unwrap_or(false)
+                && i.metadata.get("state").and_then(|v| v.as_str()) == Some("installed")
+        }) {
+            return Some(it.clone());
+        }
+    }
+    // 6th: favorites.
     first_item(rows, "favorites")
 }
