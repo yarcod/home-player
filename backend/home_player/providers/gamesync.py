@@ -6,6 +6,16 @@ from home_player.models import Action, ActionCandidate, ActionType, Capability, 
 from home_player.providers import Provider
 
 
+def _proxy_url(path: str | None) -> str | None:
+    """Game-sync serves art relative to its own host; clients resolve images
+    against the backend base, so route through the backend image proxy."""
+    if not path:
+        return None
+    if path.startswith(("http://", "https://")):
+        return path
+    return f"/proxy/gamesync{path}"
+
+
 class GameSyncProvider(Provider):
     id = "gamesync"
     poll_interval = 60
@@ -48,18 +58,31 @@ class GameSyncProvider(Provider):
             else:
                 candidates = [details_candidate]
 
+            metadata = {
+                "state": state,
+                "gpu_profile": g.get("gpu_profile_recommended"),
+                "source": g.get("source"),
+                "has_backdrop": g.get("backdrop_url") is not None,
+            }
+            if g.get("description"):
+                metadata["description"] = g["description"]
+            if g.get("genres"):
+                metadata["genres"] = g["genres"]
+            if g.get("release_year"):
+                metadata["year"] = g["release_year"]
+            if g.get("rating") is not None:
+                metadata["rating"] = g["rating"]
+
+            cover = _proxy_url(g.get("cover_url"))
             items.append(Item(
                 id=full_id,
                 title=g["name"],
                 subtitle=g.get("source", "").capitalize(),
                 type=ItemType.GAME,
-                image_url=g.get("cover_url"),
-                poster_url=g.get("cover_url"),
-                metadata={
-                    "state": state,
-                    "gpu_profile": g.get("gpu_profile_recommended"),
-                    "source": g.get("source"),
-                },
+                image_url=_proxy_url(g.get("backdrop_url")) or cover,
+                poster_url=cover,
+                logo_url=_proxy_url(g.get("logo_url")),
+                metadata=metadata,
                 actions=candidates,
                 action=Action(type=candidates[0].type, value=candidates[0].value),
             ))

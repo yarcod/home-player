@@ -88,3 +88,123 @@ class TestGameSyncProvider:
             reqs = [c.requires for c in fortnite.actions]
             assert reqs == [Capability.DETAILS]
             assert fortnite.actions[0].type == "details"
+
+
+GAMES_RESPONSE_ENRICHED = {
+    "vm_hostname": "gaming-01",
+    "games": [
+        {
+            "id": "steam-12345",
+            "name": "Elden Ring",
+            "source": "steam",
+            "platform": "windows",
+            "cover_url": "/covers/steam-12345.jpg",
+            "state": "installed",
+            "sunshine_app_name": "Elden Ring",
+            "gpu_profile_recommended": "Q-12C",
+            "emulator": None,
+            "family_shared": False,
+            "description": "Rise, Tarnished.",
+            "genres": ["RPG", "Adventure"],
+            "release_year": 2022,
+            "rating": 89.5,
+            "backdrop_url": "/backdrops/steam-12345.jpg",
+            "logo_url": "/logos/steam-12345.png",
+        },
+        {
+            "id": "epic-67890",
+            "name": "Fortnite",
+            "source": "epic",
+            "platform": "windows",
+            "cover_url": "/covers/epic-67890.jpg",
+            "state": "not_installed",
+            "sunshine_app_name": None,
+            "gpu_profile_recommended": "Q-8C",
+            "emulator": None,
+            "family_shared": False,
+            "description": None,
+            "genres": [],
+            "release_year": None,
+            "rating": None,
+            "backdrop_url": None,
+            "logo_url": None,
+        },
+    ],
+}
+
+
+class TestGameSyncEnrichment:
+    @pytest.fixture
+    async def provider(self):
+        p = GameSyncProvider()
+        await p.setup({"url": "http://gaming-vm:9766"})
+        return p
+
+    async def _poll(self, provider, response):
+        with patch.object(provider, "_get", new_callable=AsyncMock, return_value=response):
+            rows = await provider.poll()
+        return rows[0].items
+
+    async def test_art_urls_route_through_backend_proxy(self, provider):
+        items = await self._poll(provider, GAMES_RESPONSE_ENRICHED)
+        elden = next(i for i in items if "Elden" in i.title)
+        assert elden.image_url == "/proxy/gamesync/backdrops/steam-12345.jpg"
+        assert elden.poster_url == "/proxy/gamesync/covers/steam-12345.jpg"
+        assert elden.logo_url == "/proxy/gamesync/logos/steam-12345.png"
+
+    async def test_image_url_falls_back_to_cover_without_backdrop(self, provider):
+        items = await self._poll(provider, GAMES_RESPONSE_ENRICHED)
+        fortnite = next(i for i in items if "Fortnite" in i.title)
+        assert fortnite.image_url == "/proxy/gamesync/covers/epic-67890.jpg"
+        assert fortnite.logo_url is None
+        assert fortnite.metadata["has_backdrop"] is False
+
+    async def test_enrichment_fields_land_in_metadata(self, provider):
+        items = await self._poll(provider, GAMES_RESPONSE_ENRICHED)
+        elden = next(i for i in items if "Elden" in i.title)
+        assert elden.metadata["description"] == "Rise, Tarnished."
+        assert elden.metadata["genres"] == ["RPG", "Adventure"]
+        assert elden.metadata["year"] == 2022
+        assert elden.metadata["rating"] == 89.5
+        assert elden.metadata["has_backdrop"] is True
+
+    async def test_unenriched_game_omits_enrichment_keys(self, provider):
+        items = await self._poll(provider, GAMES_RESPONSE_ENRICHED)
+        fortnite = next(i for i in items if "Fortnite" in i.title)
+        for key in ("description", "genres", "year", "rating"):
+            assert key not in fortnite.metadata
+
+    async def test_thin_fixture_still_maps_with_proxied_cover(self, provider):
+        # Degraded case: pre-enrichment payload (no new fields at all).
+        items = await self._poll(provider, GAMES_RESPONSE)
+        elden = next(i for i in items if "Elden" in i.title)
+        assert elden.image_url == "/proxy/gamesync/covers/steam-12345.jpg"
+        assert elden.poster_url == "/proxy/gamesync/covers/steam-12345.jpg"
+        assert elden.logo_url is None
+        assert elden.metadata["has_backdrop"] is False
+
+    async def test_null_cover_yields_no_image(self, provider):
+        response = {
+            "vm_hostname": "gaming-01",
+            "games": [{
+                "id": "gog-1", "name": "Cyberpunk 2077", "source": "gog",
+                "cover_url": None, "state": "installed",
+                "sunshine_app_name": "Cyberpunk 2077",
+                "gpu_profile_recommended": None,
+            }],
+        }
+        items = await self._poll(provider, response)
+        assert items[0].image_url is None
+        assert items[0].poster_url is None
+
+    async def test_absolute_urls_pass_through_unproxied(self, provider):
+        response = {
+            "vm_hostname": "gaming-01",
+            "games": [{
+                "id": "steam-1", "name": "Hades", "source": "steam",
+                "cover_url": "https://cdn.example/hades.jpg", "state": "installed",
+                "sunshine_app_name": "Hades", "gpu_profile_recommended": None,
+            }],
+        }
+        items = await self._poll(provider, response)
+        assert items[0].poster_url == "https://cdn.example/hades.jpg"
