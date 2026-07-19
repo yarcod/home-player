@@ -138,7 +138,10 @@ pub fn App() -> impl IntoView {
                                     spawn_local(async move {
                                         match dispatch(&action).await {
                                             Ok(DispatchOutcome::Play(url)) => playing.set(Some(url)),
-                                            Ok(DispatchOutcome::Details(_)) => { /* already in overlay */ }
+                                            // Unreachable from the hero: HeroBanner hides its Play
+                                            // button whenever action_type is Details, so on_play
+                                            // never fires with a Details outcome here.
+                                            Ok(DispatchOutcome::Details(_)) => {}
                                             Ok(DispatchOutcome::Launched) => {}
                                             Err(e) => leptos::logging::error!("dispatch error: {e}"),
                                         }

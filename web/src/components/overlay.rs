@@ -23,6 +23,9 @@ pub fn metadata_lines(item: &Item) -> Vec<String> {
     if let Some(r) = m.get("runtime_minutes").and_then(|v| v.as_i64()) {
         lines.push(format!("{r} min"));
     }
+    // Assumes a 0-100 scale (IGDB aggregated rating via game-sync). A future
+    // Jellyfin rating (0-10 community rating) must not be written under this
+    // same "rating" metadata key without rescaling, or this renders as e.g. "★ 8%".
     if let Some(r) = m.get("rating").and_then(|v| v.as_f64()) {
         lines.push(format!("★ {}%", r.round() as i64));
     }

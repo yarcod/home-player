@@ -62,7 +62,7 @@ class GameSyncProvider(Provider):
                 "state": state,
                 "gpu_profile": g.get("gpu_profile_recommended"),
                 "source": g.get("source"),
-                "has_backdrop": g.get("backdrop_url") is not None,
+                "has_backdrop": bool(g.get("backdrop_url")),
             }
             if g.get("description"):
                 metadata["description"] = g["description"]

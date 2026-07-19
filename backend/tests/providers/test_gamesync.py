@@ -159,6 +159,23 @@ class TestGameSyncEnrichment:
         assert fortnite.logo_url is None
         assert fortnite.metadata["has_backdrop"] is False
 
+    async def test_empty_string_backdrop_is_not_has_backdrop(self, provider):
+        # `_proxy_url("")` treats an empty string as absent (falls back to cover),
+        # so `has_backdrop` must agree — otherwise the flag would falsely claim
+        # a backdrop while the cover is what actually renders (letterboxing).
+        response = {
+            "vm_hostname": "gaming-01",
+            "games": [{
+                "id": "steam-2", "name": "Hollow Knight", "source": "steam",
+                "cover_url": "/covers/hollow-knight.jpg", "state": "installed",
+                "sunshine_app_name": "Hollow Knight", "gpu_profile_recommended": None,
+                "backdrop_url": "",
+            }],
+        }
+        items = await self._poll(provider, response)
+        assert items[0].metadata["has_backdrop"] is False
+        assert items[0].image_url == "/proxy/gamesync/covers/hollow-knight.jpg"
+
     async def test_enrichment_fields_land_in_metadata(self, provider):
         items = await self._poll(provider, GAMES_RESPONSE_ENRICHED)
         elden = next(i for i in items if "Elden" in i.title)

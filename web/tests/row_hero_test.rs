@@ -243,6 +243,13 @@ fn hero_item_with_progress(p: f64) -> Item {
     }
 }
 
+fn hero_item_with_details_action() -> Item {
+    Item {
+        action: Action { action_type: ActionType::Details, value: "x".into() },
+        ..hero_item()
+    }
+}
+
 /// HeroBanner renders a [data-testid="hero"] header element.
 #[wasm_bindgen_test]
 fn dom_hero_banner_renders_root() {
@@ -512,6 +519,29 @@ fn dom_hero_banner_play_button_fires_callback() {
     btn.click();
 
     assert!(fired.get(), "on_play callback must fire when hero-play button is clicked");
+
+    remove_container(&container);
+}
+
+/// HeroBanner hides the Play button for details-only items (e.g. a game
+/// heroed in a browser has nothing to "play" until launched from the overlay).
+#[wasm_bindgen_test]
+fn dom_hero_banner_hides_play_for_details_only_item() {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <HeroBanner item=hero_item_with_details_action() base="http://base".to_string() focused=false
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {}) />
+        }
+    });
+
+    let play = container.query_selector("[data-testid='hero-play']").unwrap();
+    assert!(play.is_none(), "hero-play must be absent for a details-only item");
+
+    let details = container
+        .query_selector("[data-testid='hero-details']")
+        .unwrap();
+    assert!(details.is_some(), "hero-details must still be present for a details-only item");
 
     remove_container(&container);
 }
