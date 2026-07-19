@@ -440,6 +440,9 @@ class JellyfinProvider(Provider):
         year = raw.get("ProductionYear")
         if year:
             metadata["year"] = year
+        overview = raw.get("Overview")
+        if overview:
+            metadata["description"] = overview
 
         full_id = f"jellyfin:{item_type}:{item_id}"
         # Playback is negotiated at play time via /play (PlaybackInfo + device

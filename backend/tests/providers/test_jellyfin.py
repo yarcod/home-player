@@ -158,6 +158,24 @@ def test_map_item_action_is_playback_negotiation_url():
     assert item.action.value == "/play/jellyfin/abc"
 
 
+def test_map_item_lifts_overview_into_description():
+    p = JellyfinProvider()
+    p._user_id = "u"
+    p._token = "secret"
+    raw = {"Id": "abc", "Type": "Movie", "Name": "Dune", "Overview": "Spice must flow."}
+    item = p._map_item(raw)
+    assert item.metadata["description"] == "Spice must flow."
+
+
+def test_map_item_omits_description_without_overview():
+    p = JellyfinProvider()
+    p._user_id = "u"
+    p._token = "secret"
+    raw = {"Id": "abc", "Type": "Movie", "Name": "Dune"}
+    item = p._map_item(raw)
+    assert "description" not in item.metadata
+
+
 class TestResolveStream:
     @pytest.fixture
     async def provider(self):
