@@ -35,6 +35,23 @@ fn empty_metadata_yields_no_lines() {
     assert!(metadata_lines(&it).is_empty());
 }
 
+#[wasm_bindgen_test]
+fn formats_rating_genres_and_install_state() {
+    let it = item_with(serde_json::json!({
+        "rating": 89.5, "genres": ["RPG", "Adventure"], "state": "installed"
+    }));
+    let lines = metadata_lines(&it);
+    assert!(lines.contains(&"★ 90%".to_string()));
+    assert!(lines.contains(&"RPG · Adventure".to_string()));
+    assert!(lines.contains(&"Installed".to_string()));
+}
+
+#[wasm_bindgen_test]
+fn formats_not_installed_state() {
+    let it = item_with(serde_json::json!({"state": "not_installed"}));
+    assert!(metadata_lines(&it).contains(&"Not installed".to_string()));
+}
+
 // ─── DetailOverlay DOM tests ────────────────────────────────────────────────
 
 use home_player_web::components::overlay::DetailOverlay;
@@ -71,6 +88,25 @@ fn make_item(title: &str) -> Item {
         progress: None,
         metadata: serde_json::Value::Null,
         action: Action { action_type: ActionType::Url, value: "u".into() },
+    }
+}
+
+fn make_game_item() -> Item {
+    Item {
+        id: "gamesync:steam-1".into(),
+        title: "Elden Ring".into(),
+        subtitle: Some("Steam".into()),
+        item_type: ItemType::Game,
+        image_url: Some("/proxy/gamesync/backdrops/steam-1.jpg".into()),
+        poster_url: Some("/proxy/gamesync/covers/steam-1.jpg".into()),
+        logo_url: None,
+        progress: None,
+        metadata: serde_json::json!({
+            "description": "Rise, Tarnished.",
+            "source": "steam",
+            "state": "installed",
+        }),
+        action: Action { action_type: ActionType::Details, value: "gamesync:steam-1".into() },
     }
 }
 
@@ -308,5 +344,58 @@ fn callback_on_play_fires() {
         "on_play callback must fire when Play button is clicked"
     );
 
+    remove_container(&container);
+}
+
+/// DetailOverlay renders the description paragraph for items with metadata.description.
+#[wasm_bindgen_test]
+fn dom_overlay_renders_description() {
+    let container = mount_container();
+    let item = make_game_item();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <DetailOverlay item base="http://b".to_string()
+                on_close=Callback::new(|_| ()) on_play=Callback::new(|_| ()) />
+        }
+    });
+    let p = container.query_selector("p.overlay-description").unwrap()
+        .expect("description paragraph must render");
+    assert_eq!(p.text_content().unwrap_or_default(), "Rise, Tarnished.");
+    remove_container(&container);
+}
+
+/// DetailOverlay renders a source badge for games instead of a subtitle.
+#[wasm_bindgen_test]
+fn dom_overlay_renders_source_badge_instead_of_subtitle() {
+    let container = mount_container();
+    let item = make_game_item();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <DetailOverlay item base="http://b".to_string()
+                on_close=Callback::new(|_| ()) on_play=Callback::new(|_| ()) />
+        }
+    });
+    let badge = container.query_selector("span.overlay-badge").unwrap()
+        .expect("source badge must render for games");
+    assert_eq!(badge.text_content().unwrap_or_default(), "STEAM");
+    assert!(container.query_selector("p.overlay-subtitle").unwrap().is_none(),
+        "subtitle is redundant with the source badge");
+    remove_container(&container);
+}
+
+/// DetailOverlay hides the Play button for items with action_type Details.
+#[wasm_bindgen_test]
+fn dom_overlay_hides_play_for_details_only_action() {
+    let container = mount_container();
+    let item = make_game_item();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <DetailOverlay item base="http://b".to_string()
+                on_close=Callback::new(|_| ()) on_play=Callback::new(|_| ()) />
+        }
+    });
+    assert!(container.query_selector("[data-testid=overlay-play]").unwrap().is_none(),
+        "a details-only item has nothing to play");
+    assert!(container.query_selector("[data-testid=overlay-close]").unwrap().is_some());
     remove_container(&container);
 }
