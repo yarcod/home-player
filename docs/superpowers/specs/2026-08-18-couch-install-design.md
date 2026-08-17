@@ -48,13 +48,14 @@ Established by direct inspection on 2026-08-17/18, not from prior notes.
   matching `pool_guid`. The Intenso will **not** be reattached: its
   performance is unacceptable. The mirror is to be rebuilt from the
   **Kingston pair** (`sdb` + `sdc`) instead.
-- **`sdc`, the second Kingston, currently holds the bare-metal Windows
-  dual-boot install** (EFI `SYSTEM`, Microsoft reserved, NTFS `Windows`,
-  NTFS recovery), and VM 112 `win-lan-prep` passes that same disk through as
-  `sata0`. Rebuilding the mirror destroys both. **Accepted:** the Windows
-  install is reproducible from IaC, so the disk is free to take. VM 112's
-  `sata0` passthrough must be removed first, or a VM is left configured to
-  boot what has become a ZFS mirror member.
+- **`sdc`, the second Kingston, holds the bare-metal Windows dual-boot
+  install** (EFI `SYSTEM`, Microsoft reserved, NTFS `Windows`, NTFS
+  recovery). It is free to take: the install is reproducible, and VM
+  `112 win-lan-prep` — which passed the disk through as `sata0` — was
+  destroyed on 2026-08-18 once it had served its purpose. It was never in
+  terranse (hand-created; no `#Managed by Terraform.` header), so there was
+  nothing to remove from IaC. The disk itself is untouched and still carries
+  its NTFS partitions; wiping it is the mirror rebuild's job.
 - Four of five pools on the Proxmox node are DEGRADED. Unrelated to this
   work, tracked separately.
 
@@ -249,8 +250,8 @@ a detached-but-labelled member, so nobody reattaches the slow disk later. The
 pool is essentially empty, so the resilver is trivial. Note the vdev's asize
 is fixed at 888 G by the original Intenso member; reclaiming the extra ~66 G
 needs `autoexpand=on` plus `zpool online -e` once both members are the larger
-disk. Sequenced in a separate spec (§13), which must remove VM 112's `sata0`
-passthrough before touching `sdc`.
+disk. Sequenced in a separate spec (§13); `sdc` is already free of any VM
+referencing it.
 
 This does not gate the feature. If config lands before the mirror does, the
 risk is knowingly accepted rather than an oversight: the payload is small and
@@ -369,11 +370,10 @@ non-interactive login survives on this account; that a real install writes an
 
 ## 13. Follow-ups, deliberately out of scope
 
-- **Mirror rebuild + prefix/save migration** — own spec. Detach VM 112's
-  `sata0` passthrough, wipe `sdc` (the Windows install is reproducible from
-  IaC), rebuild `store` as a Kingston mirror, drop the Intenso, then move
-  Wine prefixes and emulation saves onto it. Prefixes and non-Steam-Cloud
-  saves currently live on the RAID0
+- **Mirror rebuild + prefix/save migration** — own spec. Wipe `sdc` (already
+  free — VM 112 destroyed 2026-08-18), rebuild `store` as a Kingston mirror,
+  drop the Intenso, then move Wine prefixes and emulation saves onto it.
+  Prefixes and non-Steam-Cloud saves currently live on the RAID0
   stripe; `steam.yaml` documents that they are there to outlive a VM rebuild,
   and they will, but they will not outlive one NVMe failure. Relocating
   prefixes means symlinking `steamapps/compatdata` onto the mirrored dataset,
