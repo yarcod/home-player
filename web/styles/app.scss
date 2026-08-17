@@ -140,3 +140,5 @@ body { background: var(--bg); color: var(--text); font-family: system-ui, sans-s
 .browse-rail-letter { background: none; border: none; cursor: pointer; padding: .1rem .4rem;
                       color: var(--text); font-size: .8rem; }
 .browse-rail-letter[disabled] { color: rgba(255,255,255,.25); cursor: default; }
+.browse-card { display: flex; align-items: flex-end;
+               background: linear-gradient(135deg, rgba(61,174,233,.35), rgba(0,0,0,.6)); }

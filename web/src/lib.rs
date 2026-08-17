@@ -14,6 +14,7 @@ pub mod nav;
 pub mod player;
 pub mod reporter;
 
+use crate::components::browse::BrowseScreen;
 use crate::components::hero::HeroBanner;
 use crate::components::launch_overlay::LaunchOverlay;
 use crate::components::overlay::DetailOverlay;
@@ -181,6 +182,9 @@ pub fn App() -> impl IntoView {
     let playing = create_rw_signal(None::<String>);
     let overlay = create_rw_signal(None::<crate::model::Item>);
     let launch = create_rw_signal(None::<LaunchSession>);
+    // The owned-catalogue screen. Kept out of the row so the homescreen
+    // never carries hundreds of titles.
+    let browsing = create_rw_signal(false);
     // The item id of the launch the user currently has open, shared by every
     // launch entry point, the WS handler, and cancel. Only messages for this
     // item are ever applied (see `classify_launch_msg`) — this is what stops
@@ -300,6 +304,8 @@ pub fn App() -> impl IntoView {
     let base_for_view = base.clone();
     let base_for_launch = base.clone();
     let active_launch_for_rows = active_launch.clone();
+    let base_for_browse = base.clone();
+    let caps_for_browse = caps.clone();
     let active_launch_for_overlay = active_launch.clone();
     view! {
         <main id="home-player-root" data-testid="root">
@@ -366,18 +372,54 @@ pub fn App() -> impl IntoView {
                                 );
                             }
                         });
-                        view! { <ContentRow row base=base.clone() active focused_col=col on_select /> }
+                        // Only the games row gets the catalogue entry point.
+                        let on_browse = (row.id == "games")
+                            .then(|| Callback::new(move |_| browsing.set(true)));
+                        view! { <ContentRow row base=base.clone() active focused_col=col
+                                            on_select on_browse /> }
                     }).collect_view()}
                 }
             }}
+            {move || browsing.get().then(|| {
+                let base = base_for_browse.clone();
+                let caps = caps_for_browse.clone();
+                view! {
+                    <BrowseScreen base caps
+                        on_close=Callback::new(move |_| browsing.set(false)) />
+                }
+            })}
             {move || overlay.get().map(|item| {
                 let base = base.clone();
                 let base_for_play = base.clone();
+                let base_for_install = base.clone();
+                let base_for_cancel = base.clone();
+                let item_for_install = item.id.clone();
+                let item_for_cancel = item.id.clone();
                 let active_launch_for_play = active_launch_for_overlay.clone();
                 view! {
                     <DetailOverlay
                         item
                         base
+                        on_install=Callback::new(move |_| {
+                            let base = base_for_install.clone();
+                            let id = item_for_install.clone();
+                            spawn_local(async move {
+                                if let Err(e) = api::start_install(&base, &id).await {
+                                    // The backend forwards game-sync's own
+                                    // explanation; it is the actionable one.
+                                    leptos::logging::error!("install failed: {e}");
+                                }
+                            });
+                        })
+                        on_cancel_install=Callback::new(move |job_id: String| {
+                            let base = base_for_cancel.clone();
+                            let id = item_for_cancel.clone();
+                            spawn_local(async move {
+                                if let Err(e) = api::cancel_install(&base, &id, &job_id).await {
+                                    leptos::logging::error!("cancel install failed: {e}");
+                                }
+                            });
+                        })
                         on_close=Callback::new(move |_| overlay.set(None))
                         on_play=Callback::new(move |_| {
                             if let Some(it) = overlay.get_untracked() {

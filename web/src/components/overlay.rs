@@ -60,9 +60,16 @@ pub fn DetailOverlay(
     base: String,
     on_close: Callback<()>,
     on_play: Callback<()>,
+    on_install: Callback<()>,
+    on_cancel_install: Callback<String>,
 ) -> impl IntoView {
     let backdrop = item.image_url.as_ref().map(|u| resolve_image_url(&base, u));
     let lines = metadata_lines(&item);
+    // Install is an operation on the item, not a launch action — it has a
+    // lifecycle rather than an outcome, and the backend performs it, so it
+    // needs no client capability and no ActionType of its own.
+    let installable = item.is_installable();
+    let running_job = item.install_job();
     let description = item.metadata.get("description").and_then(|v| v.as_str()).map(str::to_string);
     // For games the subtitle is just the source again — show it as a badge instead.
     let source_badge = (item.item_type == ItemType::Game)
@@ -129,6 +136,42 @@ pub fn DetailOverlay(
         }
     });
 
+    // A running install replaces the Install button with live state; a
+    // terminal one explains itself, because "it failed" without the reason is
+    // useless when the reason is a token that needs reseeding.
+    let install_status = running_job.as_ref().map(|job| {
+        let detail = match job.state.as_str() {
+            "queued" => "Queued for install".to_string(),
+            "downloading" | "verifying" => match job.percent {
+                Some(p) => format!("Installing — {}%", p.floor() as i64),
+                None => "Installing".to_string(),
+            },
+            "failed" => job
+                .reason
+                .clone()
+                .map(|r| format!("Install failed: {r}"))
+                .unwrap_or_else(|| "Install failed".to_string()),
+            "cancelled" => "Install cancelled".to_string(),
+            "interrupted" => job
+                .reason
+                .clone()
+                .unwrap_or_else(|| "Install interrupted".to_string()),
+            other => other.to_string(),
+        };
+        view! { <p class="overlay-install" data-testid="overlay-install-status">{detail}</p> }
+    });
+
+    let cancel_button = running_job
+        .as_ref()
+        .filter(|job| job.is_running())
+        .map(|job| {
+            let job_id = job.job_id.clone();
+            view! {
+                <button class="hero-btn" data-testid="overlay-install-cancel"
+                    on:click=move |_| on_cancel_install.call(job_id.clone())>"Cancel install"</button>
+            }
+        });
+
     view! {
         <div class="overlay-scrim" data-testid="detail-overlay">
             <div class="overlay-panel">
@@ -142,11 +185,17 @@ pub fn DetailOverlay(
                     </ul>
                     {description.map(|d| view! { <p class="overlay-description">{d}</p> })}
                     {profile_picker}
+                    {install_status}
                     <div class="overlay-actions">
                         {show_play.then(|| view! {
                             <button class="hero-btn primary" data-testid="overlay-play"
                                 on:click=move |_| on_play.call(())>"Play"</button>
                         })}
+                        {installable.then(|| view! {
+                            <button class="hero-btn primary" data-testid="overlay-install"
+                                on:click=move |_| on_install.call(())>"Install"</button>
+                        })}
+                        {cancel_button}
                         <button class="hero-btn" data-testid="overlay-close"
                             on:click=move |_| on_close.call(())>"Close"</button>
                     </div>
