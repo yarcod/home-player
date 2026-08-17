@@ -22,6 +22,7 @@ from home_player.gpu_manager import GpuManagerClient
 from home_player.gpu_profiles import GpuProfileStore
 from home_player.icons import MEDIA_TYPES, find_icon
 from home_player.identity import read_caller_identity
+from home_player.installs import InstallRelay
 from home_player.launch import LaunchManager
 from home_player.models import ActionType
 from home_player.resolve import resolve_item, resolve_rows
@@ -176,6 +177,13 @@ def create_app(
 
         if gpu_client is not None:
             _poll_tasks.append(asyncio.create_task(gpu_client.watch_events()))
+
+        # Relay install progress only when there is a game-sync to ask.
+        gamesync = registry.get("gamesync") if registry else None
+        if gamesync is not None and hasattr(gamesync, "list_jobs"):
+            _poll_tasks.append(
+                asyncio.create_task(InstallRelay(gamesync, _ws_manager.broadcast).run())
+            )
 
         yield
 
