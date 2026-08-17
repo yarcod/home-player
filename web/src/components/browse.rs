@@ -1,0 +1,216 @@
+//! The owned-catalogue browse screen.
+//!
+//! Kept off the homescreen deliberately: this can run to hundreds of titles,
+//! and scrolling past them to reach the handful you can actually play would
+//! bury the fast path.
+
+use crate::api;
+use crate::components::cards::PosterCard;
+use crate::config::Capability;
+use crate::model::Item;
+use crate::nav::{move_focus, Direction, Focus, Grid};
+use leptos::*;
+use wasm_bindgen_futures::spawn_local;
+
+/// Cards per grid row. Fixed rather than measured: the TV is the target and a
+/// reflowing grid would move focus under the user mid-navigation.
+pub const COLUMNS: usize = 6;
+
+/// One request's worth of catalogue. Large enough that a page lasts several
+/// grid rows, small enough that the first paint is not waiting on hundreds.
+pub const PAGE: usize = 60;
+
+/// Sources offered as filter chips. `None` is "All".
+pub const SOURCES: [(&str, &str); 3] = [("", "All"), ("steam", "Steam"), ("epic", "Epic")];
+
+/// Build the spatial-nav grid for `count` items laid out `COLUMNS` wide.
+///
+/// `nav::Grid` is a list of row lengths, so a uniform grid drops straight into
+/// the existing `move_focus` with no new navigation code — wrap rules included.
+pub fn grid_for(count: usize) -> Grid {
+    if count == 0 {
+        return Grid::new(vec![]);
+    }
+    let full = count / COLUMNS;
+    let remainder = count % COLUMNS;
+    let mut rows = vec![COLUMNS; full];
+    if remainder > 0 {
+        rows.push(remainder);
+    }
+    Grid::new(rows)
+}
+
+/// The flat catalogue index a (row, col) focus refers to.
+pub fn flat_index(focus: Focus) -> usize {
+    focus.row * COLUMNS + focus.col
+}
+
+/// Whether focus has reached deep enough to warrant fetching the next page.
+///
+/// Two rows of lead time: enough that the fetch usually lands before the user
+/// arrives, without prefetching the whole catalogue on first paint.
+pub fn should_fetch_more(focus: Focus, loaded: usize, total: usize) -> bool {
+    if loaded >= total {
+        return false;
+    }
+    let rows_loaded = loaded.div_ceil(COLUMNS);
+    focus.row + 2 >= rows_loaded
+}
+
+/// First index whose title starts with `letter`, for the A–Z rail.
+pub fn first_index_for_letter(items: &[Item], letter: char) -> Option<usize> {
+    items.iter().position(|i| {
+        i.title
+            .chars()
+            .next()
+            .map(|c| c.to_ascii_uppercase() == letter)
+            .unwrap_or(false)
+    })
+}
+
+/// The letters the loaded catalogue actually has titles for. Letters without
+/// titles are still rendered, but disabled — a rail that reflowed as filters
+/// changed would move under the user's thumb.
+pub fn available_letters(items: &[Item]) -> Vec<char> {
+    let mut letters: Vec<char> = ('A'..='Z')
+        .filter(|l| first_index_for_letter(items, *l).is_some())
+        .collect();
+    letters.dedup();
+    letters
+}
+
+#[component]
+pub fn BrowseScreen(base: String, caps: Vec<Capability>, on_close: Callback<()>) -> impl IntoView {
+    let items = create_rw_signal(Vec::<Item>::new());
+    let total = create_rw_signal(0usize);
+    let focus = create_rw_signal(Focus { row: 0, col: 0, on_hero: false });
+    let source = create_rw_signal(String::new());
+    let error = create_rw_signal(None::<String>);
+    let loading = create_rw_signal(false);
+
+    // Fetch one page, appending unless `reset` (a filter change starts over).
+    let load = {
+        let base = base.clone();
+        let caps = caps.clone();
+        move |reset: bool| {
+            if loading.get_untracked() {
+                return;
+            }
+            loading.set(true);
+            let base = base.clone();
+            let caps = caps.clone();
+            let src = source.get_untracked();
+            let offset = if reset { 0 } else { items.get_untracked().len() };
+            spawn_local(async move {
+                let filter = if src.is_empty() { None } else { Some(src.as_str()) };
+                match api::fetch_catalogue(&base, &caps, filter, None, PAGE, offset).await {
+                    Ok(page) => {
+                        total.set(page.total);
+                        if reset {
+                            items.set(page.items);
+                            focus.set(Focus { row: 0, col: 0, on_hero: false });
+                        } else {
+                            items.update(|v| v.extend(page.items));
+                        }
+                        error.set(None);
+                    }
+                    Err(e) => error.set(Some(e)),
+                }
+                loading.set(false);
+            });
+        }
+    };
+
+    load(true);
+
+    let select_source = {
+        let load = load.clone();
+        move |value: String| {
+            source.set(value);
+            load(true);
+        }
+    };
+
+    let jump_to_letter = move |letter: char| {
+        if let Some(idx) = first_index_for_letter(&items.get_untracked(), letter) {
+            focus.set(Focus { row: idx / COLUMNS, col: idx % COLUMNS, on_hero: false });
+        }
+    };
+
+    view! {
+        <div class="browse-screen" data-testid="browse-screen">
+            <div class="browse-header">
+                <h1 class="browse-title">"Your library"</h1>
+                <span class="browse-count">
+                    {move || format!("{} of {}", items.get().len(), total.get())}
+                </span>
+                <button class="browse-close" data-testid="browse-close"
+                        on:click=move |_| on_close.call(())>"Close"</button>
+            </div>
+
+            <div class="browse-chips" data-testid="browse-chips">
+                {SOURCES.iter().map(|(value, label)| {
+                    let value = value.to_string();
+                    let for_class = value.clone();
+                    let select = select_source.clone();
+                    view! {
+                        <button class="browse-chip"
+                                class:active=move || source.get() == for_class
+                                on:click=move |_| select(value.clone())>
+                            {*label}
+                        </button>
+                    }
+                }).collect_view()}
+            </div>
+
+            {move || error.get().map(|e| view! {
+                <p class="browse-error" data-testid="browse-error">{e}</p>
+            })}
+
+            <div class="browse-body">
+                <div class="browse-grid" data-testid="browse-grid">
+                    {move || {
+                        let f = focus.get();
+                        let active = flat_index(f);
+                        items.get().into_iter().enumerate().map(|(idx, item)| {
+                            let focused = idx == active;
+                            view! {
+                                <PosterCard item base="".to_string() focused
+                                            on_click=Callback::new(move |_| {
+                                                focus.set(Focus {
+                                                    row: idx / COLUMNS,
+                                                    col: idx % COLUMNS,
+                                                    on_hero: false,
+                                                });
+                                            }) />
+                            }
+                        }).collect_view()
+                    }}
+                </div>
+
+                <div class="browse-rail" data-testid="browse-rail">
+                    {move || {
+                        let loaded = items.get();
+                        ('A'..='Z').map(|letter| {
+                            let enabled = first_index_for_letter(&loaded, letter).is_some();
+                            view! {
+                                <button class="browse-rail-letter" disabled=!enabled
+                                        on:click=move |_| jump_to_letter(letter)>
+                                    {letter.to_string()}
+                                </button>
+                            }
+                        }).collect_view()
+                    }}
+                </div>
+            </div>
+        </div>
+    }
+}
+
+/// Move focus within the browse grid, fetching more when focus nears the end.
+/// Returns the new focus and whether another page should be requested.
+pub fn browse_nav(focus: Focus, dir: Direction, loaded: usize, total: usize) -> (Focus, bool) {
+    let grid = grid_for(loaded);
+    let next = move_focus(&grid, focus, dir);
+    (next, should_fetch_more(next, loaded, total))
+}

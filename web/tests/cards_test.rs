@@ -1,5 +1,8 @@
-use home_player_web::components::cards::{card_image_src, LandscapeCard, LandscapeInsetCard};
+use home_player_web::components::cards::{
+    card_image_src, install_progress, LandscapeCard, LandscapeInsetCard,
+};
 use home_player_web::model::{Action, ActionType, CardStyle, Item, ItemType};
+use leptos::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::*;
 
@@ -184,4 +187,86 @@ fn dom_landscape_card_click_fires_on_click() {
 
     assert!(clicked.get(), "clicking a card must fire on_click");
     remove_container(&container);
+}
+
+// --- install progress on cards ----------------------------------------------
+
+fn game_with_install(job: &str) -> Item {
+    Item {
+        item_type: ItemType::Game,
+        metadata: serde_json::from_str(&format!(r#"{{"state":"not_installed","install":{job}}}"#))
+            .unwrap(),
+        ..item()
+    }
+}
+
+#[wasm_bindgen_test]
+fn downloading_card_reports_percent() {
+    let item = game_with_install(
+        r#"{"job_id":"j1","game_id":"g","state":"downloading","percent":42.5}"#,
+    );
+    let (label, fraction) = install_progress(&item).expect("progress");
+    assert_eq!(label, "Installing 42%");
+    assert_eq!(fraction, Some(0.425));
+}
+
+#[wasm_bindgen_test]
+fn verifying_card_says_so() {
+    let item = game_with_install(
+        r#"{"job_id":"j1","game_id":"g","state":"verifying","percent":99.0}"#,
+    );
+    assert_eq!(install_progress(&item).unwrap().0, "Verifying 99%");
+}
+
+#[wasm_bindgen_test]
+fn queued_card_has_a_label_but_no_bar() {
+    let item = game_with_install(r#"{"job_id":"j1","game_id":"g","state":"queued"}"#);
+    let (label, fraction) = install_progress(&item).expect("progress");
+    assert_eq!(label, "Queued");
+    assert_eq!(fraction, None);
+}
+
+#[wasm_bindgen_test]
+fn unparseable_progress_still_shows_that_it_is_running() {
+    // Installer output format drift leaves percent None; the card must still
+    // say something is happening rather than look idle.
+    let item = game_with_install(r#"{"job_id":"j1","game_id":"g","state":"downloading"}"#);
+    let (label, fraction) = install_progress(&item).expect("progress");
+    assert_eq!(label, "Installing");
+    assert_eq!(fraction, None);
+}
+
+#[wasm_bindgen_test]
+fn failed_install_is_surfaced_on_the_card() {
+    let item = game_with_install(
+        r#"{"job_id":"j1","game_id":"g","state":"failed","reason":"Steam login expired"}"#,
+    );
+    assert_eq!(install_progress(&item).unwrap().0, "Install failed");
+}
+
+#[wasm_bindgen_test]
+fn idle_game_has_no_install_progress() {
+    let item = Item { item_type: ItemType::Game, ..item() };
+    assert!(install_progress(&item).is_none());
+}
+
+#[wasm_bindgen_test]
+fn done_install_is_not_shown_as_running() {
+    let item = game_with_install(r#"{"job_id":"j1","game_id":"g","state":"done"}"#);
+    assert!(install_progress(&item).is_none());
+}
+
+#[wasm_bindgen_test]
+fn card_renders_the_install_badge_and_bar() {
+    let item = game_with_install(
+        r#"{"job_id":"j1","game_id":"g","state":"downloading","percent":50.0}"#,
+    );
+    mount_to_body(move || {
+        view! { <LandscapeInsetCard item=item base="".to_string() focused=false
+                                    on_click=Callback::new(|_| {}) /> }
+    });
+    let doc = leptos::document();
+    let badge = doc.query_selector(".install-badge").unwrap().expect("badge");
+    assert!(badge.text_content().unwrap().contains("Installing"));
+    assert!(doc.query_selector(".progress-fill").unwrap().is_some());
 }
