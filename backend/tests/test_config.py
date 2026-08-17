@@ -60,6 +60,27 @@ class TestLoadConfig:
         assert cfg.backend.port == 9600
         assert cfg.providers == {}
 
+    def test_gpu_manager_config_parses(self, tmp_path: Path):
+        p = tmp_path / "config.yaml"
+        p.write_text(
+            """
+backend: {port: 9600}
+gpu_manager:
+  url: http://proxmox:8080
+  vm_map: {gaming: gaming-1}
+"""
+        )
+        cfg = load_config(p)
+        assert cfg.gpu_manager is not None
+        assert cfg.gpu_manager.url == "http://proxmox:8080"
+        assert cfg.gpu_manager.vm_map == {"gaming": "gaming-1"}
+        assert cfg.gpu_manager.default_profile == "Q-8C"
+
+    def test_gpu_manager_config_absent_is_none(self, tmp_path: Path):
+        p = tmp_path / "config.yaml"
+        p.write_text("backend: {port: 9600}\n")
+        assert load_config(p).gpu_manager is None
+
 
 class TestOnePasswordResilience:
     def test_op_timeout_leaves_ref_unresolved_instead_of_hanging(self, monkeypatch):

@@ -312,6 +312,43 @@ fn callback_on_close_fires() {
     remove_container(&container);
 }
 
+// ─── GPU profile picker ─────────────────────────────────────────────────────
+
+fn game_item_with_metadata(meta: serde_json::Value) -> Item {
+    Item { item_type: ItemType::Game, metadata: meta, ..make_item("Test Game") }
+}
+
+fn movie_item() -> Item {
+    make_item("Test Movie")
+}
+
+fn mount_detail_overlay(item: Item) -> web_sys::HtmlElement {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <DetailOverlay item base="http://base".to_string()
+                on_close=Callback::new(|_| {}) on_play=Callback::new(|_| {}) />
+        }
+    });
+    container
+}
+
+#[wasm_bindgen_test]
+fn game_details_show_profile_picker_with_recommendation() {
+    let item = game_item_with_metadata(serde_json::json!({"gpu_profile": "Q-12C"}));
+    let doc = mount_detail_overlay(item);
+    let buttons = doc.query_selector_all(".gpu-profile-picker button").unwrap();
+    assert_eq!(buttons.length(), 3);
+    let rec = doc.query_selector(".gpu-profile-picker .recommended").unwrap().unwrap();
+    assert_eq!(rec.text_content().unwrap(), "Q-12C");
+}
+
+#[wasm_bindgen_test]
+fn non_game_details_have_no_picker() {
+    let doc = mount_detail_overlay(movie_item());
+    assert!(doc.query_selector(".gpu-profile-picker").unwrap().is_none());
+}
+
 /// DetailOverlay fires on_play callback when Play button is clicked.
 #[wasm_bindgen_test]
 fn callback_on_play_fires() {

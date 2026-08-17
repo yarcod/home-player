@@ -2,7 +2,7 @@
 // Defines window.__HOMEPLAYER_BRIDGE__ delegating to Tauri commands.
 (function () {
   // Resolve invoke lazily so this IIFE never throws at definition time.
-  // By the time the user triggers launch/pickGpuProfile, Tauri's JS runtime
+  // By the time the user triggers launch, Tauri's JS runtime
   // is fully initialised — __TAURI__.core.invoke is the public API when
   // withGlobalTauri is true; __TAURI_INTERNALS__.invoke is the always-present
   // internal fallback used by the Tauri JS packages themselves.
@@ -25,9 +25,6 @@
     launch: function (action) {
       // action.type is the JSON field (r#type on the Rust Action).
       return getInvoke()("bridge_launch", { action: action });
-    },
-    pickGpuProfile: function (gameId) {
-      return getInvoke()("bridge_pick_gpu_profile", { gameId: gameId });
     },
   };
 })();

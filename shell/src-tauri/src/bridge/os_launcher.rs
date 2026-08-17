@@ -3,23 +3,14 @@ use std::process::Command;
 use home_player_shell_core::bridge::{BridgeError, OsLauncher};
 
 /// Build the argv passed to the `moonlight` binary.
-/// v1 semantics: `moonlight stream <vm_host> "<sunshine_app>"`,
-/// with `--gpu-profile <profile>` appended when a profile is chosen.
-pub fn build_moonlight_args(
-    vm_host: &str,
-    sunshine_app: &str,
-    gpu_profile: Option<&str>,
-) -> Vec<String> {
-    let mut args = vec![
+/// v1 semantics: `moonlight stream <vm_host> "<sunshine_app>"`.
+/// The GPU slice profile now travels in the backend's claim, not the CLI.
+pub fn build_moonlight_args(vm_host: &str, sunshine_app: &str) -> Vec<String> {
+    vec![
         "stream".to_string(),
         vm_host.to_string(),
         sunshine_app.to_string(),
-    ];
-    if let Some(profile) = gpu_profile {
-        args.push("--gpu-profile".to_string());
-        args.push(profile.to_string());
-    }
-    args
+    ]
 }
 
 /// Build the argv for pairing: `moonlight pair <vm_host> --pin <pin>`.
@@ -105,13 +96,8 @@ impl OsLauncher for SystemLauncher {
             .map_err(|e| BridgeError::Failed(format!("dbus: {e}")))
     }
 
-    fn moonlight(
-        &self,
-        vm_host: &str,
-        sunshine_app: &str,
-        gpu_profile: Option<&str>,
-    ) -> Result<(), BridgeError> {
-        let args = build_moonlight_args(vm_host, sunshine_app, gpu_profile);
+    fn moonlight(&self, vm_host: &str, sunshine_app: &str) -> Result<(), BridgeError> {
+        let args = build_moonlight_args(vm_host, sunshine_app);
         Command::new("moonlight")
             .args(&args)
             .spawn()
@@ -134,18 +120,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn moonlight_args_without_profile() {
+    fn moonlight_args_are_stream_host_and_app() {
         assert_eq!(
-            build_moonlight_args("gaming", "Cyberpunk 2077", None),
+            build_moonlight_args("gaming", "Cyberpunk 2077"),
             vec!["stream", "gaming", "Cyberpunk 2077"]
-        );
-    }
-
-    #[test]
-    fn moonlight_args_with_profile() {
-        assert_eq!(
-            build_moonlight_args("gaming", "Doom", Some("Q-24C")),
-            vec!["stream", "gaming", "Doom", "--gpu-profile", "Q-24C"]
         );
     }
 

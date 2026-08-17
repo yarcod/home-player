@@ -39,6 +39,10 @@ vs nix-nightly incompatibility).
 | **App/game/D-Bus launch** | `SystemLauncher` actually spawns apps / Moonlight / D-Bus calls | desktop apps + the gaming VM (Sunshine) |
 | **Fullscreen** | Kiosk did not visibly go fullscreen on this Wayland session (~890×690) | verify on the TV's compositor |
 | **ipid-ipc (Task 13)** | Replace the `RealIpidTransport` Err-stub with real daemon wiring (3 `TODO(ipid-ipc integration gate)` in `shell/core/src/ipid_real.rs`); `cargo doc -p ipid-ipc` to confirm the API. Until then the kiosk uses the `OfflineTransport` fallback (default backend `127.0.0.1:9600`) — which is correct for local/LAN. | the `ipid-ipc` crate API |
+| **GPU claim launch** | Play on an installed game shows the overlay, claims via gpu-manager, auto-starts Moonlight at ready | gpu-manager daemon live on the Proxmox host (Plan 1 Task 12), `gpu_manager:` key in config.yaml |
+| **Preempt confirmation** | Launch while another VM has an active session → "Suspend it / Cancel" dialog; confirm suspends and proceeds | two gaming VMs + an active Sunshine session |
+| **Degraded launch** | Stop the daemon → Play still launches Moonlight directly (no overlay stall); a daemon 400 (bad vm_map) shows a failed overlay instead | daemon stopped or `gpu_manager:` removed / misconfigured vm_map |
+| **Profile override end-to-end** | Set Q-12C in details view → daemon reconfigures to 2×Q-12C on next launch | real reconfigure on hardware |
 
 ## Portability note
 `shell/src-tauri/.cargo/config.toml` (added in T14) carries a nix libudev linker path for

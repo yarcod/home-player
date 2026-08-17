@@ -7,6 +7,7 @@ pub mod config;
 pub mod dispatch;
 pub mod hero;
 pub mod input;
+pub mod launch_flow;
 pub mod live;
 pub mod model;
 pub mod nav;
@@ -14,15 +15,25 @@ pub mod player;
 pub mod reporter;
 
 use crate::components::hero::HeroBanner;
+use crate::components::launch_overlay::LaunchOverlay;
 use crate::components::overlay::DetailOverlay;
 use crate::components::player_view::PlayerView;
 use crate::components::row::ContentRow;
 use crate::config::backend_base_url;
 use crate::dispatch::{dispatch, DispatchOutcome};
 use crate::hero::select_hero;
-use crate::model::{Action, Item, Row};
+use crate::launch_flow::{classify_launch_msg, launch_input_action, LaunchInputAction, LaunchMsgAction};
+use crate::model::{Action, ActionType, Item, ItemType, LaunchSession, Row};
 use crate::nav::{move_focus, Direction, Focus, Grid};
+use std::cell::RefCell;
+use std::rc::Rc;
 use wasm_bindgen_futures::spawn_local;
+
+/// The item id of the launch currently shown/tracked, shared by
+/// `try_start_game_launch`, the `on_launch` WS handler, and the cancel
+/// handler. This is the single source of truth for "which session is the
+/// user's" — messages for any other item are dropped (see `classify_launch_msg`).
+type ActiveLaunch = Rc<RefCell<Option<String>>>;
 
 /// Build the spatial-nav grid from visible rows (one entry per row, its item count).
 pub fn focus_grid(rows: &[Row]) -> Grid {
@@ -42,6 +53,92 @@ pub fn selected_action(rows: &[Row], focus: Focus) -> Option<Action> {
     focused_item(rows, focus).map(|i| i.action)
 }
 
+/// If `item` is a game whose resolved action is Moonlight, kick off a
+/// claim-backed GPU launch (spec: GPU orchestration) instead of dispatching
+/// the action directly: `POST /games/{id}/launch`, then show a synthetic
+/// `allocating` step immediately so the user gets instant feedback ahead of
+/// the real progress pushed over `/ws`. Real progress (and failure) replace
+/// this signal as `launch_session` messages arrive. Marks this item as the
+/// active launch (`active_launch`) so `classify_launch_msg` accepts messages
+/// for it and drops anything addressed to a previous, no-longer-relevant
+/// launch. Returns `false` for any other item, so the caller falls back to
+/// its normal dispatch handling.
+fn try_start_game_launch(
+    base: &str,
+    item: &Item,
+    launch: RwSignal<Option<LaunchSession>>,
+    active_launch: ActiveLaunch,
+) -> bool {
+    if item.item_type != ItemType::Game || item.action.action_type != ActionType::Moonlight {
+        return false;
+    }
+    let base = base.to_string();
+    let item_id = item.id.clone();
+    *active_launch.borrow_mut() = Some(item_id.clone());
+    launch.set(Some(LaunchSession {
+        msg_type: "launch_session".into(),
+        item_id: item_id.clone(),
+        phase: "allocating".into(),
+        reason: None,
+        blocked_by: Vec::new(),
+        action: None,
+    }));
+    spawn_local(async move {
+        if let Err(e) = api::launch_game(&base, &item_id, None).await {
+            leptos::logging::error!("launch_game failed: {e}");
+            // Terminal: show the failure once, then clear the active session
+            // so any later stray message for this item is ignored.
+            *active_launch.borrow_mut() = None;
+            launch.set(Some(LaunchSession {
+                msg_type: "launch_session".into(),
+                item_id,
+                phase: "failed".into(),
+                reason: Some(e),
+                blocked_by: Vec::new(),
+                action: None,
+            }));
+        }
+    });
+    true
+}
+
+/// Confirm a `pending_confirmation` launch (preempt the blocking session).
+/// Shared by the launch overlay's "Suspend it" button and the remote-input
+/// `Select` handler (see `launch_input_action`) so there's exactly one
+/// implementation of what "confirm" does.
+fn confirm_launch(base: &str, launch: RwSignal<Option<LaunchSession>>) {
+    if let Some(s) = launch.get_untracked() {
+        let base = base.to_string();
+        let item_id = s.item_id.clone();
+        spawn_local(async move {
+            if let Err(e) = api::launch_confirm(&base, &item_id).await {
+                leptos::logging::error!("launch_confirm failed: {e}");
+            }
+        });
+    }
+}
+
+/// Cancel the current launch session (any phase). Shared by the launch
+/// overlay's Cancel/Close button and the remote-input `Back` handler — the
+/// latter is also the only escape hatch if the WS drops mid-launch and no
+/// terminal message ever arrives.
+fn cancel_launch(base: &str, launch: RwSignal<Option<LaunchSession>>, active_launch: ActiveLaunch) {
+    if let Some(s) = launch.get_untracked() {
+        let base = base.to_string();
+        let item_id = s.item_id.clone();
+        spawn_local(async move {
+            if let Err(e) = api::launch_cancel(&base, &item_id).await {
+                leptos::logging::error!("launch_cancel failed: {e}");
+            }
+        });
+    }
+    // Clear active first so any launch_session message racing this cancel
+    // (e.g. a `failed`) classifies as Ignore instead of resurrecting the
+    // overlay we're about to dismiss.
+    *active_launch.borrow_mut() = None;
+    launch.set(None);
+}
+
 #[component]
 pub fn App() -> impl IntoView {
     bridge::install_browser_stub_if_absent();
@@ -52,6 +149,13 @@ pub fn App() -> impl IntoView {
     let focus = create_rw_signal(Focus { row: 0, col: 0, on_hero: true });
     let playing = create_rw_signal(None::<String>);
     let overlay = create_rw_signal(None::<crate::model::Item>);
+    let launch = create_rw_signal(None::<LaunchSession>);
+    // The item id of the launch the user currently has open, shared by every
+    // launch entry point, the WS handler, and cancel. Only messages for this
+    // item are ever applied (see `classify_launch_msg`) — this is what stops
+    // a stale/redelivered message from a previous launch, or one racing a
+    // cancel, from acting on the wrong session.
+    let active_launch: ActiveLaunch = Rc::new(RefCell::new(None));
 
     // Initial fetch.
     {
@@ -68,12 +172,64 @@ pub fn App() -> impl IntoView {
     {
         let base = base.clone();
         let caps = caps.clone();
-        live::spawn_live_updates(base, caps, move |r| rows.set(r));
+        let active_launch = active_launch.clone();
+        live::spawn_live_updates(base, caps, move |r| rows.set(r), move |session: LaunchSession| {
+            // Only ever apply a message addressed to the launch the user
+            // currently has open — see `classify_launch_msg` for why (fixes:
+            // a redelivered `ready` starting the wrong game; a `failed`
+            // racing a cancel resurrecting a dismissed overlay).
+            let current = active_launch.borrow().clone();
+            match classify_launch_msg(current.as_deref(), &session) {
+                LaunchMsgAction::Ignore => {}
+                LaunchMsgAction::Show => {
+                    launch.set(Some(session));
+                }
+                LaunchMsgAction::ShowTerminal => {
+                    // Terminal for the active item: show it once, then clear
+                    // active so any later stray message for it is ignored.
+                    *active_launch.borrow_mut() = None;
+                    launch.set(Some(session));
+                }
+                LaunchMsgAction::Dispatch => {
+                    // Spec: a `ready` session with an action means the VM is
+                    // up — auto-start Moonlight via the bridge (same path as
+                    // a Native action dispatch) and clear the overlay instead
+                    // of showing it as just another progress step. Clear
+                    // active first so a duplicate `ready` classifies as
+                    // Ignore rather than dispatching twice.
+                    *active_launch.borrow_mut() = None;
+                    launch.set(None);
+                    if let Some(action) = session.action.clone() {
+                        spawn_local(async move {
+                            if let Err(e) = bridge::launch(&action).await {
+                                leptos::logging::error!("bridge launch failed: {e}");
+                            }
+                        });
+                    }
+                }
+            }
+        });
     }
 
     // Input handling.
     {
+        let base_for_input = base.clone();
+        let active_launch_for_input = active_launch.clone();
         input::register_input(move |dir| {
+            // The launch overlay owns input exclusively while visible: its
+            // buttons are otherwise unreachable on a remote/gamepad-only TV,
+            // and focus must not move under the opaque overlay. Checked first,
+            // before any playing/overlay/focus handling below.
+            if let Some(session) = launch.get_untracked() {
+                match launch_input_action(&session.phase, dir) {
+                    LaunchInputAction::Confirm => confirm_launch(&base_for_input, launch),
+                    LaunchInputAction::Cancel => {
+                        cancel_launch(&base_for_input, launch, active_launch_for_input.clone())
+                    }
+                    LaunchInputAction::Swallow => {}
+                }
+                return;
+            }
             match dir {
                 Direction::Back => {
                     if playing.get_untracked().is_some() {
@@ -94,20 +250,30 @@ pub fn App() -> impl IntoView {
                     let f = focus.get_untracked();
                     // Hold onto the focused item so a `details` outcome opens its overlay.
                     let item = focused_item(&current, f);
-                    if let Some(action) = item.as_ref().map(|i| i.action.clone()) {
-                        spawn_local(async move {
-                            match dispatch(&action).await {
-                                Ok(DispatchOutcome::Play(url)) => playing.set(Some(url)),
-                                // Spec R5: `details` opens the detail overlay (resolved to the focused item).
-                                Ok(DispatchOutcome::Details(_id)) => {
-                                    if let Some(it) = item {
-                                        overlay.set(Some(it));
+                    let started_game_launch = item.as_ref().is_some_and(|it| {
+                        try_start_game_launch(
+                            &base_for_input,
+                            it,
+                            launch,
+                            active_launch_for_input.clone(),
+                        )
+                    });
+                    if !started_game_launch {
+                        if let Some(action) = item.as_ref().map(|i| i.action.clone()) {
+                            spawn_local(async move {
+                                match dispatch(&action).await {
+                                    Ok(DispatchOutcome::Play(url)) => playing.set(Some(url)),
+                                    // Spec R5: `details` opens the detail overlay (resolved to the focused item).
+                                    Ok(DispatchOutcome::Details(_id)) => {
+                                        if let Some(it) = item {
+                                            overlay.set(Some(it));
+                                        }
                                     }
+                                    Ok(DispatchOutcome::Launched) => {}
+                                    Err(e) => leptos::logging::error!("dispatch failed: {e}"),
                                 }
-                                Ok(DispatchOutcome::Launched) => {}
-                                Err(e) => leptos::logging::error!("dispatch failed: {e}"),
-                            }
-                        });
+                            });
+                        }
                     }
                 }
                 d => {
@@ -119,33 +285,49 @@ pub fn App() -> impl IntoView {
     }
 
     let base_for_view = base.clone();
+    let base_for_launch = base.clone();
+    let active_launch_for_rows = active_launch.clone();
+    let active_launch_for_overlay = active_launch.clone();
     view! {
         <main id="home-player-root" data-testid="root">
             {move || {
                 let rs = rows.get();
                 let f = focus.get();
                 let base = base_for_view.clone();
+                let active_launch = active_launch_for_rows.clone();
                 let hero_item = select_hero(&rs);
                 view! {
                     {hero_item.map(|hi| {
                         // Spec R7: hero "Details" button opens the detail overlay.
                         let hi_for_details = hi.clone();
                         let hi_for_play = hi.clone();
+                        let base_for_play = base.clone();
+                        let active_launch_for_play = active_launch.clone();
                         view! {
                             <HeroBanner item=hi base=base.clone() focused=f.on_hero
                                 on_play=Callback::new(move |_| {
-                                    let action = hi_for_play.action.clone();
-                                    spawn_local(async move {
-                                        match dispatch(&action).await {
-                                            Ok(DispatchOutcome::Play(url)) => playing.set(Some(url)),
-                                            // Unreachable from the hero: HeroBanner hides its Play
-                                            // button whenever action_type is Details, so on_play
-                                            // never fires with a Details outcome here.
-                                            Ok(DispatchOutcome::Details(_)) => {}
-                                            Ok(DispatchOutcome::Launched) => {}
-                                            Err(e) => leptos::logging::error!("dispatch error: {e}"),
-                                        }
-                                    });
+                                    // Spec: GPU orchestration — Play on a game shows launch
+                                    // progress instead of dispatching Moonlight blind.
+                                    let started_game_launch = try_start_game_launch(
+                                        &base_for_play,
+                                        &hi_for_play,
+                                        launch,
+                                        active_launch_for_play.clone(),
+                                    );
+                                    if !started_game_launch {
+                                        let action = hi_for_play.action.clone();
+                                        spawn_local(async move {
+                                            match dispatch(&action).await {
+                                                Ok(DispatchOutcome::Play(url)) => playing.set(Some(url)),
+                                                // Unreachable from the hero: HeroBanner hides its
+                                                // Play button whenever action_type is Details, so
+                                                // on_play never fires with a Details outcome here.
+                                                Ok(DispatchOutcome::Details(_)) => {}
+                                                Ok(DispatchOutcome::Launched) => {}
+                                                Err(e) => leptos::logging::error!("dispatch error: {e}"),
+                                            }
+                                        });
+                                    }
                                 })
                                 on_details=Callback::new(move |_| overlay.set(Some(hi_for_details.clone()))) />
                         }
@@ -159,6 +341,8 @@ pub fn App() -> impl IntoView {
             }}
             {move || overlay.get().map(|item| {
                 let base = base.clone();
+                let base_for_play = base.clone();
+                let active_launch_for_play = active_launch_for_overlay.clone();
                 view! {
                     <DetailOverlay
                         item
@@ -166,6 +350,18 @@ pub fn App() -> impl IntoView {
                         on_close=Callback::new(move |_| overlay.set(None))
                         on_play=Callback::new(move |_| {
                             if let Some(it) = overlay.get_untracked() {
+                                // Spec: GPU orchestration — Play on a game shows launch
+                                // progress instead of dispatching Moonlight blind.
+                                let started_game_launch = try_start_game_launch(
+                                    &base_for_play,
+                                    &it,
+                                    launch,
+                                    active_launch_for_play.clone(),
+                                );
+                                if started_game_launch {
+                                    overlay.set(None);
+                                    return;
+                                }
                                 let action = it.action.clone();
                                 spawn_local(async move {
                                     match dispatch(&action).await {
@@ -186,6 +382,19 @@ pub fn App() -> impl IntoView {
             {move || playing.get().map(|url| view! {
                 <PlayerView url base=backend_base_url() on_close=Callback::new(move |_| playing.set(None)) />
             })}
+            {
+                let base_for_confirm = base_for_launch.clone();
+                let base_for_cancel = base_for_launch;
+                let active_launch_for_cancel = active_launch.clone();
+                view! {
+                    <LaunchOverlay
+                        session=launch
+                        on_confirm=Callback::new(move |_| confirm_launch(&base_for_confirm, launch))
+                        on_cancel=Callback::new(move |_| {
+                            cancel_launch(&base_for_cancel, launch, active_launch_for_cancel.clone())
+                        }) />
+                }
+            }
         </main>
     }
 }

@@ -87,3 +87,20 @@ pub struct RowsUpdated {
     #[serde(rename = "type")]
     pub msg_type: String,
 }
+
+/// Live progress of a game launch, pushed over `/ws` as `{type:"launch_session",...}`.
+/// `reason` and `action` may arrive explicitly `null` or be absent entirely; `blocked_by` defaults to empty
+/// even though our backend always sends it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct LaunchSession {
+    #[serde(rename = "type")]
+    pub msg_type: String,
+    pub item_id: String,
+    pub phase: String,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub blocked_by: Vec<String>,
+    #[serde(default)]
+    pub action: Option<Action>,
+}

@@ -1,0 +1,120 @@
+import httpx
+import pytest
+
+from home_player.cache import RowCache
+from home_player.launch import LaunchManager
+from home_player.main import create_app
+from home_player.models import Action, ActionCandidate, ActionType, Capability, CardStyle, Item
+from home_player.models import ItemType, Row
+
+
+def games_cache() -> RowCache:
+    cache = RowCache()
+    moonlight = ActionCandidate(
+        type=ActionType.MOONLIGHT, value="gaming\tElden Ring", requires=Capability.MOONLIGHT
+    )
+    item = Item(
+        id="gamesync:7",
+        title="Elden Ring",
+        type=ItemType.GAME,
+        metadata={"state": "installed", "gpu_profile": "Q-8C"},
+        actions=[moonlight],
+        action=Action(type=ActionType.MOONLIGHT, value="gaming\tElden Ring"),
+    )
+    cache.update(
+        "gamesync",
+        [
+            Row(
+                id="games",
+                title="Games",
+                card_style=CardStyle.LANDSCAPE_INSET,
+                priority=50,
+                items=[item],
+            )
+        ],
+    )
+    return cache
+
+
+def games_cache_without_moonlight_candidate() -> RowCache:
+    cache = RowCache()
+    item = Item(
+        id="gamesync:8",
+        title="Stardew Valley",
+        type=ItemType.GAME,
+        metadata={"state": "not_installed"},
+        actions=[],
+        action=Action(type=ActionType.DETAILS, value="details"),
+    )
+    cache.update(
+        "gamesync",
+        [
+            Row(
+                id="games",
+                title="Games",
+                card_style=CardStyle.LANDSCAPE_INSET,
+                priority=50,
+                items=[item],
+            )
+        ],
+    )
+    return cache
+
+
+class RecordingManager(LaunchManager):
+    def __init__(self):
+        super().__init__(None, self._sink, vm_map={}, default_profile="Q-8C")
+        self.started: list[tuple] = []
+
+    async def _sink(self, payload):
+        pass
+
+    async def start(self, item_id, vm_host, sunshine_app, profile):
+        self.started.append((item_id, vm_host, sunshine_app, profile))
+        await super().start(item_id, vm_host, sunshine_app, profile)
+
+
+@pytest.fixture
+def manager():
+    return RecordingManager()
+
+
+@pytest.fixture
+def client(manager):
+    app = create_app(cache=games_cache(), launch_manager=manager)
+    transport = httpx.ASGITransport(app=app)
+    return httpx.AsyncClient(transport=transport, base_url="http://test")
+
+
+async def test_launch_resolves_item_and_starts_session(client, manager):
+    resp = await client.post("/games/gamesync:7/launch", json={})
+    assert resp.status_code == 202
+    assert manager.started == [("gamesync:7", "gaming", "Elden Ring", "Q-8C")]
+    # degraded manager goes straight to ready; status endpoint serves it
+    resp = await client.get("/games/gamesync:7/launch")
+    assert resp.status_code == 200 and resp.json()["phase"] == "ready"
+
+
+async def test_launch_profile_override_from_body(client, manager):
+    await client.post("/games/gamesync:7/launch", json={"profile": "Q-24C"})
+    assert manager.started[0][3] == "Q-24C"
+
+
+async def test_launch_unknown_item_404(client):
+    resp = await client.post("/games/gamesync:999/launch", json={})
+    assert resp.status_code == 404
+
+
+async def test_confirm_and_cancel_without_session_404(client):
+    assert (await client.post("/games/gamesync:7/launch/confirm-preempt")).status_code == 404
+    assert (await client.post("/games/gamesync:7/launch/cancel")).status_code == 404
+
+
+async def test_launch_no_moonlight_candidate_409():
+    manager = RecordingManager()
+    app = create_app(cache=games_cache_without_moonlight_candidate(), launch_manager=manager)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as no_moonlight:
+        resp = await no_moonlight.post("/games/gamesync:8/launch", json={})
+    assert resp.status_code == 409
+    assert manager.started == []

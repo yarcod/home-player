@@ -18,8 +18,11 @@ from typing import Literal
 from home_player.cache import RowCache
 from home_player.capabilities import parse_client_capabilities
 from home_player.config import AppConfig, load_config
+from home_player.gpu_manager import GpuManagerClient
+from home_player.gpu_profiles import GpuProfileStore
 from home_player.icons import MEDIA_TYPES, find_icon
 from home_player.identity import read_caller_identity
+from home_player.launch import LaunchManager
 from home_player.models import ActionType
 from home_player.resolve import resolve_rows
 from home_player.sunshine import PinRejected, SunshinePairer, generate_pin
@@ -35,6 +38,14 @@ DEFAULT_CONFIG_PATH = Path.home() / ".config" / "home-player" / "config.yaml"
 # is free to garbage-collect them mid-flight.
 _background_tasks: set[asyncio.Task] = set()
 MAX_PROXY_SIZE = 20 * 1024 * 1024  # 20MB
+
+
+class GpuProfileBody(BaseModel):
+    profile: Literal["Q-8C", "Q-12C", "Q-24C"]
+
+
+class LaunchBody(BaseModel):
+    profile: Literal["Q-8C", "Q-12C", "Q-24C"] | None = None
 
 
 class PlaybackReport(BaseModel):
@@ -94,11 +105,24 @@ def create_app(
     registry: ProviderRegistry | None = None,
     proxy_client: httpx.AsyncClient | None = None,
     icon_dirs: list[Path] | None = None,
+    gpu_profile_store: GpuProfileStore | None = None,
+    gpu_client: GpuManagerClient | None = None,
+    launch_manager: LaunchManager | None = None,
 ) -> FastAPI:
     _cache = cache or RowCache()
     _config = config or AppConfig()
+    _gpu_profiles = gpu_profile_store or GpuProfileStore(
+        Path.home() / ".config" / "home-player" / "gpu-profiles.json"
+    )
     _ws_manager = ConnectionManager()
     _poll_tasks: list[asyncio.Task] = []
+    gm_cfg = _config.gpu_manager
+    _launch_manager = launch_manager or LaunchManager(
+        gpu_client,
+        _ws_manager.broadcast,
+        vm_map=gm_cfg.vm_map if gm_cfg else {},
+        default_profile=gm_cfg.default_profile if gm_cfg else "Q-8C",
+    )
 
     # Shared httpx client for proxy requests (connection pooling)
     _proxy_client: httpx.AsyncClient | None = proxy_client
@@ -137,6 +161,9 @@ def create_app(
                 )
                 _poll_tasks.append(task)
 
+        if gpu_client is not None:
+            _poll_tasks.append(asyncio.create_task(gpu_client.watch_events()))
+
         yield
 
         # Shutdown: cancel poll loops, teardown providers, close proxy client
@@ -145,6 +172,11 @@ def create_app(
         await asyncio.gather(*_poll_tasks, return_exceptions=True)
         if registry is not None:
             await registry.teardown_all()
+        # Close live launch sessions before the GPU client so a `_run` task
+        # can't be destroyed mid-await or delete_claim against a closed client.
+        await _launch_manager.aclose()
+        if gpu_client is not None:
+            await gpu_client.aclose()
         if _proxy_client and not proxy_client:
             # Only close if we created it (not injected for testing)
             await _proxy_client.aclose()
@@ -166,6 +198,8 @@ def create_app(
     app.state.ws_manager = _ws_manager
     app.state.registry = registry
     app.state.broadcast_rows = broadcast_rows
+    app.state.gpu_profiles = _gpu_profiles
+    app.state.launch_manager = _launch_manager
 
     @app.get("/health")
     async def health():
@@ -215,6 +249,60 @@ def create_app(
                 "value": f"{sunshine.host}\t{pin}",
             },
         }
+    @app.get("/games/{item_id}/gpu-profile")
+    async def get_gpu_profile(item_id: str) -> dict:
+        return {"profile": _gpu_profiles.get(item_id)}
+
+    @app.put("/games/{item_id}/gpu-profile", status_code=204)
+    async def put_gpu_profile(item_id: str, body: GpuProfileBody) -> None:
+        _gpu_profiles.set(item_id, body.profile)
+
+    def _find_game(item_id: str):
+        # Same accessor GET /rows uses so lookup sees the same live cache state.
+        for row in _cache.get_all(order=_config.rows.order, hide_empty=True):
+            if row.id != "games":
+                continue
+            for item in row.items:
+                if item.id == item_id:
+                    return item
+        return None
+
+    @app.post("/games/{item_id}/launch", status_code=202)
+    async def launch_game(item_id: str, body: LaunchBody | None = None) -> dict:
+        item = _find_game(item_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="unknown game")
+        moonlight = next(
+            (a for a in item.actions if a.type == ActionType.MOONLIGHT and "\t" in a.value),
+            None,
+        )
+        if moonlight is None:
+            raise HTTPException(status_code=409, detail="game is not launchable")
+        vm_host, sunshine_app = moonlight.value.split("\t", 1)
+        profile = (
+            (body.profile if body else None)
+            or _gpu_profiles.get(item_id)
+            or (item.metadata.get("gpu_profile") if isinstance(item.metadata, dict) else None)
+        )
+        await _launch_manager.start(item_id, vm_host, sunshine_app, profile)
+        return {"status": "started"}
+
+    @app.post("/games/{item_id}/launch/confirm-preempt", status_code=204)
+    async def launch_confirm(item_id: str) -> None:
+        if not await _launch_manager.confirm(item_id):
+            raise HTTPException(status_code=404, detail="no launch session")
+
+    @app.post("/games/{item_id}/launch/cancel", status_code=204)
+    async def launch_cancel(item_id: str) -> None:
+        if not await _launch_manager.cancel(item_id):
+            raise HTTPException(status_code=404, detail="no launch session")
+
+    @app.get("/games/{item_id}/launch")
+    async def launch_status(item_id: str) -> dict:
+        payload = _launch_manager.status(item_id)
+        if payload is None:
+            raise HTTPException(status_code=404, detail="no launch session")
+        return payload
 
     _ITEM_EXCLUDE = {"items": {"__all__": {"actions"}}}
 
@@ -438,7 +526,11 @@ def build_app(config_path: Path = DEFAULT_CONFIG_PATH) -> FastAPI:
     if fav_config.get("items"):
         registry.register(FavoritesProvider(cache=cache))
 
-    return create_app(cache=cache, config=config, registry=registry)
+    gpu_client = None
+    if config.gpu_manager is not None:
+        gpu_client = GpuManagerClient(config.gpu_manager.url)
+
+    return create_app(cache=cache, config=config, registry=registry, gpu_client=gpu_client)
 
 
 def cli():
