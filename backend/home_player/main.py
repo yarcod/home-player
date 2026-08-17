@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import httpx
-from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
@@ -24,7 +24,7 @@ from home_player.icons import MEDIA_TYPES, find_icon
 from home_player.identity import read_caller_identity
 from home_player.launch import LaunchManager
 from home_player.models import ActionType
-from home_player.resolve import resolve_rows
+from home_player.resolve import resolve_item, resolve_rows
 from home_player.sunshine import PinRejected, SunshinePairer, generate_pin
 
 if TYPE_CHECKING:
@@ -312,6 +312,42 @@ def create_app(
         rows = _cache.get_all(order=_config.rows.order, hide_empty=True)
         resolved = resolve_rows(rows, caps)
         return [row.model_dump(exclude=_ITEM_EXCLUDE) for row in resolved]
+
+    @app.get("/catalogue")
+    async def get_catalogue(
+        source: str | None = None,
+        q: str | None = None,
+        limit: int = Query(default=60, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+        x_client_capabilities: str | None = Header(default=None),
+    ):
+        """The owned game catalogue, paginated.
+
+        Kept out of GET /rows on purpose: this can run to hundreds of titles
+        and the homescreen must not pay for them on every poll.
+        """
+        provider = registry.get("gamesync") if registry else None
+        catalogue = getattr(provider, "catalogue", None)
+        items = catalogue() if catalogue else []
+
+        if source:
+            items = [i for i in items if i.metadata.get("source") == source]
+        if q:
+            needle = q.casefold()
+            items = [i for i in items if needle in i.title.casefold()]
+
+        # Sorted before slicing so paging is stable across requests.
+        items.sort(key=lambda i: i.title.casefold())
+        total = len(items)
+
+        caps = parse_client_capabilities(x_client_capabilities)
+        page = [resolve_item(i, caps) for i in items[offset:offset + limit]]
+        return {
+            "total": total,
+            "items": [
+                i.model_dump(exclude={"actions"}) for i in page if i is not None
+            ],
+        }
 
     @app.get("/rows/{row_id}")
     async def get_row(row_id: str, x_client_capabilities: str | None = Header(default=None)):
