@@ -10,6 +10,7 @@ FocusScope {
     property var heroItem: null
     property var overlayItem: null
     property bool heroFocused: true
+    property int _currentRowIndex: 0
 
     focus: true
 
@@ -199,52 +200,57 @@ FocusScope {
             color: "#000000"
         }
 
-        // Hero Banner (top 40%)
-        HeroBanner {
-            id: heroBanner
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: parent.right
-            height: parent.height * 0.4
-            heroItem: homeScreen.heroItem
-            accentColor: homeScreen.accentColor
-            isFocused: homeScreen.heroFocused && !focusOverlay.showing && !gpuPicker.showing
-
-            onPlayPressed: function(item) { homeScreen.executeAction(item); }
-            onInfoPressed: function(item) {
-                homeScreen.overlayItem = item;
-                focusOverlay.showing = true;
-            }
-        }
-
-        // Content rows (scrollable below hero)
-        ListView {
-            id: rowsList
-            anchors.top: heroBanner.bottom
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            topMargin: 8
+        // Scrollable content: hero + rows
+        Flickable {
+            id: mainScroll
+            anchors.fill: parent
+            contentWidth: width
+            contentHeight: contentColumn.height
             clip: true
+            flickDeceleration: 1500
+            maximumFlickVelocity: 5000
+            boundsBehavior: Flickable.DragAndOvershootBounds
 
-            model: homeScreen.rowsData
-            spacing: 16
+            Column {
+                id: contentColumn
+                width: mainScroll.width
+                spacing: 16
 
-            delegate: ContentRow {
-                width: rowsList.width
-                rowData: modelData
-                accentColor: homeScreen.accentColor
-                isCurrentRow: rowsList.currentIndex === index && !homeScreen.heroFocused
+                HeroBanner {
+                    id: heroBanner
+                    width: parent.width
+                    height: homeScreen.height * 0.4
+                    heroItem: homeScreen.heroItem
+                    accentColor: homeScreen.accentColor
+                    isFocused: homeScreen.heroFocused && !focusOverlay.showing && !gpuPicker.showing
 
-                onItemActivated: function(item) { homeScreen.executeAction(item); }
-                onItemHeld: function(item) {
-                    homeScreen.overlayItem = item;
-                    focusOverlay.showing = true;
+                    onPlayPressed: function(item) { homeScreen.executeAction(item); }
+                    onInfoPressed: function(item) {
+                        homeScreen.overlayItem = item;
+                        focusOverlay.showing = true;
+                    }
+                }
+
+                Repeater {
+                    id: rowsRepeater
+                    model: homeScreen.rowsData
+
+                    ContentRow {
+                        required property var modelData
+                        required property int index
+                        width: contentColumn.width
+                        rowData: modelData
+                        accentColor: homeScreen.accentColor
+                        isCurrentRow: homeScreen._currentRowIndex === index && !homeScreen.heroFocused
+
+                        onItemActivated: function(item) { homeScreen.executeAction(item); }
+                        onItemHeld: function(item) {
+                            homeScreen.overlayItem = item;
+                            focusOverlay.showing = true;
+                        }
+                    }
                 }
             }
-
-            highlightMoveDuration: 300
-            focus: !homeScreen.heroFocused && !focusOverlay.showing && !gpuPicker.showing
         }
 
         // Empty state indicator
@@ -271,9 +277,8 @@ FocusScope {
             if (homeScreen.heroFocused) {
                 heroBanner.forceActiveFocus();
             } else {
-                rowsList.forceActiveFocus();
-                if (rowsList.currentItem)
-                    rowsList.currentItem.forceActiveFocus();
+                var row = rowsRepeater.itemAt(homeScreen._currentRowIndex);
+                if (row) row.forceActiveFocus();
             }
         }
         onActionTriggered: function(item) {
@@ -293,11 +298,11 @@ FocusScope {
         onProfileSelected: function(profile, item) {
             console.log("GPU profile selected:", profile, "for", item ? item.title : "unknown");
             showing = false;
-            rowsList.forceActiveFocus();
+            mainScroll.forceActiveFocus();
         }
         onCloseRequested: {
             showing = false;
-            rowsList.forceActiveFocus();
+            mainScroll.forceActiveFocus();
         }
     }
 
@@ -306,12 +311,14 @@ FocusScope {
     Keys.onUpPressed: {
         if (focusOverlay.showing || gpuPicker.showing) return;
 
-        if (!homeScreen.heroFocused && rowsList.currentIndex === 0) {
+        if (!homeScreen.heroFocused && homeScreen._currentRowIndex === 0) {
             homeScreen.heroFocused = true;
             heroBanner.forceActiveFocus();
+            mainScroll.contentY = 0;
             event.accepted = true;
-        } else if (!homeScreen.heroFocused && rowsList.currentIndex > 0) {
-            rowsList.currentIndex--;
+        } else if (!homeScreen.heroFocused && homeScreen._currentRowIndex > 0) {
+            homeScreen._currentRowIndex--;
+            homeScreen.scrollToRow(homeScreen._currentRowIndex);
             event.accepted = true;
         }
     }
@@ -321,13 +328,12 @@ FocusScope {
 
         if (homeScreen.heroFocused) {
             homeScreen.heroFocused = false;
-            rowsList.currentIndex = 0;
-            rowsList.forceActiveFocus();
-            if (rowsList.currentItem)
-                rowsList.currentItem.forceActiveFocus();
+            homeScreen._currentRowIndex = 0;
+            homeScreen.scrollToRow(0);
             event.accepted = true;
-        } else if (rowsList.currentIndex < rowsList.count - 1) {
-            rowsList.currentIndex++;
+        } else if (homeScreen._currentRowIndex < rowsRepeater.count - 1) {
+            homeScreen._currentRowIndex++;
+            homeScreen.scrollToRow(homeScreen._currentRowIndex);
             event.accepted = true;
         }
     }
@@ -338,15 +344,17 @@ FocusScope {
 
         if (event.key === Qt.Key_PageUp) {
             if (homeScreen.heroFocused) return;
-            rowsList.currentIndex = Math.max(0, rowsList.currentIndex - 3);
+            homeScreen._currentRowIndex = Math.max(0, homeScreen._currentRowIndex - 3);
+            homeScreen.scrollToRow(homeScreen._currentRowIndex);
             event.accepted = true;
         } else if (event.key === Qt.Key_PageDown) {
             if (homeScreen.heroFocused) {
                 homeScreen.heroFocused = false;
-                rowsList.currentIndex = 0;
-                rowsList.forceActiveFocus();
+                homeScreen._currentRowIndex = 0;
+                homeScreen.scrollToRow(0);
             } else {
-                rowsList.currentIndex = Math.min(rowsList.count - 1, rowsList.currentIndex + 3);
+                homeScreen._currentRowIndex = Math.min(rowsRepeater.count - 1, homeScreen._currentRowIndex + 3);
+                homeScreen.scrollToRow(homeScreen._currentRowIndex);
             }
             event.accepted = true;
         }
@@ -380,11 +388,19 @@ FocusScope {
         }
     }
 
+    function scrollToRow(idx) {
+        var row = rowsRepeater.itemAt(idx);
+        if (row) {
+            row.forceActiveFocus();
+            mainScroll.contentY = Math.max(0, row.y - 20);
+        }
+    }
+
     function getCurrentFocusedItem() {
         if (homeScreen.heroFocused) return heroItem;
-        var rowIdx = rowsList.currentIndex;
+        var rowIdx = homeScreen._currentRowIndex;
         if (rowIdx < 0 || rowIdx >= rowsData.length) return null;
-        var contentRow = rowsList.currentItem;
+        var contentRow = rowsRepeater.itemAt(rowIdx);
         if (contentRow && contentRow.currentItem) {
             return contentRow.currentItem;
         }

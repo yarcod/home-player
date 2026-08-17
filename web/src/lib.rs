@@ -102,6 +102,37 @@ fn try_start_game_launch(
     true
 }
 
+/// Activate an item: the one path both the `Select` key and a card click take,
+/// so a mouse/touch tap behaves exactly like the remote. Games claim the GPU
+/// first (`try_start_game_launch`); everything else dispatches its action, with
+/// a `details` outcome opening the overlay for the item that was activated.
+///
+/// A free function rather than a closure because the callers need it in two
+/// places at once — capturing `base` and `active_launch` would make a closure
+/// non-`Copy` and unusable inside the per-row `map`.
+fn activate_item(
+    item: Item,
+    base: &str,
+    launch: RwSignal<Option<LaunchSession>>,
+    active_launch: ActiveLaunch,
+    playing: RwSignal<Option<String>>,
+    overlay: RwSignal<Option<Item>>,
+) {
+    if try_start_game_launch(base, &item, launch, active_launch) {
+        return;
+    }
+    let action = item.action.clone();
+    spawn_local(async move {
+        match dispatch(&action).await {
+            Ok(DispatchOutcome::Play(url)) => playing.set(Some(url)),
+            // Spec R5: `details` opens the detail overlay for the item.
+            Ok(DispatchOutcome::Details(_id)) => overlay.set(Some(item)),
+            Ok(DispatchOutcome::Launched) => {}
+            Err(e) => leptos::logging::error!("dispatch failed: {e}"),
+        }
+    });
+}
+
 /// Confirm a `pending_confirmation` launch (preempt the blocking session).
 /// Shared by the launch overlay's "Suspend it" button and the remote-input
 /// `Select` handler (see `launch_input_action`) so there's exactly one
@@ -247,33 +278,15 @@ pub fn App() -> impl IntoView {
                 }
                 Direction::Select => {
                     let current = rows.get_untracked();
-                    let f = focus.get_untracked();
-                    // Hold onto the focused item so a `details` outcome opens its overlay.
-                    let item = focused_item(&current, f);
-                    let started_game_launch = item.as_ref().is_some_and(|it| {
-                        try_start_game_launch(
+                    if let Some(item) = focused_item(&current, focus.get_untracked()) {
+                        activate_item(
+                            item,
                             &base_for_input,
-                            it,
                             launch,
                             active_launch_for_input.clone(),
-                        )
-                    });
-                    if !started_game_launch {
-                        if let Some(action) = item.as_ref().map(|i| i.action.clone()) {
-                            spawn_local(async move {
-                                match dispatch(&action).await {
-                                    Ok(DispatchOutcome::Play(url)) => playing.set(Some(url)),
-                                    // Spec R5: `details` opens the detail overlay (resolved to the focused item).
-                                    Ok(DispatchOutcome::Details(_id)) => {
-                                        if let Some(it) = item {
-                                            overlay.set(Some(it));
-                                        }
-                                    }
-                                    Ok(DispatchOutcome::Launched) => {}
-                                    Err(e) => leptos::logging::error!("dispatch failed: {e}"),
-                                }
-                            });
-                        }
+                            playing,
+                            overlay,
+                        );
                     }
                 }
                 d => {
@@ -335,7 +348,25 @@ pub fn App() -> impl IntoView {
                     {rs.into_iter().enumerate().map(|(idx, row)| {
                         let active = !f.on_hero && f.row == idx;
                         let col = if active { f.col } else { 0 };
-                        view! { <ContentRow row base=base.clone() active focused_col=col /> }
+                        let base_for_select = base.clone();
+                        let active_launch_for_select = active_launch.clone();
+                        let on_select = Callback::new(move |col: usize| {
+                            // A click both moves focus and activates, so the card
+                            // the pointer hit is the one that ends up highlighted.
+                            focus.set(Focus { row: idx, col, on_hero: false });
+                            let current = rows.get_untracked();
+                            if let Some(item) = current.get(idx).and_then(|r| r.items.get(col)).cloned() {
+                                activate_item(
+                                    item,
+                                    &base_for_select,
+                                    launch,
+                                    active_launch_for_select.clone(),
+                                    playing,
+                                    overlay,
+                                );
+                            }
+                        });
+                        view! { <ContentRow row base=base.clone() active focused_col=col on_select /> }
                     }).collect_view()}
                 }
             }}

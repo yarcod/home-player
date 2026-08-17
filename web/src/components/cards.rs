@@ -28,12 +28,12 @@ fn badge_text(item: &Item) -> Option<String> {
 }
 
 #[component]
-pub fn LandscapeCard(item: Item, base: String, focused: bool) -> impl IntoView {
+pub fn LandscapeCard(item: Item, base: String, focused: bool, on_click: Callback<()>) -> impl IntoView {
     let src = card_image_src(&item, &CardStyle::Landscape, &base);
     let badge = badge_text(&item);
     let cls = if focused { "card landscape focused" } else { "card landscape" };
     view! {
-        <div class=cls data-testid="card-landscape">
+        <div class=cls data-testid="card-landscape" on:click=move |_| on_click.call(())>
             {src.map(|s| view! { <img class="card-art" src=s /> })}
             {badge.map(|b| view! { <span class="badge">{b}</span> })}
             <div class="card-caption">
@@ -45,12 +45,12 @@ pub fn LandscapeCard(item: Item, base: String, focused: bool) -> impl IntoView {
 }
 
 #[component]
-pub fn LandscapeInsetCard(item: Item, base: String, focused: bool) -> impl IntoView {
+pub fn LandscapeInsetCard(item: Item, base: String, focused: bool, on_click: Callback<()>) -> impl IntoView {
     let src = card_image_src(&item, &CardStyle::LandscapeInset, &base);
     let progress = item.progress;
     let cls = if focused { "card landscape-inset focused" } else { "card landscape-inset" };
     view! {
-        <div class=cls data-testid="card-landscape-inset">
+        <div class=cls data-testid="card-landscape-inset" on:click=move |_| on_click.call(())>
             {src.map(|s| view! { <img class="card-art" src=s /> })}
             {progress.map(|p| {
                 let pct = format!("{}%", (p * 100.0).round());
@@ -65,11 +65,11 @@ pub fn LandscapeInsetCard(item: Item, base: String, focused: bool) -> impl IntoV
 }
 
 #[component]
-pub fn PosterCard(item: Item, base: String, focused: bool) -> impl IntoView {
+pub fn PosterCard(item: Item, base: String, focused: bool, on_click: Callback<()>) -> impl IntoView {
     let src = card_image_src(&item, &CardStyle::Poster, &base);
     let cls = if focused { "card poster focused" } else { "card poster" };
     view! {
-        <div class=cls data-testid="card-poster">
+        <div class=cls data-testid="card-poster" on:click=move |_| on_click.call(())>
             {src.map(|s| view! { <img class="card-art" src=s /> })}
             <span class="card-title poster-title">{item.title.clone()}</span>
         </div>
@@ -77,10 +77,10 @@ pub fn PosterCard(item: Item, base: String, focused: bool) -> impl IntoView {
 }
 
 #[component]
-pub fn Card(item: Item, base: String, style: CardStyle, focused: bool) -> impl IntoView {
+pub fn Card(item: Item, base: String, style: CardStyle, focused: bool, on_click: Callback<()>) -> impl IntoView {
     match style {
-        CardStyle::Landscape => view! { <LandscapeCard item base focused /> }.into_view(),
-        CardStyle::LandscapeInset => view! { <LandscapeInsetCard item base focused /> }.into_view(),
-        CardStyle::Poster => view! { <PosterCard item base focused /> }.into_view(),
+        CardStyle::Landscape => view! { <LandscapeCard item base focused on_click /> }.into_view(),
+        CardStyle::LandscapeInset => view! { <LandscapeInsetCard item base focused on_click /> }.into_view(),
+        CardStyle::Poster => view! { <PosterCard item base focused on_click /> }.into_view(),
     }
 }

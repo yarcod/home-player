@@ -64,7 +64,7 @@ fn dom_content_row_renders_title() {
     let row = make_row(2);
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <ContentRow row base="http://base".to_string() active=false focused_col=0 />
+            <ContentRow row base="http://base".to_string() active=false focused_col=0 on_select=leptos::Callback::new(|_| {}) />
         }
     });
 
@@ -85,7 +85,7 @@ fn dom_content_row_renders_correct_card_count() {
     let row = make_row(3);
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <ContentRow row base="http://base".to_string() active=false focused_col=0 />
+            <ContentRow row base="http://base".to_string() active=false focused_col=0 on_select=leptos::Callback::new(|_| {}) />
         }
     });
 
@@ -110,7 +110,7 @@ fn dom_content_row_active_title_class() {
     let row = make_row(1);
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <ContentRow row base="http://base".to_string() active=true focused_col=0 />
+            <ContentRow row base="http://base".to_string() active=true focused_col=0 on_select=leptos::Callback::new(|_| {}) />
         }
     });
 
@@ -135,7 +135,7 @@ fn dom_content_row_inactive_title_class() {
     let row = make_row(1);
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <ContentRow row base="http://base".to_string() active=false focused_col=0 />
+            <ContentRow row base="http://base".to_string() active=false focused_col=0 on_select=leptos::Callback::new(|_| {}) />
         }
     });
 
@@ -160,7 +160,7 @@ fn dom_content_row_focused_card_highlighted() {
     let row = make_row(3);
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <ContentRow row base="http://base".to_string() active=true focused_col=1 />
+            <ContentRow row base="http://base".to_string() active=true focused_col=1 on_select=leptos::Callback::new(|_| {}) />
         }
     });
 
@@ -196,7 +196,7 @@ fn dom_content_row_inactive_no_focused_card() {
     let row = make_row(2);
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <ContentRow row base="http://base".to_string() active=false focused_col=0 />
+            <ContentRow row base="http://base".to_string() active=false focused_col=0 on_select=leptos::Callback::new(|_| {}) />
         }
     });
 

@@ -89,6 +89,10 @@ Tiers: `game`, `ai`, `background`. Claims persist until superseded (re-PUT) or d
 
 Claim `status`: `satisfied | pending | reconciling | failed` with human-readable `reason` (e.g. `"blocked by active session on gaming-2"`, `"mdev destroy timeout"`).
 
+Wire-format note (v1 implementation): fields shown as `null` above (`slices[].vm`, `reason`, `vms[].slice`, `reconcile`) are **omitted** from the JSON when empty rather than emitted as `null`; error responses are plain text, not JSON. Clients must treat missing and null as equivalent.
+
+Arbitration note (v1 implementation): claims are in-memory only. At each reconcile pass the daemon synthesizes implicit claims (at the VM's configured tier, current layout profile) for running slice-holders that have no explicit claim, so a daemon restart never strips arbitration protection from a live session, and unclaimed-but-active VMs still outrank non-preempting claims.
+
 ### 4.3 Reconcile loop
 
 A single serialized loop — the **only** process that mutates VMs or mdevs (this is why session-watcher is absorbed; two `qm` writers race).
@@ -127,21 +131,40 @@ New module (e.g. `home_player/gpu_manager.py`): httpx client + background SSE-co
 ```yaml
 gpu_manager:
   url: http://proxmox-host:8080
+  vm_map:                 # game-sync vm_hostname -> gpu-manager VM name (identity when omitted).
+    gaming: gaming-1      # REQUIRED in practice when the names differ: an unmapped host is
+  default_profile: Q-8C   # rejected by the daemon (400 unknown vm) and the launch fails loudly.
 ```
+
+`default_profile` is home-player's own final fallback in the profile-resolution chain — the daemon is never asked for a default.
 
 **Graceful degradation:** if the key is absent, or the daemon is unreachable at launch time, the launch flow falls back to today's behavior — direct Moonlight action, no claim, warning logged. The TV never bricks because the hypervisor daemon is down.
 
 ### 5.2 Launch sessions
 
-- `POST /games/{id}/launch` body `{profile?: str}` → starts a launch session:
-  1. Resolve target VM from game-sync's `vm_hostname`; resolve profile: request override → stored per-game override → `gpu_profile_recommended` → daemon default.
+- `POST /games/{id}/launch` body `{profile?: str}` (optional) → **202** `{"status": "started"}`; **404** unknown game; **409** game has no Moonlight candidate (not installed / no Sunshine app). Flow:
+  1. Resolve target VM from game-sync's `vm_hostname` via `gpu_manager.vm_map`; resolve profile: request override → stored per-game override → `gpu_profile_recommended` → `gpu_manager.default_profile`.
   2. `PUT` the claim with `tier: game`; subscribe the session to daemon events.
-  3. Relay progress to the client over the **existing backend↔client WebSocket** as `launch_session` messages: `allocating → reconfiguring_gpu → waking_vm → starting_stream → ready | pending_confirmation | failed`, each with the daemon's step/reason text.
+  3. Relay progress to the client over the **existing backend↔client WebSocket** as `launch_session` messages (schema below): `allocating → reconfiguring_gpu → waking_vm → starting_stream → ready | pending_confirmation | failed`. The claim's `reason` text is forwarded; the daemon's low-level `reconcile.step` detail is not relayed in v1.
   4. On `ready`: final WS message carries the Moonlight action payload (`"{vm_host}\t{sunshine_app}"`, same format the shell already parses).
-  5. On `pending_confirmation` (claim blocked by another VM's active session): wait for `POST /games/{id}/launch/confirm-preempt` (re-PUT with `preempt_active: true`), queue (keep waiting), or `POST .../cancel` (DELETE claim).
+  5. On `pending_confirmation` (claim blocked by another VM's active session): wait for `POST /games/{id}/launch/confirm-preempt` (**204**; **404** when no live session; re-PUT with `preempt_active: true`), queue (keep waiting), or `POST .../cancel` (**204**/**404**; DELETE claim). Confirm/cancel on a session already `ready`/`failed` is a no-op **404** — a late cancel never tears down a live claim.
   6. **Budget:** 6 minutes to `ready`, else emit `failed` with last daemon state and DELETE the claim.
+  7. A daemon **rejection** (4xx, e.g. unmapped VM) emits `failed` with the daemon's error text — only transport-level failures degrade to the direct-launch fallback.
 
-- `GET /games/{id}/launch` → current session state (for WS-reconnect rebuild); 404 when no session is live.
+- `GET /games/{id}/launch` → current session's last `launch_session` payload (for WS-reconnect rebuild); 404 when none.
+
+**`launch_session` WS message schema** (also returned by `GET .../launch`):
+
+```json
+{ "type": "launch_session", "item_id": "gamesync:7", "phase": "pending_confirmation",
+  "reason": "blocked by active session on gaming-2" ,
+  "blocked_by": ["gaming-2"],
+  "action": null }
+```
+
+`reason` is null when not applicable; `blocked_by` (renamed from the daemon's `blocked_by_active`) is `[]` except in `pending_confirmation`; `action` is non-null only on `ready` and nests `{"type": "moonlight", "value": "{vm_host}\t{sunshine_app}"}`. Clients must ignore messages for items they did not initiate (the backend broadcasts to all WS clients in v1).
+
+**Per-game profile endpoints:** `GET /games/{id}/gpu-profile` → **200** `{"profile": "Q-12C" | null}`; `PUT` body `{"profile": "Q-8C"|"Q-12C"|"Q-24C"}` → **204**, **422** on any other value. No clear-override affordance in v1.
 
 Launch claims are not withdrawn on success; the daemon's idle-suspend reclaims the VM after the session ends.
 

@@ -8,7 +8,7 @@
 body { background: var(--bg); color: var(--text); font-family: system-ui, sans-serif; }
 .boot { padding: 2rem; }
 
-.card { position: relative; border-radius: 8px; overflow: hidden; flex: 0 0 auto;
+.card { position: relative; border-radius: 8px; overflow: hidden; flex: 0 0 auto; cursor: pointer;
         transition: transform 180ms cubic-bezier(.2,.8,.2,1); background: #0a0a0a; }
 .card.focused { transform: scale(1.1); box-shadow: 0 0 0 3px var(--accent), 0 0 24px var(--accent); z-index: 2; }
 .card .card-art { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -27,7 +27,9 @@ body { background: var(--bg); color: var(--text); font-family: system-ui, sans-s
 .content-row { padding: 1rem 0 1.5rem; }
 .row-title { margin: 0 0 .6rem 2rem; font-size: 1.1rem; color: var(--text-dim); }
 .row-title.active { color: var(--text); }
-.row-track { display: flex; gap: 1rem; padding: 0 2rem; overflow-x: auto; scroll-behavior: smooth; }
+.row-track { display: flex; gap: 1rem; padding: 0 2rem; overflow-x: auto; scroll-behavior: smooth;
+             scrollbar-width: none; }
+.row-track::-webkit-scrollbar { display: none; }
 .hero { position: relative; width: 100%; height: 40vh; overflow: hidden; }
 .hero-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .hero-fade { position: absolute; inset: 0;
