@@ -70,7 +70,7 @@ fn dom_landscape_card_img_src() {
     let base = "http://base";
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <LandscapeCard item=item() base=base.to_string() focused=false />
+            <LandscapeCard item=item() base=base.to_string() focused=false on_click=leptos::Callback::new(|_| {}) />
         }
     });
 
@@ -91,7 +91,7 @@ fn dom_landscape_inset_progress_width() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <LandscapeInsetCard item=item_with_progress(0.5) base="http://b".to_string() focused=false />
+            <LandscapeInsetCard item=item_with_progress(0.5) base="http://b".to_string() focused=false on_click=leptos::Callback::new(|_| {}) />
         }
     });
 
@@ -114,7 +114,7 @@ fn dom_landscape_card_focused_class_present() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <LandscapeCard item=item() base="http://b".to_string() focused=true />
+            <LandscapeCard item=item() base="http://b".to_string() focused=true on_click=leptos::Callback::new(|_| {}) />
         }
     });
 
@@ -138,7 +138,7 @@ fn dom_landscape_card_not_focused_class_absent() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <LandscapeCard item=item() base="http://b".to_string() focused=false />
+            <LandscapeCard item=item() base="http://b".to_string() focused=false on_click=leptos::Callback::new(|_| {}) />
         }
     });
 
@@ -153,5 +153,35 @@ fn dom_landscape_card_not_focused_class_absent() {
         "expected 'focused' to be absent from class list, got: {class:?}"
     );
 
+    remove_container(&container);
+}
+
+// ── click-to-select ──────────────────────────────────────────────────────────
+
+#[wasm_bindgen_test]
+fn dom_landscape_card_click_fires_on_click() {
+    use leptos::Callback;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let container = mount_container();
+    let clicked = Rc::new(Cell::new(false));
+    let clicked_in = clicked.clone();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <LandscapeCard item=item() base="http://b".to_string() focused=false
+                on_click=Callback::new(move |_| clicked_in.set(true)) />
+        }
+    });
+
+    let card = container
+        .query_selector("[data-testid='card-landscape']")
+        .unwrap()
+        .expect("card must be present")
+        .dyn_into::<web_sys::HtmlElement>()
+        .unwrap();
+    card.click();
+
+    assert!(clicked.get(), "clicking a card must fire on_click");
     remove_container(&container);
 }

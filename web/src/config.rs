@@ -52,9 +52,13 @@ pub fn backend_base_url() -> String {
 }
 
 /// Prepend the backend base to relative `/proxy/...` paths; leave absolute URLs intact.
+/// `icon://<name>` (desktop provider) resolves via the backend's `/icon/{name}` endpoint,
+/// since a browser cannot read the system icon theme.
 pub fn resolve_image_url(base: &str, raw: &str) -> String {
     if raw.starts_with("http://") || raw.starts_with("https://") {
         raw.to_string()
+    } else if let Some(name) = raw.strip_prefix("icon://") {
+        format!("{}/icon/{}", base.trim_end_matches('/'), name)
     } else {
         format!("{}{}", base.trim_end_matches('/'), raw)
     }

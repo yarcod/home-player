@@ -24,6 +24,14 @@ fn resolves_relative_proxy_path() {
 }
 
 #[wasm_bindgen_test]
+fn maps_icon_scheme_to_backend_icon_endpoint() {
+    assert_eq!(
+        resolve_image_url("http://127.0.0.1:9600", "icon://firefox"),
+        "http://127.0.0.1:9600/icon/firefox"
+    );
+}
+
+#[wasm_bindgen_test]
 fn leaves_absolute_url_untouched() {
     assert_eq!(
         resolve_image_url("http://127.0.0.1:9600", "https://cdn/x.jpg"),

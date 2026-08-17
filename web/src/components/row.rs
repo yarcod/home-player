@@ -3,7 +3,7 @@ use crate::model::Row;
 use leptos::*;
 
 #[component]
-pub fn ContentRow(row: Row, base: String, active: bool, focused_col: usize) -> impl IntoView {
+pub fn ContentRow(row: Row, base: String, active: bool, focused_col: usize, on_select: Callback<usize>) -> impl IntoView {
     let title_cls = if active { "row-title active" } else { "row-title" };
     let style = row.card_style.clone();
     let items = row.items.clone();
@@ -13,7 +13,8 @@ pub fn ContentRow(row: Row, base: String, active: bool, focused_col: usize) -> i
             <div class="row-track">
                 {items.into_iter().enumerate().map(|(idx, item)| {
                     let focused = active && idx == focused_col;
-                    view! { <Card item base=base.clone() style=style.clone() focused /> }
+                    let on_click = Callback::new(move |_| on_select.call(idx));
+                    view! { <Card item base=base.clone() style=style.clone() focused on_click /> }
                 }).collect_view()}
             </div>
         </section>
