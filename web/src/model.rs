@@ -104,3 +104,69 @@ pub struct LaunchSession {
     #[serde(default)]
     pub action: Option<Action>,
 }
+
+/// One install job as game-sync reports it. Only the identity and state are
+/// guaranteed; everything else is absent until the installer says otherwise,
+/// and `percent` stays None when progress output could not be parsed.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct InstallJob {
+    pub job_id: String,
+    pub game_id: String,
+    pub state: String,
+    #[serde(default)]
+    pub percent: Option<f64>,
+    #[serde(default)]
+    pub bytes_done: Option<u64>,
+    #[serde(default)]
+    pub bytes_total: Option<u64>,
+    #[serde(default)]
+    pub eta: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+impl InstallJob {
+    /// Whether this job still has work ahead of it.
+    pub fn is_running(&self) -> bool {
+        matches!(self.state.as_str(), "queued" | "downloading" | "verifying")
+    }
+}
+
+/// Live install progress, pushed over `/ws` as `{type:"install_job",...}`.
+/// Deliberately the same shape family as [`LaunchSession`] so the app handles
+/// "a long operation is progressing" one way rather than two.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct InstallJobMsg {
+    #[serde(rename = "type")]
+    pub msg_type: String,
+    pub item_id: String,
+    #[serde(flatten)]
+    pub job: InstallJob,
+}
+
+impl Item {
+    fn metadata_str(&self, key: &str) -> Option<&str> {
+        self.metadata.get(key)?.as_str()
+    }
+
+    /// game-sync's install state: `installed`, `not_installed`, `installing`, …
+    pub fn install_state(&self) -> Option<&str> {
+        self.metadata_str("state")
+    }
+
+    /// Which store the game came from, for the browse screen's filters.
+    pub fn source(&self) -> Option<&str> {
+        self.metadata_str("source")
+    }
+
+    /// The install currently running for this game, if any.
+    pub fn install_job(&self) -> Option<InstallJob> {
+        serde_json::from_value(self.metadata.get("install")?.clone()).ok()
+    }
+
+    /// Whether to offer an Install action. A job already in flight disqualifies
+    /// the game, so pressing Install twice cannot queue a duplicate.
+    pub fn is_installable(&self) -> bool {
+        self.install_state() == Some("not_installed") && self.install_job().is_none()
+    }
+}

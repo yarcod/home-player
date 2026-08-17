@@ -181,3 +181,121 @@ pub async fn put_gpu_profile(base: &str, item_id: &str, profile: &str) -> Result
     }
     Ok(())
 }
+
+/// One page of the owned game catalogue.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Catalogue {
+    /// Size of the whole filtered set, not of this page — the browse grid
+    /// needs it to know whether another page exists.
+    pub total: usize,
+    pub items: Vec<crate::model::Item>,
+}
+
+/// Percent-encode a query value. Only the characters that would actually
+/// break a query string; a full URL encoder would be more machinery than
+/// this one call needs.
+fn encode_query(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+pub fn catalogue_url(
+    base: &str,
+    source: Option<&str>,
+    q: Option<&str>,
+    limit: usize,
+    offset: usize,
+) -> String {
+    let mut url = format!(
+        "{}/catalogue?limit={}&offset={}",
+        base.trim_end_matches('/'),
+        limit,
+        offset
+    );
+    if let Some(s) = source.filter(|s| !s.is_empty()) {
+        url.push_str(&format!("&source={}", encode_query(s)));
+    }
+    if let Some(query) = q.filter(|s| !s.is_empty()) {
+        url.push_str(&format!("&q={}", encode_query(query)));
+    }
+    url
+}
+
+pub fn install_url(base: &str, item_id: &str) -> String {
+    format!("{}/games/{}/install", base.trim_end_matches('/'), item_id)
+}
+
+pub fn cancel_install_url(base: &str, item_id: &str, job_id: &str) -> String {
+    format!(
+        "{}/games/{}/install/{}",
+        base.trim_end_matches('/'),
+        item_id,
+        job_id
+    )
+}
+
+pub async fn fetch_catalogue(
+    base: &str,
+    caps: &[Capability],
+    source: Option<&str>,
+    q: Option<&str>,
+    limit: usize,
+    offset: usize,
+) -> Result<Catalogue, String> {
+    let (name, value) = build_request_headers(caps);
+    let url = catalogue_url(base, source, q, limit, offset);
+    let resp = Request::get(&url)
+        .header(name, &value)
+        .send()
+        .await
+        .map_err(|e| format!("fetch /catalogue failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("/catalogue returned {}", resp.status()));
+    }
+    resp.json::<Catalogue>()
+        .await
+        .map_err(|e| format!("decode /catalogue: {e}"))
+}
+
+/// Queue an install. The backend's error detail is surfaced verbatim: it
+/// carries game-sync's own explanation, which is the actionable one.
+pub async fn start_install(base: &str, item_id: &str) -> Result<String, String> {
+    let url = install_url(base, item_id);
+    let resp = Request::post(&url)
+        .send()
+        .await
+        .map_err(|e| format!("POST {url} failed: {e}"))?;
+    if !resp.ok() {
+        let status = resp.status();
+        let detail = resp.text().await.unwrap_or_default();
+        return Err(format!("install failed ({status}): {detail}"));
+    }
+    #[derive(Deserialize)]
+    struct Started {
+        job_id: String,
+    }
+    resp.json::<Started>()
+        .await
+        .map(|s| s.job_id)
+        .map_err(|e| format!("decode install response: {e}"))
+}
+
+pub async fn cancel_install(base: &str, item_id: &str, job_id: &str) -> Result<(), String> {
+    let url = cancel_install_url(base, item_id, job_id);
+    let resp = Request::delete(&url)
+        .send()
+        .await
+        .map_err(|e| format!("DELETE {url} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("{url} returned {}", resp.status()));
+    }
+    Ok(())
+}

@@ -124,3 +124,60 @@ fn play_resolution_without_audio_tracks_defaults_to_empty() {
     assert!(res.audio_tracks.is_empty());
     assert!(res.audio_stream_index.is_none());
 }
+
+// --- catalogue and install --------------------------------------------------
+
+#[wasm_bindgen_test]
+fn catalogue_url_carries_paging_and_filters() {
+    let url = home_player_web::api::catalogue_url(
+        "http://x:9600/",
+        Some("steam"),
+        Some("por tal"),
+        20,
+        40,
+    );
+    assert!(url.starts_with("http://x:9600/catalogue?"));
+    assert!(url.contains("limit=20"));
+    assert!(url.contains("offset=40"));
+    assert!(url.contains("source=steam"));
+    // A query with a space must not corrupt the URL.
+    assert!(url.contains("q=por%20tal") || url.contains("q=por+tal"));
+}
+
+#[wasm_bindgen_test]
+fn catalogue_url_omits_absent_filters() {
+    let url = home_player_web::api::catalogue_url("http://x:9600", None, None, 60, 0);
+    assert!(!url.contains("source="));
+    assert!(!url.contains("q="));
+    assert!(url.contains("limit=60"));
+}
+
+#[wasm_bindgen_test]
+fn catalogue_url_normalizes_a_trailing_slash() {
+    let a = home_player_web::api::catalogue_url("http://x:9600/", None, None, 1, 0);
+    let b = home_player_web::api::catalogue_url("http://x:9600", None, None, 1, 0);
+    assert_eq!(a, b);
+}
+
+#[wasm_bindgen_test]
+fn install_urls_are_built_from_the_item_id() {
+    assert_eq!(
+        home_player_web::api::install_url("http://x:9600", "gamesync:steam-400"),
+        "http://x:9600/games/gamesync:steam-400/install"
+    );
+    assert_eq!(
+        home_player_web::api::cancel_install_url("http://x:9600/", "gamesync:steam-400", "j1"),
+        "http://x:9600/games/gamesync:steam-400/install/j1"
+    );
+}
+
+#[wasm_bindgen_test]
+fn catalogue_response_deserializes() {
+    let raw = r#"{"total":2,"items":[
+        {"id":"gamesync:steam-400","title":"Portal","type":"game","metadata":{},
+         "action":{"type":"details","value":"x"}}]}"#;
+    let page: home_player_web::api::Catalogue = serde_json::from_str(raw).expect("parse");
+    assert_eq!(page.total, 2);
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].title, "Portal");
+}
