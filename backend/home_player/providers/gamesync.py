@@ -20,12 +20,21 @@ class GameSyncProvider(Provider):
     id = "gamesync"
     poll_interval = 60
 
+    # Every game the service knows about, installed or not. The homescreen row
+    # is deliberately a narrower population — see poll().
+    _catalogue: list[Item] = []
+
     async def teardown(self) -> None:
         await self._client.aclose()
 
     async def setup(self, config: dict) -> None:
         self._url = config["url"]
         self._client = httpx.AsyncClient(base_url=self._url, timeout=10)
+        self._catalogue = []
+
+    def catalogue(self) -> list[Item]:
+        """The full owned catalogue, for the browse screen."""
+        return list(self._catalogue)
 
     async def _get(self, path: str = "/games") -> dict:
         resp = await self._client.get(path)
@@ -37,55 +46,16 @@ class GameSyncProvider(Provider):
         vm_host = data.get("vm_hostname", "gaming")
         games = data.get("games", [])
 
-        items = []
-        for g in games:
-            state = g.get("state", "not_installed")
-            sunshine_app = g.get("sunshine_app_name")
-            full_id = f"gamesync:{g['id']}"
-            details_candidate = ActionCandidate(
-                type=ActionType.DETAILS, value=full_id, requires=Capability.DETAILS,
-            )
+        self._catalogue = [self._item_for(g, vm_host) for g in games]
 
-            if state == "installed" and sunshine_app:
-                candidates = [
-                    ActionCandidate(
-                        type=ActionType.MOONLIGHT,
-                        value=f"{vm_host}\t{sunshine_app}",
-                        requires=Capability.MOONLIGHT,
-                    ),
-                    details_candidate,
-                ]
-            else:
-                candidates = [details_candidate]
-
-            metadata = {
-                "state": state,
-                "gpu_profile": g.get("gpu_profile_recommended"),
-                "source": g.get("source"),
-                "has_backdrop": bool(g.get("backdrop_url")),
-            }
-            if g.get("description"):
-                metadata["description"] = g["description"]
-            if g.get("genres"):
-                metadata["genres"] = g["genres"]
-            if g.get("release_year"):
-                metadata["year"] = g["release_year"]
-            if g.get("rating") is not None:
-                metadata["rating"] = g["rating"]
-
-            cover = _proxy_url(g.get("cover_url"))
-            items.append(Item(
-                id=full_id,
-                title=g["name"],
-                subtitle=g.get("source", "").capitalize(),
-                type=ItemType.GAME,
-                image_url=_proxy_url(g.get("backdrop_url")) or cover,
-                poster_url=cover,
-                logo_url=_proxy_url(g.get("logo_url")),
-                metadata=metadata,
-                actions=candidates,
-                action=Action(type=candidates[0].type, value=candidates[0].value),
-            ))
+        # The homescreen row is not the catalogue: a few hundred owned titles
+        # scrolling past the installed ones would bury the fast path. An
+        # install in flight joins the row anyway, so progress stays watchable
+        # without navigating to browse.
+        items = [
+            item for item in self._catalogue
+            if item.metadata.get("state") == "installed" or item.metadata.get("install")
+        ]
 
         if not items:
             return []
@@ -96,3 +66,61 @@ class GameSyncProvider(Provider):
             priority=50,
             items=items,
         )]
+
+    def _item_for(self, g: dict, vm_host: str) -> Item:
+        """Map one game-sync game onto an Item.
+
+        Shared by the row and the catalogue so art, enrichment and actions
+        behave identically wherever a game is rendered.
+        """
+        state = g.get("state", "not_installed")
+        sunshine_app = g.get("sunshine_app_name")
+        full_id = f"gamesync:{g['id']}"
+        details_candidate = ActionCandidate(
+            type=ActionType.DETAILS, value=full_id, requires=Capability.DETAILS,
+        )
+
+        if state == "installed" and sunshine_app:
+            candidates = [
+                ActionCandidate(
+                    type=ActionType.MOONLIGHT,
+                    value=f"{vm_host}\t{sunshine_app}",
+                    requires=Capability.MOONLIGHT,
+                ),
+                details_candidate,
+            ]
+        else:
+            candidates = [details_candidate]
+
+        metadata = {
+            "state": state,
+            "gpu_profile": g.get("gpu_profile_recommended"),
+            "source": g.get("source"),
+            "has_backdrop": bool(g.get("backdrop_url")),
+        }
+        if g.get("description"):
+            metadata["description"] = g["description"]
+        if g.get("genres"):
+            metadata["genres"] = g["genres"]
+        if g.get("release_year"):
+            metadata["year"] = g["release_year"]
+        if g.get("rating") is not None:
+            metadata["rating"] = g["rating"]
+        # Only present while a job is in flight, so the UI can treat presence
+        # as "this game is busy" without inspecting the state string.
+        if g.get("install"):
+            metadata["install"] = g["install"]
+
+        cover = _proxy_url(g.get("cover_url"))
+        return Item(
+            id=full_id,
+            title=g["name"],
+            subtitle=g.get("source", "").capitalize(),
+            type=ItemType.GAME,
+            image_url=_proxy_url(g.get("backdrop_url")) or cover,
+            poster_url=cover,
+            logo_url=_proxy_url(g.get("logo_url")),
+            metadata=metadata,
+            actions=candidates,
+            action=Action(type=candidates[0].type, value=candidates[0].value),
+        )

@@ -55,8 +55,8 @@ class TestGameSyncProvider:
 
     async def test_uninstalled_game_state_is_not_installed(self, provider):
         with patch.object(provider, "_get", new_callable=AsyncMock, return_value=GAMES_RESPONSE):
-            rows = await provider.poll()
-            fortnite = next(i for i in rows[0].items if "Fortnite" in i.title)
+            await provider.poll()
+            fortnite = next(i for i in provider.catalogue() if "Fortnite" in i.title)
             assert fortnite.metadata["state"] == "not_installed"
 
     async def test_game_metadata_includes_gpu_profile(self, provider):
@@ -83,8 +83,8 @@ class TestGameSyncProvider:
     async def test_uninstalled_game_has_details_only(self, provider):
         from home_player.models import Capability
         with patch.object(provider, "_get", new_callable=AsyncMock, return_value=GAMES_RESPONSE):
-            rows = await provider.poll()
-            fortnite = next(i for i in rows[0].items if "Fortnite" in i.title)
+            await provider.poll()
+            fortnite = next(i for i in provider.catalogue() if "Fortnite" in i.title)
             reqs = [c.requires for c in fortnite.actions]
             assert reqs == [Capability.DETAILS]
             assert fortnite.actions[0].type == "details"
@@ -141,9 +141,11 @@ class TestGameSyncEnrichment:
         return p
 
     async def _poll(self, provider, response):
+        # The catalogue, not the row: these assert on mapping, and the row is
+        # deliberately narrowed to installed games.
         with patch.object(provider, "_get", new_callable=AsyncMock, return_value=response):
-            rows = await provider.poll()
-        return rows[0].items
+            await provider.poll()
+        return provider.catalogue()
 
     async def test_art_urls_route_through_backend_proxy(self, provider):
         items = await self._poll(provider, GAMES_RESPONSE_ENRICHED)
@@ -225,3 +227,102 @@ class TestGameSyncEnrichment:
         }
         items = await self._poll(provider, response)
         assert items[0].poster_url == "https://cdn.example/hades.jpg"
+
+
+GAMES_RESPONSE_INSTALLING = {
+    "vm_hostname": "gaming-01",
+    "games": [
+        {
+            "id": "steam-12345", "name": "Elden Ring", "source": "steam",
+            "state": "installed", "sunshine_app_name": "Elden Ring",
+        },
+        {
+            "id": "epic-67890", "name": "Fortnite", "source": "epic",
+            "state": "not_installed", "sunshine_app_name": None,
+            "install": {
+                "job_id": "j1", "game_id": "epic-67890", "state": "downloading",
+                "percent": 42.5, "bytes_done": 1, "bytes_total": 2,
+                "eta": "00:02:00", "reason": None,
+            },
+        },
+        {
+            "id": "gog-11111", "name": "Witcher 3", "source": "gog",
+            "state": "not_installed", "sunshine_app_name": None, "install": None,
+        },
+    ],
+}
+
+
+class TestCatalogueSplit:
+    """The homescreen row and the browse catalogue are different populations.
+
+    Hundreds of owned titles must not land on the homescreen, but they all
+    have to be reachable from the browse screen — so poll() narrows and
+    catalogue() does not.
+    """
+
+    @pytest.fixture
+    async def provider(self):
+        p = GameSyncProvider()
+        await p.setup({"url": "http://gaming-vm:9766"})
+        return p
+
+    async def test_games_row_holds_installed_games_only(self, provider):
+        # GAMES_RESPONSE has no install in flight, so the row is purely
+        # installed games. (The installing case is covered separately.)
+        with patch.object(provider, "_get", new_callable=AsyncMock,
+                          return_value=GAMES_RESPONSE):
+            rows = await provider.poll()
+        assert [i.title for i in rows[0].items] == ["Elden Ring"]
+
+    async def test_catalogue_holds_every_game(self, provider):
+        with patch.object(provider, "_get", new_callable=AsyncMock,
+                          return_value=GAMES_RESPONSE_INSTALLING):
+            await provider.poll()
+        titles = {i.title for i in provider.catalogue()}
+        assert titles == {"Elden Ring", "Fortnite", "Witcher 3"}
+
+    async def test_catalogue_is_empty_before_the_first_poll(self, provider):
+        assert provider.catalogue() == []
+
+    async def test_active_install_is_carried_in_metadata(self, provider):
+        with patch.object(provider, "_get", new_callable=AsyncMock,
+                          return_value=GAMES_RESPONSE_INSTALLING):
+            await provider.poll()
+        fortnite = next(i for i in provider.catalogue() if i.title == "Fortnite")
+        assert fortnite.metadata["install"]["state"] == "downloading"
+        assert fortnite.metadata["install"]["percent"] == 42.5
+
+    async def test_idle_game_has_no_install_key(self, provider):
+        with patch.object(provider, "_get", new_callable=AsyncMock,
+                          return_value=GAMES_RESPONSE_INSTALLING):
+            await provider.poll()
+        witcher = next(i for i in provider.catalogue() if i.title == "Witcher 3")
+        assert "install" not in witcher.metadata
+
+    async def test_installing_game_still_appears_on_the_homescreen_row(self, provider):
+        # An install in flight should be watchable without going to browse,
+        # so a game with an active job joins the row even though it is not
+        # yet installed.
+        with patch.object(provider, "_get", new_callable=AsyncMock,
+                          return_value=GAMES_RESPONSE_INSTALLING):
+            rows = await provider.poll()
+        assert {i.title for i in rows[0].items} == {"Elden Ring", "Fortnite"}
+
+    async def test_catalogue_items_keep_their_actions(self, provider):
+        with patch.object(provider, "_get", new_callable=AsyncMock,
+                          return_value=GAMES_RESPONSE_INSTALLING):
+            await provider.poll()
+        witcher = next(i for i in provider.catalogue() if i.title == "Witcher 3")
+        assert [a.type for a in witcher.actions] == ["details"]
+
+    async def test_no_installed_games_yields_no_row_but_a_catalogue(self, provider):
+        payload = {
+            "vm_hostname": "gaming-01",
+            "games": [{"id": "gog-1", "name": "Only Owned", "source": "gog",
+                       "state": "not_installed", "sunshine_app_name": None}],
+        }
+        with patch.object(provider, "_get", new_callable=AsyncMock, return_value=payload):
+            rows = await provider.poll()
+        assert rows == []
+        assert [i.title for i in provider.catalogue()] == ["Only Owned"]
