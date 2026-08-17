@@ -41,6 +41,23 @@ class GameSyncProvider(Provider):
         resp.raise_for_status()
         return resp.json()
 
+    async def start_install(self, game_id: str) -> dict:
+        """Queue an install. `game_id` is game-sync's own id, unprefixed —
+        the `gamesync:` item-id prefix is home-player's concept and is
+        stripped at the API boundary."""
+        resp = await self._client.post(f"/install/{game_id}")
+        resp.raise_for_status()
+        return resp.json()
+
+    async def cancel_install(self, job_id: str) -> None:
+        resp = await self._client.delete(f"/install/{job_id}")
+        resp.raise_for_status()
+
+    async def list_jobs(self) -> list[dict]:
+        resp = await self._client.get("/installs")
+        resp.raise_for_status()
+        return resp.json().get("jobs", [])
+
     async def poll(self) -> list[Row]:
         data = await self._get()
         vm_host = data.get("vm_hostname", "gaming")

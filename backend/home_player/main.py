@@ -83,6 +83,19 @@ class ConnectionManager:
                     pass
 
 
+def _upstream_detail(response: httpx.Response) -> str:
+    """Prefer game-sync's own explanation over a generic one.
+
+    Its failures are the ones worth showing — "Steam login expired, reseed the
+    token" is actionable in a way that "409 Conflict" is not.
+    """
+    try:
+        body = response.json()
+    except ValueError:
+        return response.text or "install request failed"
+    return body.get("detail") or "install request failed"
+
+
 async def poll_provider(provider, cache: RowCache, on_update=None) -> None:
     """Poll a single provider in a loop, updating cache and notifying on change."""
     while True:
@@ -312,6 +325,52 @@ def create_app(
         rows = _cache.get_all(order=_config.rows.order, hide_empty=True)
         resolved = resolve_rows(rows, caps)
         return [row.model_dump(exclude=_ITEM_EXCLUDE) for row in resolved]
+
+    def _gamesync_or_503():
+        provider = registry.get("gamesync") if registry else None
+        if provider is None or not hasattr(provider, "start_install"):
+            raise HTTPException(status_code=503, detail="game-sync is not configured")
+        return provider
+
+    async def _forward(coro):
+        """Run a game-sync call, mapping transport and status failures.
+
+        Upstream status codes are forwarded rather than reinterpreted so the
+        UI sees one vocabulary. A transport error means the install worker is
+        asleep or unreachable, which is an expected condition rather than a
+        bug, so it becomes 503 instead of a 500.
+        """
+        try:
+            return await coro
+        except httpx.HTTPStatusError as exc:
+            raise HTTPException(
+                status_code=exc.response.status_code,
+                detail=_upstream_detail(exc.response),
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=503, detail=f"install worker unreachable: {exc}"
+            ) from exc
+
+    @app.post("/games/{item_id}/install", status_code=202)
+    async def start_install(item_id: str):
+        if not item_id.startswith("gamesync:"):
+            raise HTTPException(status_code=404, detail="not an installable game")
+        provider = _gamesync_or_503()
+        # game-sync knows nothing about the `gamesync:` prefix; strip it here,
+        # at the one boundary that owns the item-id concept.
+        return await _forward(provider.start_install(item_id.split(":", 1)[1]))
+
+    @app.delete("/games/{item_id}/install/{job_id}", status_code=204)
+    async def cancel_install(item_id: str, job_id: str) -> Response:
+        provider = _gamesync_or_503()
+        await _forward(provider.cancel_install(job_id))
+        return Response(status_code=204)
+
+    @app.get("/installs")
+    async def list_installs():
+        provider = _gamesync_or_503()
+        return {"jobs": await _forward(provider.list_jobs())}
 
     @app.get("/catalogue")
     async def get_catalogue(
