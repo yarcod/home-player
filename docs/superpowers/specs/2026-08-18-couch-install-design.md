@@ -50,8 +50,11 @@ Established by direct inspection on 2026-08-17/18, not from prior notes.
   **Kingston pair** (`sdb` + `sdc`) instead.
 - **`sdc`, the second Kingston, currently holds the bare-metal Windows
   dual-boot install** (EFI `SYSTEM`, Microsoft reserved, NTFS `Windows`,
-  NTFS recovery). Rebuilding the mirror from the Kingston pair destroys it.
-  This is an open decision, not a settled prerequisite.
+  NTFS recovery), and VM 112 `win-lan-prep` passes that same disk through as
+  `sata0`. Rebuilding the mirror destroys both. **Accepted:** the Windows
+  install is reproducible from IaC, so the disk is free to take. VM 112's
+  `sata0` passthrough must be removed first, or a VM is left configured to
+  boot what has become a ZFS mirror member.
 - Four of five pools on the Proxmox node are DEGRADED. Unrelated to this
   work, tracked separately.
 
@@ -240,19 +243,20 @@ token and `legendary/` holds Epic auth. The role's existing `0777` on
 `cloud-saves` is right for saves and wrong for these: `0700`, owned by the
 worker's service user, with the VM given no access — it never reads them.
 
-**Prerequisite:** `store` must be mirrored again before config lands there,
-from the **Kingston pair** — the Intenso is rejected on performance. The
-pool is essentially empty, so the resilver is trivial, but the work is
-blocked on freeing `sdc` from the Windows dual-boot install (§3). Note the
-vdev's asize is fixed at 888 G by the original Intenso member; reclaiming
-the extra ~66 G needs `autoexpand=on` plus `zpool online -e` once both
-members are the larger disk. Tracked in a separate spec (§13).
+**Prerequisite:** `store` mirrored from the **Kingston pair** — the Intenso
+is rejected on performance and should be pulled entirely rather than left as
+a detached-but-labelled member, so nobody reattaches the slow disk later. The
+pool is essentially empty, so the resilver is trivial. Note the vdev's asize
+is fixed at 888 G by the original Intenso member; reclaiming the extra ~66 G
+needs `autoexpand=on` plus `zpool online -e` once both members are the larger
+disk. Sequenced in a separate spec (§13), which must remove VM 112's `sata0`
+passthrough before touching `sdc`.
 
-Until that lands, config sits on a non-redundant `store`. That is a knowingly
-accepted risk rather than an oversight: the payload is small and almost
-entirely recreatable — the token gets reseeded, legendary re-authenticates,
-`pga.db` regenerates, `apps.json` is derived output. Losing it costs an
-evening, not data, so it does not block the feature.
+This does not gate the feature. If config lands before the mirror does, the
+risk is knowingly accepted rather than an oversight: the payload is small and
+almost entirely recreatable — the token gets reseeded, legendary
+re-authenticates, `pga.db` regenerates, `apps.json` is derived output. Losing
+it costs an evening, not data.
 
 Snapshots are worth having regardless; cross-node replication is
 optional rather than the mechanism.
@@ -344,7 +348,7 @@ non-interactive login survives on this account; that a real install writes an
 
 | Item | Status |
 |---|---|
-| `store` re-mirrored from the Kingston pair | separate spec; itself blocked on freeing `sdc` from Windows. Does **not** block §8 — config lands on a single-disk `store` meanwhile, knowingly |
+| `store` re-mirrored from the Kingston pair | separate spec; unblocked (the Windows install on `sdc` is expendable). Does **not** gate §8 — config may land on a single-disk `store` first, knowingly |
 | install-worker LXC provisioned (terranse role) | blocks everything |
 | Steam Web API key + SteamID in 1Password | blocks §5 catalogue |
 | `steamcmd` Guard token seeded by hand | blocks §6 Steam installs |
@@ -365,10 +369,11 @@ non-interactive login survives on this account; that a real install writes an
 
 ## 13. Follow-ups, deliberately out of scope
 
-- **Mirror rebuild + prefix/save migration** — own spec. Rebuild `store` as
-  a Kingston mirror (blocked on relocating or abandoning the Windows
-  dual-boot install on `sdc`), then move Wine prefixes and emulation saves
-  onto it. Prefixes and non-Steam-Cloud saves currently live on the RAID0
+- **Mirror rebuild + prefix/save migration** — own spec. Detach VM 112's
+  `sata0` passthrough, wipe `sdc` (the Windows install is reproducible from
+  IaC), rebuild `store` as a Kingston mirror, drop the Intenso, then move
+  Wine prefixes and emulation saves onto it. Prefixes and non-Steam-Cloud
+  saves currently live on the RAID0
   stripe; `steam.yaml` documents that they are there to outlive a VM rebuild,
   and they will, but they will not outlive one NVMe failure. Relocating
   prefixes means symlinking `steamapps/compatdata` onto the mirrored dataset,
