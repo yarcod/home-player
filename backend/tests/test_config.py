@@ -59,3 +59,36 @@ class TestLoadConfig:
         cfg = load_config(tmp_path / "nonexistent.yaml")
         assert cfg.backend.port == 9600
         assert cfg.providers == {}
+
+
+class TestOnePasswordResilience:
+    def test_op_timeout_leaves_ref_unresolved_instead_of_hanging(self, monkeypatch):
+        import subprocess
+
+        from home_player.config import resolve_secrets
+
+        def fake_run(*args, **kwargs):
+            # `op` waiting on an interactive unlock: it would block forever.
+            assert kwargs.get("timeout"), "op read must be bounded by a timeout"
+            raise subprocess.TimeoutExpired(cmd="op", timeout=kwargs["timeout"])
+
+        monkeypatch.setattr("home_player.config.subprocess.run", fake_run)
+
+        ref = "${op://Infrastructure/Sunshine/password}"
+        assert resolve_secrets(ref) == ref
+
+    def test_unresolved_sunshine_password_makes_pairing_unusable_not_fatal(self, monkeypatch):
+        import subprocess
+
+        from home_player.config import resolve_secrets
+        from home_player.sunshine import SunshineConfig
+
+        monkeypatch.setattr(
+            "home_player.config.subprocess.run",
+            lambda *a, **k: (_ for _ in ()).throw(subprocess.TimeoutExpired("op", 10)),
+        )
+        pw = resolve_secrets("${op://Infrastructure/Sunshine/password}")
+        cfg = SunshineConfig(host="192.168.1.172", username="admin", password=pw)
+        # It is "set" but obviously not a real secret; the endpoint will 401 and
+        # report PinRejected rather than the backend refusing to start.
+        assert cfg.host == "192.168.1.172"

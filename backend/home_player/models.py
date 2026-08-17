@@ -10,6 +10,7 @@ class ActionType(StrEnum):
     EXEC = "exec"
     DBUS = "dbus"
     MOONLIGHT = "moonlight"
+    MOONLIGHT_PAIR = "moonlight_pair"
     DETAILS = "details"
 
 

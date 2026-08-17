@@ -63,6 +63,9 @@ mod tests {
         fn moonlight(&self, _h: &str, _a: &str, _g: Option<&str>) -> Result<(), BridgeError> {
             Ok(())
         }
+        fn moonlight_pair(&self, _h: &str, _pin: &str) -> Result<(), BridgeError> {
+            Ok(())
+        }
     }
     unsafe impl Sync for FakeLauncher {}
 

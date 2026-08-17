@@ -18,8 +18,11 @@ from typing import Literal
 from home_player.cache import RowCache
 from home_player.capabilities import parse_client_capabilities
 from home_player.config import AppConfig, load_config
+from home_player.icons import MEDIA_TYPES, find_icon
 from home_player.identity import read_caller_identity
+from home_player.models import ActionType
 from home_player.resolve import resolve_rows
+from home_player.sunshine import PinRejected, SunshinePairer, generate_pin
 
 if TYPE_CHECKING:
     from home_player.providers import ProviderRegistry
@@ -27,6 +30,10 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "home-player" / "config.yaml"
+
+# Holds strong references to fire-and-forget tasks; without this the event loop
+# is free to garbage-collect them mid-flight.
+_background_tasks: set[asyncio.Task] = set()
 MAX_PROXY_SIZE = 20 * 1024 * 1024  # 20MB
 
 
@@ -86,6 +93,7 @@ def create_app(
     config: AppConfig | None = None,
     registry: ProviderRegistry | None = None,
     proxy_client: httpx.AsyncClient | None = None,
+    icon_dirs: list[Path] | None = None,
 ) -> FastAPI:
     _cache = cache or RowCache()
     _config = config or AppConfig()
@@ -166,6 +174,47 @@ def create_app(
     @app.get("/whoami")
     async def whoami(x_ipid_identity: str | None = Header(default=None)):
         return {"identity": read_caller_identity(x_ipid_identity)}
+
+    @app.post("/gaming/pair")
+    async def pair_moonlight(device_name: str = "home-player"):
+        """Pair this device with Sunshine without anyone typing a PIN.
+
+        Returns immediately with a moonlight_pair action for the client to run.
+        The client's `moonlight pair --pin` opens the pair request; meanwhile a
+        background task feeds the same PIN to Sunshine's API, which is the half a
+        human would otherwise do by hand in the web UI. Submission retries, so it
+        does not matter that we answer before the client has even started.
+        """
+        sunshine = _config.sunshine
+        if sunshine is None or not sunshine.is_usable():
+            raise HTTPException(
+                status_code=503,
+                detail="Sunshine is not configured (need sunshine.host/username/password)",
+            )
+
+        pin = generate_pin()
+        pairer = SunshinePairer(sunshine)
+
+        async def _submit():
+            try:
+                await pairer.submit_pin(pin, device_name)
+            except PinRejected as exc:
+                logger.error("Sunshine pairing failed: %s", exc)
+            except Exception:
+                logger.exception("Sunshine pairing raised unexpectedly")
+
+        task = asyncio.create_task(_submit())
+        _background_tasks.add(task)
+        task.add_done_callback(_background_tasks.discard)
+
+        return {
+            "status": "pairing",
+            "host": sunshine.host,
+            "action": {
+                "type": ActionType.MOONLIGHT_PAIR.value,
+                "value": f"{sunshine.host}\t{pin}",
+            },
+        }
 
     _ITEM_EXCLUDE = {"items": {"__all__": {"actions"}}}
 
@@ -250,6 +299,17 @@ def create_app(
                 await ws.receive_text()
         except WebSocketDisconnect:
             _ws_manager.disconnect(ws)
+
+    @app.get("/icon/{name}")
+    async def icon(name: str):
+        path = find_icon(name, icon_dirs)
+        if path is None:
+            raise HTTPException(status_code=404, detail="Icon not found")
+        return Response(
+            content=path.read_bytes(),
+            media_type=MEDIA_TYPES[path.suffix.lower()],
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
 
     @app.get("/proxy/{provider_id}/{path:path}")
     async def proxy_image(provider_id: str, path: str):

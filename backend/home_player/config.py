@@ -8,9 +8,21 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, Field
 
+from home_player.sunshine import SunshineConfig
+
 logger = logging.getLogger(__name__)
 
 _OP_PATTERN = re.compile(r"\$\{(op://[^}]+)\}")
+
+
+# `op read` blocks indefinitely when the CLI wants an interactive unlock, which
+# on a headless TV means the backend never finishes starting. Bound it: a secret
+# we cannot fetch is a degraded feature, never a hung boot.
+#
+# Generous enough that a desktop-integration approval prompt can be answered, but
+# note that flow cannot work unattended — a headless deployment wants
+# OP_SERVICE_ACCOUNT_TOKEN, which resolves without prompting.
+_OP_TIMEOUT_SECONDS = 30
 
 
 def _op_read(ref: str) -> str:
@@ -19,12 +31,17 @@ def _op_read(ref: str) -> str:
         capture_output=True,
         text=True,
         check=True,
+        timeout=_OP_TIMEOUT_SECONDS,
     )
     return result.stdout
 
 
 def resolve_secrets(value: str) -> str:
-    """Replace ${op://...} references with 1Password CLI values."""
+    """Replace ${op://...} references with 1Password CLI values.
+
+    An unresolvable reference is left verbatim so the consuming config simply
+    reads as unusable, rather than taking the whole backend down with it.
+    """
     if "${op://" not in value:
         return value
 
@@ -32,6 +49,14 @@ def resolve_secrets(value: str) -> str:
         ref = match.group(1)
         try:
             return _op_read(ref)
+        except subprocess.TimeoutExpired:
+            logger.warning(
+                "1Password ref %s timed out after %ds (is `op` waiting for an "
+                "interactive unlock?) — leaving it unresolved",
+                ref,
+                _OP_TIMEOUT_SECONDS,
+            )
+            return match.group(0)
         except (FileNotFoundError, subprocess.CalledProcessError) as e:
             logger.warning("Could not resolve 1Password ref %s: %s", ref, e)
             return match.group(0)
@@ -79,6 +104,9 @@ class AppConfig(BaseModel):
     backend: BackendConfig = Field(default_factory=BackendConfig)
     providers: dict[str, dict] = Field(default_factory=dict)
     rows: RowsConfig = Field(default_factory=RowsConfig)
+    # Optional: enables /gaming/pair. Absent means Moonlight clients must be
+    # paired by hand through Sunshine's web UI.
+    sunshine: SunshineConfig | None = None
 
 
 def load_config(path: Path) -> AppConfig:
