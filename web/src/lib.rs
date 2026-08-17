@@ -24,7 +24,7 @@ use crate::config::backend_base_url;
 use crate::dispatch::{dispatch, DispatchOutcome};
 use crate::hero::select_hero;
 use crate::launch_flow::{classify_launch_msg, launch_input_action, LaunchInputAction, LaunchMsgAction};
-use crate::model::{Action, ActionType, Item, ItemType, LaunchSession, Row};
+use crate::model::{Action, ActionType, InstallJob, InstallJobMsg, Item, ItemType, LaunchSession, Row};
 use crate::nav::{move_focus, Direction, Focus, Grid};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -185,6 +185,11 @@ pub fn App() -> impl IntoView {
     // The owned-catalogue screen. Kept out of the row so the homescreen
     // never carries hundreds of titles.
     let browsing = create_rw_signal(false);
+    // Install jobs seen over the WS, keyed by item id. This is the only place
+    // terminal states live: GET /games carries running jobs only, so without
+    // this a failed install would silently restore the Install button with no
+    // explanation of why the game never arrived.
+    let installs = create_rw_signal(std::collections::HashMap::<String, InstallJob>::new());
     // The item id of the launch the user currently has open, shared by every
     // launch entry point, the WS handler, and cancel. Only messages for this
     // item are ever applied (see `classify_launch_msg`) — this is what stops
@@ -243,6 +248,10 @@ pub fn App() -> impl IntoView {
                     }
                 }
             }
+        }, move |msg: InstallJobMsg| {
+            installs.update(|m| {
+                m.insert(msg.item_id.clone(), msg.job.clone());
+            });
         });
     }
 
@@ -389,6 +398,13 @@ pub fn App() -> impl IntoView {
                 }
             })}
             {move || overlay.get().map(|item| {
+                // A job that has finished exists only in the WS-fed map, so
+                // graft it on before rendering — otherwise a failed install
+                // just silently restores the Install button.
+                let item = match installs.get().get(&item.id) {
+                    Some(job) => item.with_install_job(job),
+                    None => item,
+                };
                 let base = base.clone();
                 let base_for_play = base.clone();
                 let base_for_install = base.clone();

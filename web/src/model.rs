@@ -1,4 +1,4 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -108,7 +108,7 @@ pub struct LaunchSession {
 /// One install job as game-sync reports it. Only the identity and state are
 /// guaranteed; everything else is absent until the installer says otherwise,
 /// and `percent` stays None when progress output could not be parsed.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct InstallJob {
     pub job_id: String,
     pub game_id: String,
@@ -167,6 +167,22 @@ impl Item {
     /// Whether to offer an Install action. A job already in flight disqualifies
     /// the game, so pressing Install twice cannot queue a duplicate.
     pub fn is_installable(&self) -> bool {
-        self.install_state() == Some("not_installed") && self.install_job().is_none()
+        self.install_state() == Some("not_installed")
+            && self.install_job().map(|j| j.is_running()) != Some(true)
+    }
+
+    /// A copy of this item carrying `job` as its install state.
+    ///
+    /// `GET /games` only reports jobs that are still running, so a terminal
+    /// one reaches the client over the WebSocket instead. Grafting it on here
+    /// keeps every component reading install state from one place.
+    pub fn with_install_job(&self, job: &InstallJob) -> Item {
+        let mut next = self.clone();
+        if let Some(map) = next.metadata.as_object_mut() {
+            if let Ok(value) = serde_json::to_value(job) {
+                map.insert("install".to_string(), value);
+            }
+        }
+        next
     }
 }

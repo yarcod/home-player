@@ -1,6 +1,6 @@
 use crate::api::fetch_rows;
 use crate::config::Capability;
-use crate::model::{LaunchSession, Row, RowsUpdated};
+use crate::model::{InstallJobMsg, LaunchSession, Row, RowsUpdated};
 use futures::StreamExt;
 use gloo_net::websocket::{futures::WebSocket, Message};
 use gloo_timers::future::TimeoutFuture;
@@ -35,14 +35,25 @@ pub fn parse_launch_session(text: &str) -> Option<LaunchSession> {
     (msg.msg_type == "launch_session").then_some(msg)
 }
 
+pub fn parse_install_job(text: &str) -> Option<InstallJobMsg> {
+    let msg: InstallJobMsg = serde_json::from_str(text).ok()?;
+    (msg.msg_type == "install_job").then_some(msg)
+}
+
 /// Open the WS; on each `rows_updated` signal, RE-FETCH `GET /rows` with this client's
 /// capability header (spec R6) and hand the fresh rows to `on_rows`. `launch_session`
 /// messages are handed to `on_launch` instead of triggering a refetch. On failure or
 /// close, fall back to polling every 15s.
-pub fn spawn_live_updates<F, L>(base: String, caps: Vec<Capability>, on_rows: F, on_launch: L)
-where
+pub fn spawn_live_updates<F, L, I>(
+    base: String,
+    caps: Vec<Capability>,
+    on_rows: F,
+    on_launch: L,
+    on_install: I,
+) where
     F: Fn(Vec<Row>) + Clone + 'static,
     L: Fn(LaunchSession) + 'static,
+    I: Fn(InstallJobMsg) + 'static,
 {
     spawn_local(async move {
         match WebSocket::open(&ws_url(&base)) {
@@ -51,6 +62,14 @@ where
                     if let Message::Text(text) = msg {
                         if let Some(launch) = parse_launch_session(&text) {
                             on_launch(launch);
+                            continue;
+                        }
+                        // Terminal install states arrive here and nowhere else:
+                        // GET /games only carries jobs that are still running,
+                        // so without this a failed install would silently
+                        // restore the Install button with no explanation.
+                        if let Some(job) = parse_install_job(&text) {
+                            on_install(job);
                             continue;
                         }
                         if is_refetch_signal(&text) {

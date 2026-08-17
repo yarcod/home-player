@@ -169,3 +169,39 @@ fn install_job_message_deserializes_from_the_websocket_shape() {
     assert_eq!(msg.item_id, "gamesync:steam-400");
     assert_eq!(msg.job.state, "downloading");
 }
+
+#[wasm_bindgen_test]
+fn with_install_job_grafts_a_terminal_job_onto_an_item() {
+    // GET /games reports running jobs only, so a failure reaches the client
+    // over the WebSocket and has to be merged in before rendering.
+    let item = item_json(r#"{"state":"not_installed","source":"steam"}"#);
+    assert!(item.install_job().is_none());
+
+    let raw = r#"{"job_id":"j1","game_id":"steam-400","state":"failed",
+                  "reason":"Steam login expired"}"#;
+    let job: home_player_web::model::InstallJob = serde_json::from_str(raw).unwrap();
+    let merged = item.with_install_job(&job);
+
+    let got = merged.install_job().expect("job");
+    assert_eq!(got.state, "failed");
+    assert_eq!(got.reason.as_deref(), Some("Steam login expired"));
+    // Existing metadata survives the graft.
+    assert_eq!(merged.source(), Some("steam"));
+}
+
+#[wasm_bindgen_test]
+fn a_terminal_job_leaves_the_game_installable_again() {
+    // A failed install must not permanently disable the Install button.
+    let raw = r#"{"job_id":"j1","game_id":"g","state":"failed"}"#;
+    let job: home_player_web::model::InstallJob = serde_json::from_str(raw).unwrap();
+    let item = item_json(r#"{"state":"not_installed"}"#).with_install_job(&job);
+    assert!(item.is_installable());
+}
+
+#[wasm_bindgen_test]
+fn a_running_job_still_blocks_a_second_install() {
+    let raw = r#"{"job_id":"j1","game_id":"g","state":"downloading"}"#;
+    let job: home_player_web::model::InstallJob = serde_json::from_str(raw).unwrap();
+    let item = item_json(r#"{"state":"not_installed"}"#).with_install_job(&job);
+    assert!(!item.is_installable());
+}
