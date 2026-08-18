@@ -242,6 +242,40 @@ pub fn cancel_install_url(base: &str, item_id: &str, job_id: &str) -> String {
     )
 }
 
+pub fn requests_url(base: &str, media: &str, limit: usize, offset: usize) -> String {
+    format!(
+        "{}/requests?media={}&limit={}&offset={}",
+        base.trim_end_matches('/'),
+        encode_query(media),
+        limit,
+        offset
+    )
+}
+
+/// Requested-but-unapproved titles, held back from the upcoming row.
+/// Shares `Catalogue`'s shape so the browse grid can render either.
+pub async fn fetch_requests(
+    base: &str,
+    caps: &[Capability],
+    media: &str,
+    limit: usize,
+    offset: usize,
+) -> Result<Catalogue, String> {
+    let (name, value) = build_request_headers(caps);
+    let url = requests_url(base, media, limit, offset);
+    let resp = Request::get(&url)
+        .header(name, &value)
+        .send()
+        .await
+        .map_err(|e| format!("fetch /requests failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("/requests returned {}", resp.status()));
+    }
+    resp.json::<Catalogue>()
+        .await
+        .map_err(|e| format!("decode /requests: {e}"))
+}
+
 pub async fn fetch_catalogue(
     base: &str,
     caps: &[Capability],
@@ -294,6 +328,22 @@ pub async fn cancel_install(base: &str, item_id: &str, job_id: &str) -> Result<(
         .send()
         .await
         .map_err(|e| format!("DELETE {url} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("{url} returned {}", resp.status()));
+    }
+    Ok(())
+}
+
+/// Ask the backend to re-poll its providers now.
+///
+/// The backend debounces, so calling this from several triggers at once is
+/// cheap and needs no coordination on this side.
+pub async fn refresh(base: &str) -> Result<(), String> {
+    let url = format!("{}/refresh", base.trim_end_matches('/'));
+    let resp = Request::post(&url)
+        .send()
+        .await
+        .map_err(|e| format!("POST {url} failed: {e}"))?;
     if !resp.ok() {
         return Err(format!("{url} returned {}", resp.status()));
     }

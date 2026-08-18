@@ -54,7 +54,25 @@ fn install_view(item: &Item) -> Option<impl IntoView> {
     })
 }
 
+/// Badge for a requested or incoming title.
+///
+/// Takes precedence over the calendar's date badge: "Now available" or
+/// "Downloading" is what you want to know, and the release date is only
+/// interesting while nothing more definite is true.
+pub fn request_badge(item: &Item) -> Option<&'static str> {
+    match item.metadata.get("request_state")?.as_str()? {
+        "requested" => Some("Requested"),
+        "approved" => Some("Approved"),
+        "downloading" => Some("Downloading"),
+        "available" => Some("Now available"),
+        _ => None,
+    }
+}
+
 fn badge_text(item: &Item) -> Option<String> {
+    if let Some(badge) = request_badge(item) {
+        return Some(badge.to_string());
+    }
     if item.item_type == ItemType::Upcoming {
         let status = item.metadata.get("status").and_then(|v| v.as_str());
         let air = item.metadata.get("air_date").and_then(|v| v.as_str());
@@ -189,6 +207,23 @@ pub fn Card(
 ) -> impl IntoView {
     if item.is_browse_entry() {
         return view! { <BrowseEntryCard focused on_click on_hover /> }.into_view();
+    }
+    if item.is_requests_overflow() {
+        let subtitle = item.subtitle.clone().unwrap_or_default();
+        return view! {
+            <div class="card poster requests-card" class:focused=move || focused.get()
+                 data-testid="requests-overflow"
+                 on:mouseenter=move |ev: web_sys::MouseEvent| {
+                     crate::scroll::note_pointer_focus(ev.client_x());
+                     on_hover.call(())
+                 }
+                 on:click=move |_| on_click.call(())>
+                <div class="card-caption">
+                    <span class="card-title">"Requests"</span>
+                    <span class="card-subtitle">{subtitle}</span>
+                </div>
+            </div>
+        }.into_view();
     }
     match style {
         CardStyle::Landscape => view! { <LandscapeCard item base focused on_click on_hover /> }.into_view(),

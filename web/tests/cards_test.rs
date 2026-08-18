@@ -1,5 +1,5 @@
 use home_player_web::components::cards::{
-    card_image_src, install_progress, LandscapeCard, LandscapeInsetCard,
+    card_image_src, install_progress, request_badge, LandscapeCard, LandscapeInsetCard,
 };
 use home_player_web::model::{Action, ActionType, CardStyle, Item, ItemType};
 use leptos::*;
@@ -344,4 +344,58 @@ fn focus_class_follows_the_signal_without_remounting() {
     assert!(after.class_name().contains("focused"));
     assert!(card.is_same_node(Some(&after)), "card must not be remounted");
     container.remove();
+}
+
+// --- request badges ---------------------------------------------------------
+
+fn upcoming_with(state: Option<&str>, extra: &str) -> Item {
+    let meta = match state {
+        Some(s) => format!(r#"{{"request_state":"{s}"{extra}}}"#),
+        None => format!(r#"{{{}}}"#, extra.trim_start_matches(',')),
+    };
+    Item {
+        item_type: ItemType::Upcoming,
+        metadata: serde_json::from_str(&meta).unwrap(),
+        ..item()
+    }
+}
+
+#[wasm_bindgen_test]
+fn each_request_state_has_its_own_badge() {
+    assert_eq!(request_badge(&upcoming_with(Some("requested"), "")), Some("Requested"));
+    assert_eq!(request_badge(&upcoming_with(Some("approved"), "")), Some("Approved"));
+    assert_eq!(request_badge(&upcoming_with(Some("downloading"), "")), Some("Downloading"));
+    assert_eq!(request_badge(&upcoming_with(Some("available"), "")), Some("Now available"));
+}
+
+#[wasm_bindgen_test]
+fn arrived_reads_differently_from_merely_approved() {
+    // The whole point of the row: you can tell what you can watch now.
+    assert_ne!(
+        request_badge(&upcoming_with(Some("available"), "")),
+        request_badge(&upcoming_with(Some("approved"), ""))
+    );
+}
+
+#[wasm_bindgen_test]
+fn an_item_with_no_request_state_has_no_request_badge() {
+    assert_eq!(request_badge(&upcoming_with(None, r#""status":"pending""#)), None);
+}
+
+#[wasm_bindgen_test]
+fn an_unknown_state_yields_no_badge_rather_than_a_wrong_one() {
+    assert_eq!(request_badge(&upcoming_with(Some("teleporting"), "")), None);
+}
+
+#[wasm_bindgen_test]
+fn the_request_badge_wins_over_the_calendar_date() {
+    // "Now available" beats a release date that has already passed.
+    let item = upcoming_with(Some("available"), r#","air_date":"2026-06-24""#);
+    mount_to_body(move || {
+        view! { <LandscapeCard item base="".to_string() focused=Signal::derive(|| false)
+                               on_click=Callback::new(|_| {})
+                               on_hover=Callback::new(|_| {}) /> }
+    });
+    let badge = leptos::document().query_selector(".badge").unwrap().expect("badge");
+    assert_eq!(badge.text_content().unwrap(), "Now available");
 }

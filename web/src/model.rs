@@ -114,6 +114,10 @@ pub struct LaunchSession {
 /// no coordinate to land on.
 pub const BROWSE_ITEM_ID: &str = "browse:library";
 
+/// Prefix of the sentinel that opens the requests overflow. The backend
+/// appends `:{row_id}` so movies and series each get their own.
+pub const REQUESTS_OVERFLOW_PREFIX: &str = "requests:overflow";
+
 impl Item {
     pub fn browse_entry() -> Item {
         Item {
@@ -135,6 +139,18 @@ impl Item {
 
     pub fn is_browse_entry(&self) -> bool {
         self.id == BROWSE_ITEM_ID
+    }
+
+    pub fn is_requests_overflow(&self) -> bool {
+        self.id.starts_with(REQUESTS_OVERFLOW_PREFIX)
+    }
+
+    /// Which media the overflow covers, from the row it was appended to.
+    pub fn overflow_media(&self) -> &str {
+        match self.metadata.get("row_id").and_then(|v| v.as_str()) {
+            Some("upcoming-episodes") => "series",
+            _ => "movie",
+        }
     }
 }
 

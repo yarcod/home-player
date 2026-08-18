@@ -174,3 +174,6 @@ body { background: var(--bg); color: var(--text); font-family: system-ui, sans-s
                overflow-wrap: anywhere; }
 .boot-hint { color: var(--text-dim); }
 .boot-hint code { background: rgba(255,255,255,.12); padding: .1rem .35rem; border-radius: 4px; }
+
+.requests-card { display: flex; align-items: flex-end;
+                 background: linear-gradient(135deg, rgba(243,156,18,.30), rgba(0,0,0,.6)); }

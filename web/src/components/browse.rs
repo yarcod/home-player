@@ -92,7 +92,16 @@ pub fn BrowseScreen(
     focus: RwSignal<Focus>,
     on_close: Callback<()>,
     on_activate: Callback<Item>,
+    /// `None` browses the owned catalogue; `Some(media)` shows the requests
+    /// held back from that row. Same grid, chips and rail either way — a
+    /// second screen would mean a second set of navigation to keep in step.
+    ///
+    /// Not a leptos `optional` prop: that generates a setter taking the inner
+    /// type, so an Option cannot be threaded through it.
+    requests_media: Option<String>,
 ) -> impl IntoView {
+    let is_requests = requests_media.is_some();
+    let heading = if is_requests { "Requests" } else { "Your library" };
     let source = create_rw_signal(String::new());
     let error = create_rw_signal(None::<String>);
     let loading = create_rw_signal(false);
@@ -110,9 +119,14 @@ pub fn BrowseScreen(
             let caps = caps.clone();
             let src = source.get_untracked();
             let offset = if reset { 0 } else { items.get_untracked().len() };
+            let media = requests_media.clone();
             spawn_local(async move {
                 let filter = if src.is_empty() { None } else { Some(src.as_str()) };
-                match api::fetch_catalogue(&base, &caps, filter, None, PAGE, offset).await {
+                let fetched = match &media {
+                    Some(m) => api::fetch_requests(&base, &caps, m, PAGE, offset).await,
+                    None => api::fetch_catalogue(&base, &caps, filter, None, PAGE, offset).await,
+                };
+                match fetched {
                     Ok(page) => {
                         total.set(page.total);
                         if reset {
@@ -161,7 +175,7 @@ pub fn BrowseScreen(
     view! {
         <div class="browse-screen" data-testid="browse-screen">
             <div class="browse-header">
-                <h1 class="browse-title">"Your library"</h1>
+                <h1 class="browse-title">{heading}</h1>
                 <span class="browse-count">
                     {move || format!("{} of {}", items.get().len(), total.get())}
                 </span>
@@ -169,7 +183,8 @@ pub fn BrowseScreen(
                         on:click=move |_| on_close.call(())>"Close"</button>
             </div>
 
-            <div class="browse-chips" data-testid="browse-chips">
+            <div class="browse-chips" data-testid="browse-chips"
+                 style=move || if is_requests { "display:none" } else { "" }>
                 {SOURCES.iter().map(|(value, label)| {
                     let value = value.to_string();
                     let for_class = value.clone();

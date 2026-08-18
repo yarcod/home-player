@@ -5,6 +5,7 @@ pub mod bridge;
 pub mod components;
 pub mod config;
 pub mod dispatch;
+pub mod freshness;
 pub mod hero;
 pub mod history;
 pub mod input;
@@ -134,10 +135,17 @@ fn activate_item(
     playing: RwSignal<Option<String>>,
     overlay: RwSignal<Option<Item>>,
     browsing: RwSignal<bool>,
+    requests_media: RwSignal<Option<String>>,
 ) {
     // Handled here rather than in the Select branch so a mouse click on the
     // card does the same thing as the remote.
     if item.is_browse_entry() {
+        requests_media.set(None);
+        browsing.set(true);
+        return;
+    }
+    if item.is_requests_overflow() {
+        requests_media.set(Some(item.overflow_media().to_string()));
         browsing.set(true);
         return;
     }
@@ -218,6 +226,8 @@ pub fn App() -> impl IntoView {
     let browse_items = create_rw_signal(Vec::<Item>::new());
     let browse_total = create_rw_signal(0usize);
     let browse_focus = create_rw_signal(Focus { row: 0, col: 0, on_hero: false });
+    // Which media the requests overflow is showing, when it is open.
+    let requests_media = create_rw_signal(None::<String>);
     // Why the backend gave us nothing. Without this an unreachable backend
     // renders as an entirely black screen — indistinguishable from a crash,
     // and the first thing anyone does is go looking for a bug in the UI.
@@ -341,14 +351,24 @@ pub fn App() -> impl IntoView {
         }
     });
 
+    // Freshness: bring the rows up to date when attention returns.
+    freshness::install_freshness(base.clone());
+    let idle = freshness::IdleTracker::new();
+
     // Input handling.
     {
         let base_for_input = base.clone();
+        let idle_for_input = idle.clone();
         let active_launch_for_input = active_launch.clone();
         input::register_input(move |dir| {
             // A key press should always bring the focused card to you; only a
             // hover is position-sensitive (see scroll::should_scroll_for_focus).
             scroll::note_key_focus();
+            // Interacting after a long quiet spell means attention has come
+            // back to the device; an active session never triggers this.
+            if idle_for_input.note_input() {
+                freshness::refresh_after_idle(&base_for_input);
+            }
             // The launch overlay owns input exclusively while visible: its
             // buttons are otherwise unreachable on a remote/gamepad-only TV,
             // and focus must not move under the opaque overlay. Checked first,
@@ -435,6 +455,7 @@ pub fn App() -> impl IntoView {
                             playing,
                             overlay,
                             browsing,
+                            requests_media,
                         );
                     }
                 }
@@ -538,6 +559,7 @@ pub fn App() -> impl IntoView {
                                     playing,
                                     overlay,
                                     browsing,
+                                    requests_media,
                                 );
                             }
                         });
@@ -554,6 +576,7 @@ pub fn App() -> impl IntoView {
                 let caps = caps_for_browse.clone();
                 view! {
                     <BrowseScreen base caps
+                        requests_media=requests_media.get()
                         items=browse_items total=browse_total focus=browse_focus
                         on_close=Callback::new(move |_| browsing.set(false))
                         on_activate=Callback::new(move |item: Item| overlay.set(Some(item))) />

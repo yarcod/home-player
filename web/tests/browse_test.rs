@@ -231,3 +231,63 @@ fn an_empty_games_row_is_just_the_entry() {
     let only = Focus { row: 0, col: 0, on_hero: false };
     assert!(focused_item(&rows, only).unwrap().is_browse_entry());
 }
+
+// --- the requests overflow sentinel -----------------------------------------
+
+fn overflow_item(row_id: &str) -> Item {
+    let raw = format!(
+        r#"{{"id":"requests:overflow:{row_id}","title":"Requests","type":"upcoming",
+            "metadata":{{"count":3,"row_id":"{row_id}"}},
+            "action":{{"type":"details","value":"x"}}}}"#
+    );
+    serde_json::from_str(&raw).expect("item parses")
+}
+
+#[wasm_bindgen_test]
+fn the_overflow_sentinel_is_recognised() {
+    assert!(overflow_item("upcoming-movies").is_requests_overflow());
+    assert!(!game("Portal").is_requests_overflow());
+}
+
+#[wasm_bindgen_test]
+fn the_browse_entry_is_not_the_requests_overflow() {
+    // Two sentinels, two destinations; confusing them would open the wrong one.
+    assert!(!Item::browse_entry().is_requests_overflow());
+    assert!(!overflow_item("upcoming-movies").is_browse_entry());
+}
+
+#[wasm_bindgen_test]
+fn the_sentinel_knows_which_media_it_covers() {
+    assert_eq!(overflow_item("upcoming-movies").overflow_media(), "movie");
+    assert_eq!(overflow_item("upcoming-episodes").overflow_media(), "series");
+}
+
+#[wasm_bindgen_test]
+fn an_overflow_without_a_row_id_defaults_to_movies() {
+    let raw = r#"{"id":"requests:overflow","title":"Requests","type":"upcoming",
+                  "metadata":{},"action":{"type":"details","value":"x"}}"#;
+    let item: Item = serde_json::from_str(raw).unwrap();
+    assert_eq!(item.overflow_media(), "movie");
+}
+
+#[wasm_bindgen_test]
+fn the_sentinel_is_navigable_like_any_other_card() {
+    // The bug that made "Browse library" unreachable: a sentinel rendered as
+    // decoration has no grid coordinate to land on.
+    let mut rows = vec![row("upcoming-movies", 2)];
+    rows[0].items.push(overflow_item("upcoming-movies"));
+    let grid = focus_grid(&rows);
+    assert_eq!(grid.rows(), vec![3]);
+
+    let last = Focus { row: 0, col: 2, on_hero: false };
+    assert!(focused_item(&rows, last).unwrap().is_requests_overflow());
+}
+
+#[wasm_bindgen_test]
+fn requests_url_carries_media_and_paging() {
+    let url = home_player_web::api::requests_url("http://x:9600/", "series", 20, 40);
+    assert!(url.starts_with("http://x:9600/requests?"));
+    assert!(url.contains("media=series"));
+    assert!(url.contains("limit=20"));
+    assert!(url.contains("offset=40"));
+}
