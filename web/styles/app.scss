@@ -130,8 +130,18 @@ body { background: var(--bg); color: var(--text); font-family: system-ui, sans-s
 .browse-chip.active { background: var(--accent); color: #000; }
 .browse-error { color: #f39c12; }
 .browse-body { display: flex; gap: 1rem; flex: 1; min-height: 0; }
-.browse-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 1rem;
-               overflow-y: auto; flex: 1; align-content: start; scrollbar-width: none; }
+// The gap has to clear the focus transform, not just look right at rest:
+// .card.focused scales 1.1, so each card bleeds 5% of its width per side and a
+// 1rem gap let the focused card sit on top of its neighbour. The padding does
+// the same job at the container edges — overflow-y:auto makes overflow-x
+// compute to auto as well, so without it the first and last columns get
+// clipped mid-scale instead of growing outward.
+// The negative left margin cancels the padding visually, so a card at rest
+// still lines up with the heading above it — the padding exists only to give
+// the scaled card somewhere to grow.
+.browse-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 1.75rem;
+               padding: 1rem 1.25rem; margin-left: -1.25rem; overflow-y: auto;
+               flex: 1; align-content: start; scrollbar-width: none; }
 .browse-grid::-webkit-scrollbar { display: none; }
 .browse-grid .card.poster { width: 100%; }
 .browse-rail { display: flex; flex-direction: column; gap: .1rem; overflow-y: auto;
