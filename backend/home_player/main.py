@@ -27,6 +27,7 @@ from home_player.launch import LaunchManager
 from home_player.models import ActionType
 from home_player.resolve import resolve_item, resolve_rows
 from home_player.sunshine import PinRejected, SunshinePairer, generate_pin
+from home_player.upcoming import compose_upcoming, requested_only
 
 if TYPE_CHECKING:
     from home_player.providers import ProviderRegistry
@@ -95,6 +96,23 @@ def _upstream_detail(response: httpx.Response) -> str:
     except ValueError:
         return response.text or "install request failed"
     return body.get("detail") or "install request failed"
+
+
+async def refresh_watched(provider, app, interval: float = 900.0) -> None:
+    """Keep `app.state.watched_ids` current, off the request path.
+
+    /rows must never wait on Jellyfin to decide what has already been
+    watched, so this runs on its own loop and the endpoint reads whatever
+    was last seen.
+    """
+    while True:
+        try:
+            app.state.watched_ids = await provider.watched_ids()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("watched refresh failed")
+        await asyncio.sleep(interval)
 
 
 async def poll_provider(provider, cache: RowCache, on_update=None) -> None:
@@ -175,6 +193,10 @@ def create_app(
                 )
                 _poll_tasks.append(task)
 
+            jellyfin = registry.get("jellyfin")
+            if jellyfin is not None and hasattr(jellyfin, "watched_ids"):
+                _poll_tasks.append(asyncio.create_task(refresh_watched(jellyfin, app)))
+
         if gpu_client is not None:
             _poll_tasks.append(asyncio.create_task(gpu_client.watch_events()))
 
@@ -221,6 +243,9 @@ def create_app(
     app.state.broadcast_rows = broadcast_rows
     app.state.gpu_profiles = _gpu_profiles
     app.state.launch_manager = _launch_manager
+    # Refreshed by the Jellyfin poll loop; /rows must not wait on a
+    # network call to decide what has already been watched.
+    app.state.watched_ids = set()
 
     @app.get("/health")
     async def health():
@@ -331,6 +356,7 @@ def create_app(
     async def get_rows(x_client_capabilities: str | None = Header(default=None)):
         caps = parse_client_capabilities(x_client_capabilities)
         rows = _cache.get_all(order=_config.rows.order, hide_empty=True)
+        rows = compose_upcoming(rows, getattr(app.state, "watched_ids", set()))
         resolved = resolve_rows(rows, caps)
         return [row.model_dump(exclude=_ITEM_EXCLUDE) for row in resolved]
 
@@ -380,6 +406,29 @@ def create_app(
         provider = _gamesync_or_503()
         return {"jobs": await _forward(provider.list_jobs())}
 
+    @app.get("/requests")
+    async def get_requests(
+        media: str = "movie",
+        limit: int = Query(default=60, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+        x_client_capabilities: str | None = Header(default=None),
+    ):
+        """Requested-but-unapproved titles, held back from the upcoming row.
+
+        Recomputed from the raw rows rather than stashed during composition,
+        so the row and this view can never disagree about what was held back.
+        """
+        row_id = "upcoming-movies" if media == "movie" else "upcoming-episodes"
+        rows = _cache.get_all(order=_config.rows.order, hide_empty=True)
+        items = requested_only(rows, row_id)
+
+        caps = parse_client_capabilities(x_client_capabilities)
+        page = [resolve_item(i, caps) for i in items[offset:offset + limit]]
+        return {
+            "total": len(items),
+            "items": [i.model_dump(exclude={"actions"}) for i in page if i is not None],
+        }
+
     @app.get("/catalogue")
     async def get_catalogue(
         source: str | None = None,
@@ -422,7 +471,10 @@ def create_app(
         row = _cache.get(row_id)
         if row is None:
             raise HTTPException(status_code=404, detail="Row not found")
-        resolved = resolve_rows([row], caps)
+        composed = compose_upcoming([row], getattr(app.state, "watched_ids", set()))
+        if not composed:
+            raise HTTPException(status_code=404, detail="Row not found")
+        resolved = resolve_rows(composed, caps)
         if not resolved:
             raise HTTPException(status_code=404, detail="Row not found")
         return resolved[0].model_dump(exclude=_ITEM_EXCLUDE)
