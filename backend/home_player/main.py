@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import httpx
-from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
@@ -22,9 +22,10 @@ from home_player.gpu_manager import GpuManagerClient
 from home_player.gpu_profiles import GpuProfileStore
 from home_player.icons import MEDIA_TYPES, find_icon
 from home_player.identity import read_caller_identity
+from home_player.installs import InstallRelay
 from home_player.launch import LaunchManager
 from home_player.models import ActionType
-from home_player.resolve import resolve_rows
+from home_player.resolve import resolve_item, resolve_rows
 from home_player.sunshine import PinRejected, SunshinePairer, generate_pin
 
 if TYPE_CHECKING:
@@ -81,6 +82,19 @@ class ConnectionManager:
                     self._connections.remove(ws)
                 except ValueError:
                     pass
+
+
+def _upstream_detail(response: httpx.Response) -> str:
+    """Prefer game-sync's own explanation over a generic one.
+
+    Its failures are the ones worth showing — "Steam login expired, reseed the
+    token" is actionable in a way that "409 Conflict" is not.
+    """
+    try:
+        body = response.json()
+    except ValueError:
+        return response.text or "install request failed"
+    return body.get("detail") or "install request failed"
 
 
 async def poll_provider(provider, cache: RowCache, on_update=None) -> None:
@@ -163,6 +177,13 @@ def create_app(
 
         if gpu_client is not None:
             _poll_tasks.append(asyncio.create_task(gpu_client.watch_events()))
+
+        # Relay install progress only when there is a game-sync to ask.
+        gamesync = registry.get("gamesync") if registry else None
+        if gamesync is not None and hasattr(gamesync, "list_jobs"):
+            _poll_tasks.append(
+                asyncio.create_task(InstallRelay(gamesync, _ws_manager.broadcast).run())
+            )
 
         yield
 
@@ -312,6 +333,88 @@ def create_app(
         rows = _cache.get_all(order=_config.rows.order, hide_empty=True)
         resolved = resolve_rows(rows, caps)
         return [row.model_dump(exclude=_ITEM_EXCLUDE) for row in resolved]
+
+    def _gamesync_or_503():
+        provider = registry.get("gamesync") if registry else None
+        if provider is None or not hasattr(provider, "start_install"):
+            raise HTTPException(status_code=503, detail="game-sync is not configured")
+        return provider
+
+    async def _forward(coro):
+        """Run a game-sync call, mapping transport and status failures.
+
+        Upstream status codes are forwarded rather than reinterpreted so the
+        UI sees one vocabulary. A transport error means the install worker is
+        asleep or unreachable, which is an expected condition rather than a
+        bug, so it becomes 503 instead of a 500.
+        """
+        try:
+            return await coro
+        except httpx.HTTPStatusError as exc:
+            raise HTTPException(
+                status_code=exc.response.status_code,
+                detail=_upstream_detail(exc.response),
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=503, detail=f"install worker unreachable: {exc}"
+            ) from exc
+
+    @app.post("/games/{item_id}/install", status_code=202)
+    async def start_install(item_id: str):
+        if not item_id.startswith("gamesync:"):
+            raise HTTPException(status_code=404, detail="not an installable game")
+        provider = _gamesync_or_503()
+        # game-sync knows nothing about the `gamesync:` prefix; strip it here,
+        # at the one boundary that owns the item-id concept.
+        return await _forward(provider.start_install(item_id.split(":", 1)[1]))
+
+    @app.delete("/games/{item_id}/install/{job_id}", status_code=204)
+    async def cancel_install(item_id: str, job_id: str) -> Response:
+        provider = _gamesync_or_503()
+        await _forward(provider.cancel_install(job_id))
+        return Response(status_code=204)
+
+    @app.get("/installs")
+    async def list_installs():
+        provider = _gamesync_or_503()
+        return {"jobs": await _forward(provider.list_jobs())}
+
+    @app.get("/catalogue")
+    async def get_catalogue(
+        source: str | None = None,
+        q: str | None = None,
+        limit: int = Query(default=60, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+        x_client_capabilities: str | None = Header(default=None),
+    ):
+        """The owned game catalogue, paginated.
+
+        Kept out of GET /rows on purpose: this can run to hundreds of titles
+        and the homescreen must not pay for them on every poll.
+        """
+        provider = registry.get("gamesync") if registry else None
+        catalogue = getattr(provider, "catalogue", None)
+        items = catalogue() if catalogue else []
+
+        if source:
+            items = [i for i in items if i.metadata.get("source") == source]
+        if q:
+            needle = q.casefold()
+            items = [i for i in items if needle in i.title.casefold()]
+
+        # Sorted before slicing so paging is stable across requests.
+        items.sort(key=lambda i: i.title.casefold())
+        total = len(items)
+
+        caps = parse_client_capabilities(x_client_capabilities)
+        page = [resolve_item(i, caps) for i in items[offset:offset + limit]]
+        return {
+            "total": total,
+            "items": [
+                i.model_dump(exclude={"actions"}) for i in page if i is not None
+            ],
+        }
 
     @app.get("/rows/{row_id}")
     async def get_row(row_id: str, x_client_capabilities: str | None = Header(default=None)):

@@ -42,6 +42,11 @@ impl Grid {
         Self { row_lengths }
     }
 
+    /// The per-row item counts this grid was built from.
+    pub fn rows(&self) -> Vec<usize> {
+        self.row_lengths.clone()
+    }
+
     fn last_col(&self, row: usize) -> usize {
         self.row_lengths.get(row).copied().unwrap_or(0).saturating_sub(1)
     }

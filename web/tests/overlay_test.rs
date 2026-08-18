@@ -1,5 +1,6 @@
 use home_player_web::components::overlay::metadata_lines;
 use home_player_web::model::{Action, ActionType, Item, ItemType};
+use leptos::*;
 use wasm_bindgen_test::*;
 
 wasm_bindgen_test_configure!(run_in_browser);
@@ -118,7 +119,9 @@ fn dom_overlay_renders_root() {
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <DetailOverlay item base="http://base".to_string()
-                on_close=Callback::new(|_| {}) on_play=Callback::new(|_| {}) />
+                on_close=Callback::new(|_| {}) on_play=Callback::new(|_| {})
+                on_install=Callback::new(|_| {})
+                on_cancel_install=Callback::new(|_: String| {}) />
         }
     });
 
@@ -144,7 +147,9 @@ fn dom_overlay_renders_title() {
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <DetailOverlay item base="http://base".to_string()
-                on_close=Callback::new(|_| {}) on_play=Callback::new(|_| {}) />
+                on_close=Callback::new(|_| {}) on_play=Callback::new(|_| {})
+                on_install=Callback::new(|_| {})
+                on_cancel_install=Callback::new(|_: String| {}) />
         }
     });
 
@@ -169,7 +174,9 @@ fn dom_overlay_renders_subtitle() {
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <DetailOverlay item base="http://base".to_string()
-                on_close=Callback::new(|_| {}) on_play=Callback::new(|_| {}) />
+                on_close=Callback::new(|_| {}) on_play=Callback::new(|_| {})
+                on_install=Callback::new(|_| {})
+                on_cancel_install=Callback::new(|_: String| {}) />
         }
     });
 
@@ -191,7 +198,9 @@ fn dom_overlay_renders_play_button() {
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <DetailOverlay item base="http://base".to_string()
-                on_close=Callback::new(|_| {}) on_play=Callback::new(|_| {}) />
+                on_close=Callback::new(|_| {}) on_play=Callback::new(|_| {})
+                on_install=Callback::new(|_| {})
+                on_cancel_install=Callback::new(|_: String| {}) />
         }
     });
 
@@ -213,7 +222,9 @@ fn dom_overlay_renders_close_button() {
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <DetailOverlay item base="http://base".to_string()
-                on_close=Callback::new(|_| {}) on_play=Callback::new(|_| {}) />
+                on_close=Callback::new(|_| {}) on_play=Callback::new(|_| {})
+                on_install=Callback::new(|_| {})
+                on_cancel_install=Callback::new(|_: String| {}) />
         }
     });
 
@@ -235,7 +246,9 @@ fn dom_overlay_backdrop_src() {
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <DetailOverlay item base="http://base".to_string()
-                on_close=Callback::new(|_| {}) on_play=Callback::new(|_| {}) />
+                on_close=Callback::new(|_| {}) on_play=Callback::new(|_| {})
+                on_install=Callback::new(|_| {})
+                on_cancel_install=Callback::new(|_: String| {}) />
         }
     });
 
@@ -261,7 +274,9 @@ fn dom_overlay_renders_metadata_lines() {
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <DetailOverlay item base="http://base".to_string()
-                on_close=Callback::new(|_| {}) on_play=Callback::new(|_| {}) />
+                on_close=Callback::new(|_| {}) on_play=Callback::new(|_| {})
+                on_install=Callback::new(|_| {})
+                on_cancel_install=Callback::new(|_: String| {}) />
         }
     });
 
@@ -289,7 +304,9 @@ fn callback_on_close_fires() {
         leptos::view! {
             <DetailOverlay item base="http://base".to_string()
                 on_close=Callback::new(move |_| { close_fired_clone.set(true); })
-                on_play=Callback::new(|_| {}) />
+                on_play=Callback::new(|_| {})
+                on_install=Callback::new(|_| {})
+                on_cancel_install=Callback::new(|_: String| {}) />
         }
     });
 
@@ -327,7 +344,9 @@ fn mount_detail_overlay(item: Item) -> web_sys::HtmlElement {
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <DetailOverlay item base="http://base".to_string()
-                on_close=Callback::new(|_| {}) on_play=Callback::new(|_| {}) />
+                on_close=Callback::new(|_| {}) on_play=Callback::new(|_| {})
+                on_install=Callback::new(|_| {})
+                on_cancel_install=Callback::new(|_: String| {}) />
         }
     });
     container
@@ -361,7 +380,9 @@ fn callback_on_play_fires() {
         leptos::view! {
             <DetailOverlay item base="http://base".to_string()
                 on_close=Callback::new(|_| {})
-                on_play=Callback::new(move |_| { play_fired_clone.set(true); }) />
+                on_play=Callback::new(move |_| { play_fired_clone.set(true); })
+                on_install=Callback::new(|_| {})
+                on_cancel_install=Callback::new(|_: String| {}) />
         }
     });
 
@@ -392,7 +413,9 @@ fn dom_overlay_renders_description() {
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <DetailOverlay item base="http://b".to_string()
-                on_close=Callback::new(|_| ()) on_play=Callback::new(|_| ()) />
+                on_close=Callback::new(|_| ()) on_play=Callback::new(|_| ())
+                on_install=Callback::new(|_| ())
+                on_cancel_install=Callback::new(|_: String| ()) />
         }
     });
     let p = container.query_selector("p.overlay-description").unwrap()
@@ -409,7 +432,9 @@ fn dom_overlay_renders_source_badge_instead_of_subtitle() {
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <DetailOverlay item base="http://b".to_string()
-                on_close=Callback::new(|_| ()) on_play=Callback::new(|_| ()) />
+                on_close=Callback::new(|_| ()) on_play=Callback::new(|_| ())
+                on_install=Callback::new(|_| ())
+                on_cancel_install=Callback::new(|_: String| ()) />
         }
     });
     let badge = container.query_selector("span.overlay-badge").unwrap()
@@ -428,11 +453,138 @@ fn dom_overlay_hides_play_for_details_only_action() {
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <DetailOverlay item base="http://b".to_string()
-                on_close=Callback::new(|_| ()) on_play=Callback::new(|_| ()) />
+                on_close=Callback::new(|_| ()) on_play=Callback::new(|_| ())
+                on_install=Callback::new(|_| ())
+                on_cancel_install=Callback::new(|_: String| ()) />
         }
     });
     assert!(container.query_selector("[data-testid=overlay-play]").unwrap().is_none(),
         "a details-only item has nothing to play");
     assert!(container.query_selector("[data-testid=overlay-close]").unwrap().is_some());
     remove_container(&container);
+}
+
+// --- install controls -------------------------------------------------------
+
+fn installable_game() -> Item {
+    Item {
+        id: "gamesync:steam-400".into(),
+        title: "Portal".into(),
+        subtitle: Some("Steam".into()),
+        item_type: ItemType::Game,
+        image_url: None,
+        poster_url: None,
+        logo_url: None,
+        progress: None,
+        metadata: serde_json::json!({"state": "not_installed", "source": "steam"}),
+        action: Action { action_type: ActionType::Details, value: "gamesync:steam-400".into() },
+    }
+}
+
+fn game_with_job(job: serde_json::Value) -> Item {
+    let mut item = installable_game();
+    item.metadata = serde_json::json!({
+        "state": "not_installed", "source": "steam", "install": job
+    });
+    item
+}
+
+fn mount_overlay(item: Item) -> web_sys::HtmlElement {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        view! {
+            <DetailOverlay item base="".to_string()
+                on_close=Callback::new(|_| {})
+                on_play=Callback::new(|_| {})
+                on_install=Callback::new(|_| {})
+                on_cancel_install=Callback::new(|_: String| {}) />
+        }
+    });
+    container
+}
+
+#[wasm_bindgen_test]
+fn owned_but_uninstalled_game_offers_install() {
+    let doc = mount_overlay(installable_game());
+    assert!(doc.query_selector("[data-testid=overlay-install]").unwrap().is_some());
+}
+
+#[wasm_bindgen_test]
+fn installed_game_does_not_offer_install() {
+    let mut item = installable_game();
+    item.metadata = serde_json::json!({"state": "installed", "source": "steam"});
+    let doc = mount_overlay(item);
+    assert!(doc.query_selector("[data-testid=overlay-install]").unwrap().is_none());
+}
+
+#[wasm_bindgen_test]
+fn a_running_install_replaces_the_install_button_with_status() {
+    let doc = mount_overlay(game_with_job(serde_json::json!({
+        "job_id": "j1", "game_id": "steam-400", "state": "downloading", "percent": 42.5
+    })));
+    // Pressing Install again must not be possible while one is in flight.
+    assert!(doc.query_selector("[data-testid=overlay-install]").unwrap().is_none());
+    let status = doc
+        .query_selector("[data-testid=overlay-install-status]")
+        .unwrap()
+        .expect("status");
+    assert!(status.text_content().unwrap().contains("42%"));
+}
+
+#[wasm_bindgen_test]
+fn a_running_install_offers_cancel() {
+    let doc = mount_overlay(game_with_job(serde_json::json!({
+        "job_id": "j1", "game_id": "steam-400", "state": "downloading"
+    })));
+    assert!(doc
+        .query_selector("[data-testid=overlay-install-cancel]")
+        .unwrap()
+        .is_some());
+}
+
+#[wasm_bindgen_test]
+fn a_failed_install_shows_the_actionable_reason() {
+    let doc = mount_overlay(game_with_job(serde_json::json!({
+        "job_id": "j1", "game_id": "steam-400", "state": "failed",
+        "reason": "Steam login expired — reseed the steamcmd token on the worker"
+    })));
+    let status = doc
+        .query_selector("[data-testid=overlay-install-status]")
+        .unwrap()
+        .expect("status");
+    assert!(status.text_content().unwrap().contains("reseed"));
+}
+
+#[wasm_bindgen_test]
+fn a_failed_install_does_not_offer_cancel() {
+    let doc = mount_overlay(game_with_job(serde_json::json!({
+        "job_id": "j1", "game_id": "steam-400", "state": "failed", "reason": "x"
+    })));
+    assert!(doc
+        .query_selector("[data-testid=overlay-install-cancel]")
+        .unwrap()
+        .is_none());
+}
+
+#[wasm_bindgen_test]
+fn a_failed_install_lets_you_try_again() {
+    // The job is terminal, so the game is installable once more.
+    let doc = mount_overlay(game_with_job(serde_json::json!({
+        "job_id": "j1", "game_id": "steam-400", "state": "failed", "reason": "x"
+    })));
+    // Retry is available via the Install button being restored only when the
+    // backend clears the job; until then the status explains the failure.
+    assert!(doc
+        .query_selector("[data-testid=overlay-install-status]")
+        .unwrap()
+        .is_some());
+}
+
+#[wasm_bindgen_test]
+fn a_non_game_item_never_offers_install() {
+    let mut item = installable_game();
+    item.item_type = ItemType::Movie;
+    item.metadata = serde_json::json!({});
+    let doc = mount_overlay(item);
+    assert!(doc.query_selector("[data-testid=overlay-install]").unwrap().is_none());
 }

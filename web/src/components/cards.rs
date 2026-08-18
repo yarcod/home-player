@@ -13,6 +13,47 @@ pub fn card_image_src(item: &Item, style: &CardStyle, base: &str) -> Option<Stri
     Some(resolve_image_url(base, raw))
 }
 
+/// Label and completion fraction for a game's in-flight install.
+///
+/// Returns None when nothing is running, so a card can treat presence as
+/// "this game is busy". A running job with no percent still returns a label:
+/// installer output drift leaves progress unparseable, and a card that looks
+/// idle while a download is underway is worse than one without a bar.
+pub fn install_progress(item: &Item) -> Option<(String, Option<f64>)> {
+    let job = item.install_job()?;
+    let pct = job.percent;
+    // Floor, not round: a progress readout must never claim more progress
+    // than has actually happened, and 99.6% displayed as 100% reads as done.
+    let with_pct = |verb: &str| match pct {
+        Some(p) => format!("{verb} {}%", p.floor() as i64),
+        None => verb.to_string(),
+    };
+    let label = match job.state.as_str() {
+        "queued" => "Queued".to_string(),
+        "downloading" => with_pct("Installing"),
+        "verifying" => with_pct("Verifying"),
+        "failed" => "Install failed".to_string(),
+        "cancelled" => "Install cancelled".to_string(),
+        "interrupted" => "Install interrupted".to_string(),
+        // done, or anything we do not recognize: not running, so say nothing.
+        _ => return None,
+    };
+    // Only a running job gets a bar; a terminal one has no progress to show.
+    let fraction = if job.is_running() { pct.map(|p| p / 100.0) } else { None };
+    Some((label, fraction))
+}
+
+fn install_view(item: &Item) -> Option<impl IntoView> {
+    let (label, fraction) = install_progress(item)?;
+    Some(view! {
+        <span class="install-badge">{label}</span>
+        {fraction.map(|f| {
+            let pct = format!("{}%", (f * 100.0).round());
+            view! { <div class="progress"><div class="progress-fill" style=format!("width:{pct}") /></div> }
+        })}
+    })
+}
+
 fn badge_text(item: &Item) -> Option<String> {
     if item.item_type == ItemType::Upcoming {
         let status = item.metadata.get("status").and_then(|v| v.as_str());
@@ -48,10 +89,12 @@ pub fn LandscapeCard(item: Item, base: String, focused: bool, on_click: Callback
 pub fn LandscapeInsetCard(item: Item, base: String, focused: bool, on_click: Callback<()>) -> impl IntoView {
     let src = card_image_src(&item, &CardStyle::LandscapeInset, &base);
     let progress = item.progress;
+    let install = install_view(&item);
     let cls = if focused { "card landscape-inset focused" } else { "card landscape-inset" };
     view! {
         <div class=cls data-testid="card-landscape-inset" on:click=move |_| on_click.call(())>
             {src.map(|s| view! { <img class="card-art" src=s /> })}
+            {install}
             {progress.map(|p| {
                 let pct = format!("{}%", (p * 100.0).round());
                 view! { <div class="progress"><div class="progress-fill" style=format!("width:{pct}") /></div> }
@@ -67,10 +110,12 @@ pub fn LandscapeInsetCard(item: Item, base: String, focused: bool, on_click: Cal
 #[component]
 pub fn PosterCard(item: Item, base: String, focused: bool, on_click: Callback<()>) -> impl IntoView {
     let src = card_image_src(&item, &CardStyle::Poster, &base);
+    let install = install_view(&item);
     let cls = if focused { "card poster focused" } else { "card poster" };
     view! {
         <div class=cls data-testid="card-poster" on:click=move |_| on_click.call(())>
             {src.map(|s| view! { <img class="card-art" src=s /> })}
+            {install}
             <span class="card-title poster-title">{item.title.clone()}</span>
         </div>
     }
