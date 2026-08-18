@@ -1,5 +1,6 @@
 use home_player_web::components::cards::{
     card_image_src, install_progress, request_badge, LandscapeCard, LandscapeInsetCard,
+    PosterCard,
 };
 use home_player_web::model::{Action, ActionType, CardStyle, Item, ItemType};
 use leptos::*;
@@ -398,4 +399,57 @@ fn the_request_badge_wins_over_the_calendar_date() {
     });
     let badge = leptos::document().query_selector(".badge").unwrap().expect("badge");
     assert_eq!(badge.text_content().unwrap(), "Now available");
+}
+
+#[wasm_bindgen_test]
+fn poster_cards_show_badges_too() {
+    // The upcoming rows are poster-styled, so a badge that only rendered on
+    // landscape cards was invisible exactly where it mattered.
+    let item = upcoming_with(Some("downloading"), "");
+    mount_to_body(move || {
+        view! { <PosterCard item base="".to_string() focused=Signal::derive(|| false)
+                            on_click=Callback::new(|_| {})
+                            on_hover=Callback::new(|_| {}) /> }
+    });
+    let card = leptos::document()
+        .query_selector("[data-testid=card-poster] .badge")
+        .unwrap()
+        .expect("poster cards must render badges");
+    assert_eq!(card.text_content().unwrap(), "Downloading");
+}
+
+#[wasm_bindgen_test]
+fn an_unrequested_calendar_entry_badges_its_date() {
+    // Not Radarr's internal word "pending", which reads as noise beside
+    // "Downloading" on the neighbouring card.
+    let item = upcoming_with(None, r#""status":"pending","expected_at":"2026-08-11""#);
+    assert_eq!(badge_of(&item).as_deref(), Some("2026-08-11"));
+}
+
+#[wasm_bindgen_test]
+fn a_downloaded_calendar_entry_reads_as_available() {
+    // The composer drops watched ones, so whatever is left is here to watch —
+    // and should say so in the same words the requested path uses.
+    let item = upcoming_with(None, r#""status":"downloaded""#);
+    assert_eq!(badge_of(&item).as_deref(), Some("Now available"));
+}
+
+#[wasm_bindgen_test]
+fn a_request_state_still_beats_the_calendar_date() {
+    let item = upcoming_with(Some("downloading"), r#","expected_at":"2027-03-11""#);
+    assert_eq!(badge_of(&item).as_deref(), Some("Downloading"));
+}
+
+/// Render a card and read whatever badge it shows.
+fn badge_of(item: &Item) -> Option<String> {
+    let item = item.clone();
+    mount_to_body(move || {
+        view! { <PosterCard item base="".to_string() focused=Signal::derive(|| false)
+                            on_click=Callback::new(|_| {})
+                            on_hover=Callback::new(|_| {}) /> }
+    });
+    let cards = leptos::document().query_selector_all("[data-testid=card-poster]").unwrap();
+    let last = cards.item(cards.length() - 1).unwrap();
+    let el = last.dyn_ref::<web_sys::Element>().unwrap();
+    el.query_selector(".badge").unwrap().and_then(|b| b.text_content())
 }

@@ -70,20 +70,27 @@ pub fn request_badge(item: &Item) -> Option<&'static str> {
 }
 
 fn badge_text(item: &Item) -> Option<String> {
+    // Seerr's state is the most definite thing we know, so it wins.
     if let Some(badge) = request_badge(item) {
         return Some(badge.to_string());
     }
-    if item.item_type == ItemType::Upcoming {
-        let status = item.metadata.get("status").and_then(|v| v.as_str());
-        let air = item.metadata.get("air_date").and_then(|v| v.as_str());
-        match (status, air) {
-            (Some(s), _) => Some(s.to_string()),
-            (None, Some(a)) => Some(a.to_string()),
-            _ => None,
-        }
-    } else {
-        None
+    if item.item_type != ItemType::Upcoming {
+        return None;
     }
+    // A calendar entry nobody requested. It still has exactly two things
+    // worth saying, and they should read the same as the requested path
+    // rather than leaking Radarr's raw vocabulary ("pending") onto the card.
+    let status = item.metadata.get("status").and_then(|v| v.as_str());
+    if status == Some("downloaded") {
+        // Watched-and-downloaded titles never reach the client — the
+        // composer drops them — so anything left is here and unwatched.
+        return Some("Now available".to_string());
+    }
+    item.metadata
+        .get("expected_at")
+        .or_else(|| item.metadata.get("air_date"))
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
 }
 
 #[component]
@@ -157,6 +164,10 @@ pub fn PosterCard(
 ) -> impl IntoView {
     let src = card_image_src(&item, &CardStyle::Poster, &base);
     let install = install_view(&item);
+    // Poster cards carry badges too. The upcoming rows are poster-styled, so
+    // without this the request state — the whole point of those rows — was
+    // computed and then never shown.
+    let badge = badge_text(&item);
     view! {
         <div class="card poster" class:focused=move || focused.get()
              data-testid="card-poster"
@@ -166,6 +177,7 @@ pub fn PosterCard(
              }
              on:click=move |_| on_click.call(())>
             {src.map(|s| view! { <img class="card-art" src=s /> })}
+            {badge.map(|b| view! { <span class="badge">{b}</span> })}
             {install}
             <span class="card-title poster-title">{item.title.clone()}</span>
         </div>
