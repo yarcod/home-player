@@ -459,15 +459,28 @@ class JellyfinProvider(Provider):
         if pct and pct > 0:
             progress = round(pct / 100, 2)
 
+        # Episodes have no backdrop of their own — Jellyfin's Primary for an
+        # episode is a screenshot from the episode itself, which looks poor
+        # blown up behind the hero. The series' fanart lives on the parent, so
+        # fall back to that rather than to a still frame.
         image_url = None
         if raw.get("BackdropImageTags"):
             image_url = f"/proxy/jellyfin/Items/{item_id}/Images/Backdrop"
+        elif raw.get("ParentBackdropImageTags") and raw.get("ParentBackdropItemId"):
+            parent = raw["ParentBackdropItemId"]
+            image_url = f"/proxy/jellyfin/Items/{parent}/Images/Backdrop"
+
         poster_url = None
         if raw.get("ImageTags", {}).get("Primary"):
             poster_url = f"/proxy/jellyfin/Items/{item_id}/Images/Primary"
+
+        # Same reasoning for the logo: an episode has none, the series does,
+        # and the hero renders a logo in place of a title when it has one.
         logo_url = None
         if raw.get("ImageTags", {}).get("Logo"):
             logo_url = f"/proxy/jellyfin/Items/{item_id}/Images/Logo"
+        elif raw.get("ParentLogoImageTags") and raw.get("ParentLogoItemId"):
+            logo_url = f"/proxy/jellyfin/Items/{raw['ParentLogoItemId']}/Images/Logo"
 
         metadata = {}
         if runtime_min:

@@ -711,3 +711,46 @@ class TestEpisodeSubtitleFallbacks:
     def test_no_numbers_filename_name_gives_no_subtitle(self):
         item = self._map(Name="Some.Show.S01E01.720p.WEB-DL.x264")
         assert item.subtitle is None
+
+
+class TestEpisodeArtFallsBackToTheSeries:
+    """An episode's own Primary is a screenshot; the hero needs series fanart."""
+
+    @pytest.fixture
+    async def mapper(self):
+        p = JellyfinProvider()
+        await p.setup({"url": "http://jf:8096", "api_token": "t", "user_id": "u"})
+        return p._map_item
+
+    async def test_episode_uses_the_series_backdrop(self, mapper):
+        item = mapper({
+            "Id": "ep1", "Name": "Path of the Jedi", "Type": "Episode",
+            "SeriesName": "Star Wars Rebels",
+            "BackdropImageTags": [],
+            "ParentBackdropImageTags": ["tag"],
+            "ParentBackdropItemId": "series1",
+            "ImageTags": {"Primary": "p"},
+        })
+        assert item.image_url == "/proxy/jellyfin/Items/series1/Images/Backdrop"
+
+    async def test_episode_uses_the_series_logo(self, mapper):
+        item = mapper({
+            "Id": "ep1", "Name": "E", "Type": "Episode",
+            "ParentLogoImageTags": ["tag"], "ParentLogoItemId": "series1",
+            "ImageTags": {},
+        })
+        assert item.logo_url == "/proxy/jellyfin/Items/series1/Images/Logo"
+
+    async def test_an_items_own_backdrop_still_wins(self, mapper):
+        item = mapper({
+            "Id": "m1", "Name": "Dune", "Type": "Movie",
+            "BackdropImageTags": ["tag"],
+            "ParentBackdropImageTags": ["other"], "ParentBackdropItemId": "nope",
+            "ImageTags": {},
+        })
+        assert item.image_url == "/proxy/jellyfin/Items/m1/Images/Backdrop"
+
+    async def test_no_art_anywhere_leaves_it_none(self, mapper):
+        item = mapper({"Id": "x", "Name": "N", "Type": "Movie", "ImageTags": {}})
+        assert item.image_url is None
+        assert item.logo_url is None

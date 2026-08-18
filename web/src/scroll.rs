@@ -17,21 +17,26 @@ pub const EDGE_OUTER: f64 = 0.20;
 /// Where it reaches full speed. Between the two the speed ramps, so dwelling
 /// just inside the zone nudges the row and pushing to the rim moves fast —
 /// the control a single on/off threshold cannot give.
-pub const EDGE_INNER: f64 = 0.05;
-/// Pixels per frame at full speed (~840px/s at 60fps).
-pub const MAX_EDGE_SPEED_PX: f64 = 14.0;
+pub const EDGE_INNER: f64 = 0.08;
+/// Pixels per frame at full speed (~2900px/s at 60fps) — roughly nine cards a
+/// second, which is what makes a long row traversable at all.
+pub const MAX_EDGE_SPEED_PX: f64 = 48.0;
 
 /// Kept for the focus rule below.
 pub const EDGE_FRACTION: f64 = EDGE_OUTER;
 
 fn ramp(fraction_from_edge: f64) -> f64 {
-    if fraction_from_edge >= EDGE_OUTER {
+    let linear = if fraction_from_edge >= EDGE_OUTER {
         0.0
     } else if fraction_from_edge <= EDGE_INNER {
         1.0
     } else {
         (EDGE_OUTER - fraction_from_edge) / (EDGE_OUTER - EDGE_INNER)
-    }
+    };
+    // Squared, so the top speed can be high without the whole zone feeling
+    // twitchy: the outer half of the ramp stays gentle and the last stretch
+    // accelerates hard.
+    linear * linear
 }
 
 /// Pixels to scroll this frame for a pointer at `x` in a viewport `width`
@@ -144,9 +149,18 @@ thread_local! {
 }
 
 /// The horizontally scrollable track under a point, if any.
+///
+/// Probing is nudged inwards from the true pointer x: at the very edge of the
+/// window the point can land outside any row, so the innermost — and fastest
+/// — part of the zone would find nothing to scroll and silently stop.
 fn track_at(x: f64, y: f64) -> Option<web_sys::Element> {
     let doc = web_sys::window()?.document()?;
-    let el = doc.element_from_point(x as f32, y as f32)?;
+    let width = web_sys::window()
+        .and_then(|w| w.inner_width().ok())
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    let probe_x = x.clamp(width * 0.25, width * 0.75).max(0.0);
+    let el = doc.element_from_point(probe_x as f32, y as f32)?;
     el.closest(".row-track, .browse-grid").ok().flatten()
 }
 
@@ -203,8 +217,16 @@ pub fn install_edge_scroll() {
 
     // Leaving the window must stop the scroll, or it keeps running against a
     // pointer position that no longer exists.
-    let on_out = Closure::<dyn Fn(web_sys::MouseEvent)>::new(move |_| {
-        POINTER_AT.with(|p| p.set(None));
+    //
+    // `mouseout` BUBBLES, so it fires every time the pointer crosses from one
+    // element to another — which cancelled the scroll constantly. It only went
+    // unnoticed away from the edges because the next mousemove restarted it;
+    // resting against the rim produces no mousemove, so there scrolling simply
+    // died. A null relatedTarget is what actually means "left the window".
+    let on_out = Closure::<dyn Fn(web_sys::MouseEvent)>::new(move |ev: web_sys::MouseEvent| {
+        if ev.related_target().is_none() {
+            POINTER_AT.with(|p| p.set(None));
+        }
     });
     let _ = win.add_event_listener_with_callback("mouseout", on_out.as_ref().unchecked_ref());
     on_out.forget();

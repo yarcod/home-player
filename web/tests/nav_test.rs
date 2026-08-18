@@ -187,23 +187,41 @@ fn speed_ramps_with_depth_into_the_zone() {
     // Dwelling just inside nudges; pushing to the rim moves fast. A single
     // threshold gives one speed and no control.
     let just_inside = edge_scroll_speed(190.0, W).abs();
-    let halfway = edge_scroll_speed(120.0, W).abs();
+    let halfway = edge_scroll_speed(140.0, W).abs();
     let at_the_rim = edge_scroll_speed(20.0, W).abs();
     assert!(just_inside < halfway, "{just_inside} < {halfway}");
     assert!(halfway < at_the_rim, "{halfway} < {at_the_rim}");
 }
 
 #[wasm_bindgen_test]
+fn the_ramp_is_gentle_early_and_steep_late() {
+    // Squared, so a high top speed does not make the whole zone twitchy.
+    // Halfway through the ramp should be well under half speed.
+    let midpoint = edge_scroll_speed(140.0, W).abs();
+    assert!(midpoint < MAX_EDGE_SPEED_PX * 0.35, "midpoint was {midpoint}");
+}
+
+#[wasm_bindgen_test]
+fn the_top_speed_actually_traverses_a_row() {
+    // ~9 cards a second at 60fps. Anything much slower is unusable on a long
+    // row, which is what the first version got wrong.
+    assert!(MAX_EDGE_SPEED_PX >= 40.0, "top speed {MAX_EDGE_SPEED_PX} is too slow");
+}
+
+#[wasm_bindgen_test]
 fn speed_is_capped_inside_the_inner_band() {
-    // Below 5% it is already full speed; going further must not accelerate.
-    assert_eq!(edge_scroll_speed(40.0, W).abs(), MAX_EDGE_SPEED_PX);
+    // Below the inner boundary it is already full speed; going further must
+    // not accelerate — and, crucially, must not stop either.
+    assert_eq!(edge_scroll_speed(70.0, W).abs(), MAX_EDGE_SPEED_PX);
+    assert_eq!(edge_scroll_speed(1.0, W).abs(), MAX_EDGE_SPEED_PX);
     assert_eq!(edge_scroll_speed(0.0, W).abs(), MAX_EDGE_SPEED_PX);
+    assert_eq!(edge_scroll_speed(W, W).abs(), MAX_EDGE_SPEED_PX);
 }
 
 #[wasm_bindgen_test]
 fn the_zone_boundaries_are_where_they_claim() {
     assert_eq!(EDGE_OUTER, 0.20);
-    assert_eq!(EDGE_INNER, 0.05);
+    assert_eq!(EDGE_INNER, 0.08);
     // Exactly at the outer boundary: not yet scrolling.
     assert_eq!(edge_scroll_speed(200.0, W), 0.0);
     assert!(edge_scroll_speed(199.0, W) < 0.0);
