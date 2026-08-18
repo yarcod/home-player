@@ -138,6 +138,41 @@ class JellyfinProvider(Provider):
             rows.extend(await self._fetch_genre(genre))
         return rows
 
+    async def watched_ids(self) -> set[str]:
+        """External ids of everything already watched, for the upcoming rows.
+
+        Namespaced (`tmdb:438631`, `tvdb:121361`) so a movie's TMDB id can
+        never collide with a series' TVDB id in one set.
+
+        A lookup rather than a row, so it does not go through the cache. Any
+        failure yields an empty set: that degrades to showing an arrived title
+        one poll longer, where raising would take down the whole poll and an
+        optimistic guess would hide something still on its way.
+        """
+        try:
+            data = await self._get(
+                f"/Users/{self._user_id}/Items",
+                Recursive="true",
+                IncludeItemTypes="Movie,Series",
+                Filters="IsPlayed",
+                Fields="ProviderIds",
+                Limit=500,
+            )
+            items = data["Items"]
+        except Exception:
+            logger.warning("Jellyfin watched lookup failed; treating as nothing watched")
+            return set()
+
+        watched: set[str] = set()
+        for item in items:
+            provider_ids = item.get("ProviderIds") or {}
+            # Jellyfin has shipped both "Tmdb" and "TMDB" over the years.
+            for key, value in provider_ids.items():
+                source = key.lower()
+                if source in ("tmdb", "tvdb") and value:
+                    watched.add(f"{source}:{value}")
+        return watched
+
     async def _get(self, path: str, **params) -> dict | list:
         resp = await self._client.get(path, params=params)
         resp.raise_for_status()
