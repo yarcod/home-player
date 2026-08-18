@@ -19,6 +19,10 @@ pub fn key_to_direction(key: &str) -> Option<Direction> {
         "Enter" => Some(Direction::Select),
         "Escape" | "Backspace" => Some(Direction::Back),
         "i" | "I" => Some(Direction::Info),
+        // Space is the near-universal play/pause; k matches every video site
+        // people already have muscle memory for, and MediaPlayPause is what a
+        // remote or headset transport key sends.
+        " " | "Spacebar" | "k" | "K" | "MediaPlayPause" => Some(Direction::PlayPause),
         _ => None,
     }
 }

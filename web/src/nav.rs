@@ -8,6 +8,10 @@ pub enum Direction {
     Back,
     /// Opens the detail overlay for the focused item (spec R7). Does not move focus.
     Info,
+    /// Media transport, not navigation. It lives in this vocabulary so a
+    /// remote's play/pause key can reach the app down the channel the shell
+    /// already uses, rather than needing a second one.
+    PlayPause,
 }
 
 impl Direction {
@@ -20,6 +24,7 @@ impl Direction {
             "select" => Some(Direction::Select),
             "back" => Some(Direction::Back),
             "info" => Some(Direction::Info),
+            "play_pause" => Some(Direction::PlayPause),
             _ => None,
         }
     }
@@ -56,21 +61,28 @@ impl Grid {
     }
 }
 
+/// Highest index the hero's action row can hold: Resume (0), Details (1).
+pub const HERO_LAST_BUTTON: usize = 1;
+
 /// Pure focus transition. Hero is the topmost target (on_hero=true).
-/// Select/Back/Info do not move focus (the App layer acts on them).
+/// Select/Back/Info/PlayPause do not move focus (the App layer acts on them).
 pub fn move_focus(grid: &Grid, focus: Focus, dir: Direction) -> Focus {
     match dir {
-        Direction::Select | Direction::Back | Direction::Info => focus,
+        Direction::Select | Direction::Back | Direction::Info | Direction::PlayPause => focus,
         Direction::Left => {
             if focus.on_hero {
-                focus
+                // The hero has its own action row; col indexes it so Left and
+                // Right move between Resume and Details.
+                Focus { col: focus.col.saturating_sub(1), ..focus }
             } else {
                 Focus { col: focus.col.saturating_sub(1), ..focus }
             }
         }
         Direction::Right => {
             if focus.on_hero {
-                focus
+                // Two actions at most (Resume, Details); the hero clamps to
+                // whichever it actually renders.
+                Focus { col: (focus.col + 1).min(HERO_LAST_BUTTON), ..focus }
             } else {
                 let max = grid.last_col(focus.row);
                 Focus { col: (focus.col + 1).min(max), ..focus }
@@ -80,7 +92,10 @@ pub fn move_focus(grid: &Grid, focus: Focus, dir: Direction) -> Focus {
             if focus.on_hero {
                 focus
             } else if focus.row == 0 {
-                Focus { on_hero: true, ..focus }
+                // Reset the column: it indexes row items on the way in and
+                // hero buttons on the way out, and column 7 of a long row is
+                // not a button the hero has.
+                Focus { on_hero: true, col: 0, row: 0 }
             } else {
                 let new_row = focus.row - 1;
                 Focus { row: new_row, col: focus.col.min(grid.last_col(new_row)), on_hero: false }

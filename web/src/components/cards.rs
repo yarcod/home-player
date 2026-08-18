@@ -69,12 +69,20 @@ fn badge_text(item: &Item) -> Option<String> {
 }
 
 #[component]
-pub fn LandscapeCard(item: Item, base: String, focused: bool, on_click: Callback<()>) -> impl IntoView {
+pub fn LandscapeCard(
+    item: Item,
+    base: String,
+    focused: Signal<bool>,
+    on_click: Callback<()>,
+    on_hover: Callback<()>,
+) -> impl IntoView {
     let src = card_image_src(&item, &CardStyle::Landscape, &base);
     let badge = badge_text(&item);
-    let cls = if focused { "card landscape focused" } else { "card landscape" };
     view! {
-        <div class=cls data-testid="card-landscape" on:click=move |_| on_click.call(())>
+        <div class="card landscape" class:focused=move || focused.get()
+             data-testid="card-landscape"
+             on:mouseenter=move |_| on_hover.call(())
+             on:click=move |_| on_click.call(())>
             {src.map(|s| view! { <img class="card-art" src=s /> })}
             {badge.map(|b| view! { <span class="badge">{b}</span> })}
             <div class="card-caption">
@@ -86,13 +94,21 @@ pub fn LandscapeCard(item: Item, base: String, focused: bool, on_click: Callback
 }
 
 #[component]
-pub fn LandscapeInsetCard(item: Item, base: String, focused: bool, on_click: Callback<()>) -> impl IntoView {
+pub fn LandscapeInsetCard(
+    item: Item,
+    base: String,
+    focused: Signal<bool>,
+    on_click: Callback<()>,
+    on_hover: Callback<()>,
+) -> impl IntoView {
     let src = card_image_src(&item, &CardStyle::LandscapeInset, &base);
     let progress = item.progress;
     let install = install_view(&item);
-    let cls = if focused { "card landscape-inset focused" } else { "card landscape-inset" };
     view! {
-        <div class=cls data-testid="card-landscape-inset" on:click=move |_| on_click.call(())>
+        <div class="card landscape-inset" class:focused=move || focused.get()
+             data-testid="card-landscape-inset"
+             on:mouseenter=move |_| on_hover.call(())
+             on:click=move |_| on_click.call(())>
             {src.map(|s| view! { <img class="card-art" src=s /> })}
             {install}
             {progress.map(|p| {
@@ -108,12 +124,20 @@ pub fn LandscapeInsetCard(item: Item, base: String, focused: bool, on_click: Cal
 }
 
 #[component]
-pub fn PosterCard(item: Item, base: String, focused: bool, on_click: Callback<()>) -> impl IntoView {
+pub fn PosterCard(
+    item: Item,
+    base: String,
+    focused: Signal<bool>,
+    on_click: Callback<()>,
+    on_hover: Callback<()>,
+) -> impl IntoView {
     let src = card_image_src(&item, &CardStyle::Poster, &base);
     let install = install_view(&item);
-    let cls = if focused { "card poster focused" } else { "card poster" };
     view! {
-        <div class=cls data-testid="card-poster" on:click=move |_| on_click.call(())>
+        <div class="card poster" class:focused=move || focused.get()
+             data-testid="card-poster"
+             on:mouseenter=move |_| on_hover.call(())
+             on:click=move |_| on_click.call(())>
             {src.map(|s| view! { <img class="card-art" src=s /> })}
             {install}
             <span class="card-title poster-title">{item.title.clone()}</span>
@@ -124,14 +148,16 @@ pub fn PosterCard(item: Item, base: String, focused: bool, on_click: Callback<()
 /// The catalogue entry. Rendered from a sentinel Item so it participates in
 /// focus and navigation like any other card; only its appearance is special.
 #[component]
-pub fn BrowseEntryCard(focused: bool, on_click: Callback<()>) -> impl IntoView {
-    let cls = if focused {
-        "card landscape-inset browse-card focused"
-    } else {
-        "card landscape-inset browse-card"
-    };
+pub fn BrowseEntryCard(
+    focused: Signal<bool>,
+    on_click: Callback<()>,
+    on_hover: Callback<()>,
+) -> impl IntoView {
     view! {
-        <div class=cls data-testid="browse-entry" on:click=move |_| on_click.call(())>
+        <div class="card landscape-inset browse-card" class:focused=move || focused.get()
+             data-testid="browse-entry"
+             on:mouseenter=move |_| on_hover.call(())
+             on:click=move |_| on_click.call(())>
             <div class="card-caption">
                 <span class="card-title">"Browse library"</span>
                 <span class="card-subtitle">"Everything you own"</span>
@@ -141,13 +167,20 @@ pub fn BrowseEntryCard(focused: bool, on_click: Callback<()>) -> impl IntoView {
 }
 
 #[component]
-pub fn Card(item: Item, base: String, style: CardStyle, focused: bool, on_click: Callback<()>) -> impl IntoView {
+pub fn Card(
+    item: Item,
+    base: String,
+    style: CardStyle,
+    focused: Signal<bool>,
+    on_click: Callback<()>,
+    on_hover: Callback<()>,
+) -> impl IntoView {
     if item.is_browse_entry() {
-        return view! { <BrowseEntryCard focused on_click /> }.into_view();
+        return view! { <BrowseEntryCard focused on_click on_hover /> }.into_view();
     }
     match style {
-        CardStyle::Landscape => view! { <LandscapeCard item base focused on_click /> }.into_view(),
-        CardStyle::LandscapeInset => view! { <LandscapeInsetCard item base focused on_click /> }.into_view(),
-        CardStyle::Poster => view! { <PosterCard item base focused on_click /> }.into_view(),
+        CardStyle::Landscape => view! { <LandscapeCard item base focused on_click on_hover /> }.into_view(),
+        CardStyle::LandscapeInset => view! { <LandscapeInsetCard item base focused on_click on_hover /> }.into_view(),
+        CardStyle::Poster => view! { <PosterCard item base focused on_click on_hover /> }.into_view(),
     }
 }

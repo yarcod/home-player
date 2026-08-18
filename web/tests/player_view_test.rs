@@ -29,7 +29,7 @@ fn dom_player_view_renders_root() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <PlayerView url="http://example.com/video.mp4".to_string()
+            <PlayerView play_pause=leptos::create_rw_signal(0u32) url="http://example.com/video.mp4".to_string()
                 base="http://127.0.0.1:9600".to_string()
                 on_close=Callback::new(|_| {}) />
         }
@@ -55,7 +55,7 @@ fn dom_player_view_renders_video_element() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <PlayerView url="http://example.com/video.mp4".to_string()
+            <PlayerView play_pause=leptos::create_rw_signal(0u32) url="http://example.com/video.mp4".to_string()
                 base="http://127.0.0.1:9600".to_string()
                 on_close=Callback::new(|_| {}) />
         }
@@ -82,7 +82,7 @@ fn dom_player_view_renders_close_button() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <PlayerView url="http://example.com/video.mp4".to_string()
+            <PlayerView play_pause=leptos::create_rw_signal(0u32) url="http://example.com/video.mp4".to_string()
                 base="http://127.0.0.1:9600".to_string()
                 on_close=Callback::new(|_| {}) />
         }
@@ -107,7 +107,7 @@ fn dom_player_view_close_callback_fires() {
 
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <PlayerView url="http://example.com/video.mp4".to_string()
+            <PlayerView play_pause=leptos::create_rw_signal(0u32) url="http://example.com/video.mp4".to_string()
                 base="http://127.0.0.1:9600".to_string()
                 on_close=Callback::new(move |_| { close_fired_clone.set(true); }) />
         }
@@ -139,7 +139,7 @@ fn dom_player_view_shows_spinner_while_loading() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <PlayerView url="http://example.com/video.mp4".to_string()
+            <PlayerView play_pause=leptos::create_rw_signal(0u32) url="http://example.com/video.mp4".to_string()
                 base="http://127.0.0.1:9600".to_string()
                 on_close=Callback::new(|_| {}) />
         }
@@ -157,7 +157,7 @@ fn dom_player_view_hides_subtitle_button_without_tracks() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <PlayerView url="http://example.com/video.mp4".to_string()
+            <PlayerView play_pause=leptos::create_rw_signal(0u32) url="http://example.com/video.mp4".to_string()
                 base="http://127.0.0.1:9600".to_string()
                 on_close=Callback::new(|_| {}) />
         }
@@ -175,7 +175,7 @@ fn dom_player_view_hides_audio_button_without_switchable_tracks() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <PlayerView url="http://example.com/video.mp4".to_string()
+            <PlayerView play_pause=leptos::create_rw_signal(0u32) url="http://example.com/video.mp4".to_string()
                 base="http://127.0.0.1:9600".to_string()
                 on_close=Callback::new(|_| {}) />
         }
@@ -193,7 +193,7 @@ async fn dom_player_view_negotiation_failure_shows_error() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <PlayerView url="/play/jellyfin/abc".to_string()
+            <PlayerView play_pause=leptos::create_rw_signal(0u32) url="/play/jellyfin/abc".to_string()
                 base="http://127.0.0.1:9".to_string()
                 on_close=Callback::new(|_| {}) />
         }
@@ -230,7 +230,7 @@ async fn dom_player_view_resolves_relative_url_against_base() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <PlayerView url="/stream/jellyfin/Videos/x/file.mp4".to_string()
+            <PlayerView play_pause=leptos::create_rw_signal(0u32) url="/stream/jellyfin/Videos/x/file.mp4".to_string()
                 base="http://127.0.0.1:9600".to_string()
                 on_close=Callback::new(|_| {}) />
         }

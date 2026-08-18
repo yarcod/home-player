@@ -1,5 +1,7 @@
 use home_player_web::components::hero::HeroBanner;
 use home_player_web::components::row::ContentRow;
+use home_player_web::nav::Focus;
+use leptos::Signal;
 use home_player_web::model::{Action, ActionType, CardStyle, Item, ItemType, Row};
 use leptos::Callback;
 use std::cell::Cell;
@@ -64,7 +66,7 @@ fn dom_content_row_renders_title() {
     let row = make_row(2);
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <ContentRow row base="http://base".to_string() active=false focused_col=0 on_select=leptos::Callback::new(|_| {}) />
+            <ContentRow row base="http://base".to_string() row_index=0 focus=leptos::create_rw_signal(Focus { row: 0, col: 0, on_hero: true }) on_select=leptos::Callback::new(|_| {}) on_hover=leptos::Callback::new(|_| {}) />
         }
     });
 
@@ -85,7 +87,7 @@ fn dom_content_row_renders_correct_card_count() {
     let row = make_row(3);
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <ContentRow row base="http://base".to_string() active=false focused_col=0 on_select=leptos::Callback::new(|_| {}) />
+            <ContentRow row base="http://base".to_string() row_index=0 focus=leptos::create_rw_signal(Focus { row: 0, col: 0, on_hero: true }) on_select=leptos::Callback::new(|_| {}) on_hover=leptos::Callback::new(|_| {}) />
         }
     });
 
@@ -110,7 +112,7 @@ fn dom_content_row_active_title_class() {
     let row = make_row(1);
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <ContentRow row base="http://base".to_string() active=true focused_col=0 on_select=leptos::Callback::new(|_| {}) />
+            <ContentRow row base="http://base".to_string() row_index=0 focus=leptos::create_rw_signal(Focus { row: 0, col: 0, on_hero: false }) on_select=leptos::Callback::new(|_| {}) on_hover=leptos::Callback::new(|_| {}) />
         }
     });
 
@@ -135,7 +137,7 @@ fn dom_content_row_inactive_title_class() {
     let row = make_row(1);
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <ContentRow row base="http://base".to_string() active=false focused_col=0 on_select=leptos::Callback::new(|_| {}) />
+            <ContentRow row base="http://base".to_string() row_index=0 focus=leptos::create_rw_signal(Focus { row: 0, col: 0, on_hero: true }) on_select=leptos::Callback::new(|_| {}) on_hover=leptos::Callback::new(|_| {}) />
         }
     });
 
@@ -160,7 +162,7 @@ fn dom_content_row_focused_card_highlighted() {
     let row = make_row(3);
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <ContentRow row base="http://base".to_string() active=true focused_col=1 on_select=leptos::Callback::new(|_| {}) />
+            <ContentRow row base="http://base".to_string() row_index=0 focus=leptos::create_rw_signal(Focus { row: 0, col: 1, on_hero: false }) on_select=leptos::Callback::new(|_| {}) on_hover=leptos::Callback::new(|_| {}) />
         }
     });
 
@@ -196,7 +198,7 @@ fn dom_content_row_inactive_no_focused_card() {
     let row = make_row(2);
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <ContentRow row base="http://base".to_string() active=false focused_col=0 on_select=leptos::Callback::new(|_| {}) />
+            <ContentRow row base="http://base".to_string() row_index=0 focus=leptos::create_rw_signal(Focus { row: 0, col: 0, on_hero: true }) on_select=leptos::Callback::new(|_| {}) on_hover=leptos::Callback::new(|_| {}) />
         }
     });
 
@@ -256,8 +258,10 @@ fn dom_hero_banner_renders_root() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <HeroBanner item=hero_item() base="http://base".to_string() focused=false
-                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {}) />
+            <HeroBanner item=hero_item() base="http://base".to_string() focused=Signal::derive(|| false)
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {})
+                focused_button=Signal::derive(|| 0usize)
+                on_hover=Callback::new(|_: usize| {}) />
         }
     });
 
@@ -278,8 +282,10 @@ fn dom_hero_banner_title_fallback() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <HeroBanner item=hero_item() base="http://base".to_string() focused=false
-                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {}) />
+            <HeroBanner item=hero_item() base="http://base".to_string() focused=Signal::derive(|| false)
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {})
+                focused_button=Signal::derive(|| 0usize)
+                on_hover=Callback::new(|_: usize| {}) />
         }
     });
 
@@ -299,8 +305,10 @@ fn dom_hero_banner_logo_image() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <HeroBanner item=hero_item_with_logo() base="http://base".to_string() focused=false
-                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {}) />
+            <HeroBanner item=hero_item_with_logo() base="http://base".to_string() focused=Signal::derive(|| false)
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {})
+                focused_button=Signal::derive(|| 0usize)
+                on_hover=Callback::new(|_: usize| {}) />
         }
     });
 
@@ -325,8 +333,10 @@ fn dom_hero_banner_play_button() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <HeroBanner item=hero_item() base="http://base".to_string() focused=false
-                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {}) />
+            <HeroBanner item=hero_item() base="http://base".to_string() focused=Signal::derive(|| false)
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {})
+                focused_button=Signal::derive(|| 0usize)
+                on_hover=Callback::new(|_: usize| {}) />
         }
     });
 
@@ -346,8 +356,10 @@ fn dom_hero_banner_resume_button_when_progress() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <HeroBanner item=hero_item_with_progress(0.4) base="http://base".to_string() focused=false
-                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {}) />
+            <HeroBanner item=hero_item_with_progress(0.4) base="http://base".to_string() focused=Signal::derive(|| false)
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {})
+                focused_button=Signal::derive(|| 0usize)
+                on_hover=Callback::new(|_: usize| {}) />
         }
     });
 
@@ -367,8 +379,10 @@ fn dom_hero_banner_details_button() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <HeroBanner item=hero_item() base="http://base".to_string() focused=false
-                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {}) />
+            <HeroBanner item=hero_item() base="http://base".to_string() focused=Signal::derive(|| false)
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {})
+                focused_button=Signal::derive(|| 0usize)
+                on_hover=Callback::new(|_: usize| {}) />
         }
     });
 
@@ -388,8 +402,10 @@ fn dom_hero_banner_progress_bar() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <HeroBanner item=hero_item_with_progress(0.75) base="http://base".to_string() focused=false
-                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {}) />
+            <HeroBanner item=hero_item_with_progress(0.75) base="http://base".to_string() focused=Signal::derive(|| false)
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {})
+                focused_button=Signal::derive(|| 0usize)
+                on_hover=Callback::new(|_: usize| {}) />
         }
     });
 
@@ -410,8 +426,10 @@ fn dom_hero_banner_no_progress_bar_at_zero() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <HeroBanner item=hero_item_with_progress(0.0) base="http://base".to_string() focused=false
-                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {}) />
+            <HeroBanner item=hero_item_with_progress(0.0) base="http://base".to_string() focused=Signal::derive(|| false)
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {})
+                focused_button=Signal::derive(|| 0usize)
+                on_hover=Callback::new(|_: usize| {}) />
         }
     });
 
@@ -426,14 +444,16 @@ fn dom_hero_banner_no_progress_bar_at_zero() {
     remove_container(&container);
 }
 
-/// HeroBanner has "focused" class when focused=true.
+/// HeroBanner has "focused" class when focused=Signal::derive(|| true).
 #[wasm_bindgen_test]
 fn dom_hero_banner_focused_class() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <HeroBanner item=hero_item() base="http://base".to_string() focused=true
-                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {}) />
+            <HeroBanner item=hero_item() base="http://base".to_string() focused=Signal::derive(|| true)
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {})
+                focused_button=Signal::derive(|| 0usize)
+                on_hover=Callback::new(|_: usize| {}) />
         }
     });
 
@@ -445,7 +465,7 @@ fn dom_hero_banner_focused_class() {
     let cls = hero.get_attribute("class").unwrap_or_default();
     assert!(
         cls.split_whitespace().any(|c| c == "focused"),
-        "expected 'focused' in class when focused=true, got: {cls:?}"
+        "expected 'focused' in class when focused=Signal::derive(|| true), got: {cls:?}"
     );
 
     remove_container(&container);
@@ -457,8 +477,10 @@ fn dom_hero_banner_subtitle_rendered() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <HeroBanner item=hero_item_with_subtitle() base="http://base".to_string() focused=false
-                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {}) />
+            <HeroBanner item=hero_item_with_subtitle() base="http://base".to_string() focused=Signal::derive(|| false)
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {})
+                focused_button=Signal::derive(|| 0usize)
+                on_hover=Callback::new(|_: usize| {}) />
         }
     });
 
@@ -478,8 +500,10 @@ fn dom_hero_banner_backdrop_src() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <HeroBanner item=hero_item() base="http://base".to_string() focused=false
-                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {}) />
+            <HeroBanner item=hero_item() base="http://base".to_string() focused=Signal::derive(|| false)
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {})
+                focused_button=Signal::derive(|| 0usize)
+                on_hover=Callback::new(|_: usize| {}) />
         }
     });
 
@@ -503,9 +527,11 @@ fn dom_hero_banner_play_button_fires_callback() {
     leptos::mount_to(container.clone(), move || {
         let fired_inner = fired_clone.clone();
         leptos::view! {
-            <HeroBanner item=hero_item() base="http://base".to_string() focused=false
+            <HeroBanner item=hero_item() base="http://base".to_string() focused=Signal::derive(|| false)
                 on_play=Callback::new(move |_| fired_inner.set(true))
-                on_details=Callback::new(|_| {}) />
+                on_details=Callback::new(|_| {})
+                focused_button=Signal::derive(|| 0usize)
+                on_hover=Callback::new(|_: usize| {}) />
         }
     });
 
@@ -530,8 +556,10 @@ fn dom_hero_banner_hides_play_for_details_only_item() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <HeroBanner item=hero_item_with_details_action() base="http://base".to_string() focused=false
-                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {}) />
+            <HeroBanner item=hero_item_with_details_action() base="http://base".to_string() focused=Signal::derive(|| false)
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {})
+                focused_button=Signal::derive(|| 0usize)
+                on_hover=Callback::new(|_: usize| {}) />
         }
     });
 

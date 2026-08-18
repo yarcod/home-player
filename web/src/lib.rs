@@ -14,6 +14,7 @@ pub mod model;
 pub mod nav;
 pub mod player;
 pub mod reporter;
+pub mod scroll;
 
 use crate::components::browse;
 use crate::components::browse::BrowseScreen;
@@ -221,6 +222,8 @@ pub fn App() -> impl IntoView {
     // renders as an entirely black screen — indistinguishable from a crash,
     // and the first thing anyone does is go looking for a bug in the UI.
     let load_error = create_rw_signal(None::<String>);
+    // Incremented on every play/pause key; PlayerView watches it.
+    let play_pause = create_rw_signal(0u32);
     // The item id of the launch the user currently has open, shared by every
     // launch entry point, the WS handler, and cancel. Only messages for this
     // item are ever applied (see `classify_launch_msg`) — this is what stops
@@ -319,6 +322,25 @@ pub fn App() -> impl IntoView {
         history::install_back_handler(closed_a_layer);
     }
 
+    // Follow focus with the viewport.
+    //
+    // Navigation moves an index, not the viewport, so without this focus
+    // walks off the bottom of the page — or past the end of a row — and keeps
+    // moving where you cannot see it. Both focus signals feed the same
+    // effect because both drive the same `.card.focused` class.
+    create_effect(move |_| {
+        let on_hero = focus.get().on_hero;
+        browse_focus.get();
+        let in_library = browsing.get();
+        if on_hero && !in_library {
+            // The hero is not a card, so scrolling "the focused card" into
+            // view found nothing and left the page mid-scroll.
+            scroll::scroll_to_top();
+        } else {
+            scroll::scroll_focused_into_view_next_frame();
+        }
+    });
+
     // Input handling.
     {
         let base_for_input = base.clone();
@@ -341,6 +363,16 @@ pub fn App() -> impl IntoView {
             // Back unwinds the deepest layer first, so one key does the
             // obvious thing wherever you are — including closing the library,
             // which previously had no way out at all.
+            // Transport keys belong to the player and to nothing else, so
+            // they are handled before any navigation and ignored otherwise —
+            // Space must not scroll the homescreen.
+            if matches!(dir, Direction::PlayPause) {
+                if playing.get_untracked().is_some() {
+                    play_pause.update(|n| *n = n.wrapping_add(1));
+                }
+                return;
+            }
+
             if matches!(dir, Direction::Back) {
                 if playing.get_untracked().is_some() {
                     playing.set(None);
@@ -382,7 +414,16 @@ pub fn App() -> impl IntoView {
                 }
                 Direction::Select => {
                     let current = rows.get_untracked();
-                    if let Some(item) = focused_item(&current, focus.get_untracked()) {
+                    let f = focus.get_untracked();
+                    // On the hero, Select acts on whichever button is focused;
+                    // otherwise Details would be unreachable by remote.
+                    if f.on_hero && f.col >= 1 {
+                        if let Some(item) = focused_item(&current, f) {
+                            overlay.set(Some(item));
+                        }
+                        return;
+                    }
+                    if let Some(item) = focused_item(&current, f) {
                         activate_item(
                             item,
                             &base_for_input,
@@ -428,8 +469,11 @@ pub fn App() -> impl IntoView {
                 }.into_view(),
             })}
             {move || {
+                // Deliberately does NOT read `focus`: doing so re-rendered
+                // every card on every keypress, which reset each row's
+                // scrollLeft and made the smooth scroll animate from the far
+                // left of the row. Focus reaches the cards as a signal.
                 let rs = rows.get();
-                let f = focus.get();
                 let base = base_for_view.clone();
                 let active_launch = active_launch_for_rows.clone();
                 let hero_item = select_hero(&rs);
@@ -441,7 +485,12 @@ pub fn App() -> impl IntoView {
                         let base_for_play = base.clone();
                         let active_launch_for_play = active_launch.clone();
                         view! {
-                            <HeroBanner item=hi base=base.clone() focused=f.on_hero
+                            <HeroBanner item=hi base=base.clone()
+                                focused=Signal::derive(move || focus.get().on_hero)
+                                focused_button=Signal::derive(move || focus.get().col)
+                                on_hover=Callback::new(move |btn: usize| {
+                                    focus.set(Focus { row: 0, col: btn, on_hero: true })
+                                })
                                 on_play=Callback::new(move |_| {
                                     // Spec: GPU orchestration — Play on a game shows launch
                                     // progress instead of dispatching Moonlight blind.
@@ -470,8 +519,6 @@ pub fn App() -> impl IntoView {
                         }
                     })}
                     {rs.into_iter().enumerate().map(|(idx, row)| {
-                        let active = !f.on_hero && f.row == idx;
-                        let col = if active { f.col } else { 0 };
                         let base_for_select = base.clone();
                         let active_launch_for_select = active_launch.clone();
                         let on_select = Callback::new(move |col: usize| {
@@ -491,8 +538,11 @@ pub fn App() -> impl IntoView {
                                 );
                             }
                         });
-                        view! { <ContentRow row base=base.clone() active focused_col=col
-                                            on_select /> }
+                        let on_hover = Callback::new(move |col: usize| {
+                            focus.set(Focus { row: idx, col, on_hero: false });
+                        });
+                        view! { <ContentRow row base=base.clone() row_index=idx focus
+                                            on_select on_hover /> }
                     }).collect_view()}
                 }
             }}
@@ -578,7 +628,8 @@ pub fn App() -> impl IntoView {
                 }
             })}
             {move || playing.get().map(|url| view! {
-                <PlayerView url base=backend_base_url() on_close=Callback::new(move |_| playing.set(None)) />
+                <PlayerView url base=backend_base_url() play_pause
+                                            on_close=Callback::new(move |_| playing.set(None)) />
             })}
             {
                 let base_for_confirm = base_for_launch.clone();

@@ -25,11 +25,18 @@ body { background: var(--bg); color: var(--text); font-family: system-ui, sans-s
 .progress { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255,255,255,.2); }
 .progress-fill { height: 100%; background: var(--accent); }
 
-.content-row { padding: 1rem 0 1.5rem; }
+.content-row { padding: .5rem 0 0; }
 .row-title { margin: 0 0 .6rem 2rem; font-size: 1.1rem; color: var(--text-dim); }
 .row-title.active { color: var(--text); }
-.row-track { display: flex; gap: 1rem; padding: 0 2rem; overflow-x: auto; scroll-behavior: smooth;
-             scrollbar-width: none; }
+// The track scrolls horizontally, which makes overflow-y compute to auto as
+// well — so the focused card's scale and its 24px glow were being sliced off
+// top and bottom. The vertical padding is the room they need; the row's own
+// bottom padding shrinks to keep the rhythm between rows unchanged.
+// 2rem clears both halves of the focus treatment: the card grows ~9px per
+// side at scale 1.1, and its glow blurs 24px beyond that. Measured at 1.25rem
+// the card fit but the halo was still being sliced.
+.row-track { display: flex; gap: 1rem; padding: 2rem; overflow-x: auto;
+             scroll-behavior: smooth; scrollbar-width: none; }
 .row-track::-webkit-scrollbar { display: none; }
 .hero { position: relative; width: 100%; height: 40vh; overflow: hidden; }
 .hero-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -144,7 +151,7 @@ body { background: var(--bg); color: var(--text); font-family: system-ui, sans-s
 // were clipped mid-scale instead of growing outward. The negative margin
 // cancels it visually so a resting card still lines up with the heading.
 .browse-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: .5rem;
-               padding: 1rem 1.25rem; margin-left: -1.25rem; overflow-y: auto;
+               padding: 1.5rem 2rem; margin-left: -2rem; overflow-y: auto;
                flex: 1; align-content: start; scrollbar-width: none; }
 // The slack lives on a wrapper, not on the card: padding on .card would eat
 // into the artwork instead of reserving room around it. A card fills 90% of

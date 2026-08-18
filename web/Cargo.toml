@@ -18,6 +18,8 @@ web-sys = { version = "0.3", features = [
   "WebSocket", "MessageEvent", "CloseEvent",
   "MediaSource",
   "HtmlTrackElement", "TextTrack", "TextTrackMode", "NodeList",
+  "ScrollIntoViewOptions", "ScrollBehavior", "ScrollLogicalPosition", "ScrollToOptions",
+  "PopStateEvent",
 ] }
 gloo-net = { version = "0.6", features = ["http", "websocket"] }
 gloo-timers = { version = "0.3", features = ["futures"] }

@@ -23,7 +23,16 @@ enum PlayerStatus {
 }
 
 #[component]
-pub fn PlayerView(url: String, base: String, on_close: Callback<()>) -> impl IntoView {
+pub fn PlayerView(
+    url: String,
+    base: String,
+    on_close: Callback<()>,
+    /// Bumped by the app when a play/pause key arrives. A counter rather than
+    /// a bool because the meaningful event is "the user pressed it again",
+    /// which a toggle flag cannot express when the video is paused by other
+    /// means (buffering, the native controls, losing the stream).
+    play_pause: RwSignal<u32>,
+) -> impl IntoView {
     let video_ref: NodeRef<Video> = create_node_ref();
     let attach_handle: Rc<RefCell<Option<AttachHandle>>> = Rc::new(RefCell::new(None));
     let report_ctx: Rc<RefCell<Option<Rc<ReportContext>>>> = Rc::new(RefCell::new(None));
@@ -359,6 +368,24 @@ pub fn PlayerView(url: String, base: String, on_close: Callback<()>) -> impl Int
         move |_| progress_now()
     };
     let on_seeked = move |_| progress_now();
+
+    // Transport keys go through the app's single input handler like
+    // everything else, arriving here as a signal rather than as a second
+    // keydown listener that would race the first.
+    create_effect(move |prev: Option<u32>| {
+        let tick = play_pause.get();
+        // Mounting is not a keypress, so the first run only records the value.
+        if prev.is_some() && prev != Some(tick) {
+            if let Some(video) = video_ref.get_untracked() {
+                if video.paused() {
+                    let _ = video.play();
+                } else {
+                    let _ = video.pause();
+                }
+            }
+        }
+        tick
+    });
 
     let base_for_tracks = base.clone();
     view! {

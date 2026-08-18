@@ -73,7 +73,7 @@ fn dom_landscape_card_img_src() {
     let base = "http://base";
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <LandscapeCard item=item() base=base.to_string() focused=false on_click=leptos::Callback::new(|_| {}) />
+            <LandscapeCard item=item() base=base.to_string() focused=Signal::derive(|| false) on_click=leptos::Callback::new(|_| {}) on_hover=Callback::new(|_| {}) />
         }
     });
 
@@ -94,7 +94,7 @@ fn dom_landscape_inset_progress_width() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <LandscapeInsetCard item=item_with_progress(0.5) base="http://b".to_string() focused=false on_click=leptos::Callback::new(|_| {}) />
+            <LandscapeInsetCard item=item_with_progress(0.5) base="http://b".to_string() focused=Signal::derive(|| false) on_click=leptos::Callback::new(|_| {}) on_hover=Callback::new(|_| {}) />
         }
     });
 
@@ -111,13 +111,13 @@ fn dom_landscape_inset_progress_width() {
     remove_container(&container);
 }
 
-/// Test 3a: focused=true adds the "focused" class to the card root.
+/// Test 3a: focused=Signal::derive(|| true) adds the "focused" class to the card root.
 #[wasm_bindgen_test]
 fn dom_landscape_card_focused_class_present() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <LandscapeCard item=item() base="http://b".to_string() focused=true on_click=leptos::Callback::new(|_| {}) />
+            <LandscapeCard item=item() base="http://b".to_string() focused=Signal::derive(|| true) on_click=leptos::Callback::new(|_| {}) on_hover=Callback::new(|_| {}) />
         }
     });
 
@@ -135,13 +135,13 @@ fn dom_landscape_card_focused_class_present() {
     remove_container(&container);
 }
 
-/// Test 3b: focused=false does NOT include "focused" in the card's class list.
+/// Test 3b: focused=Signal::derive(|| false) does NOT include "focused" in the card's class list.
 #[wasm_bindgen_test]
 fn dom_landscape_card_not_focused_class_absent() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <LandscapeCard item=item() base="http://b".to_string() focused=false on_click=leptos::Callback::new(|_| {}) />
+            <LandscapeCard item=item() base="http://b".to_string() focused=Signal::derive(|| false) on_click=leptos::Callback::new(|_| {}) on_hover=Callback::new(|_| {}) />
         }
     });
 
@@ -172,8 +172,8 @@ fn dom_landscape_card_click_fires_on_click() {
     let clicked_in = clicked.clone();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <LandscapeCard item=item() base="http://b".to_string() focused=false
-                on_click=Callback::new(move |_| clicked_in.set(true)) />
+            <LandscapeCard item=item() base="http://b".to_string() focused=Signal::derive(|| false)
+                on_click=Callback::new(move |_| clicked_in.set(true)) on_hover=Callback::new(|_| {}) />
         }
     });
 
@@ -262,11 +262,86 @@ fn card_renders_the_install_badge_and_bar() {
         r#"{"job_id":"j1","game_id":"g","state":"downloading","percent":50.0}"#,
     );
     mount_to_body(move || {
-        view! { <LandscapeInsetCard item=item base="".to_string() focused=false
-                                    on_click=Callback::new(|_| {}) /> }
+        view! { <LandscapeInsetCard item=item base="".to_string() focused=Signal::derive(|| false)
+                                    on_click=Callback::new(|_| {})  on_hover=Callback::new(|_| {}) /> }
     });
     let doc = leptos::document();
     let badge = doc.query_selector(".install-badge").unwrap().expect("badge");
     assert!(badge.text_content().unwrap().contains("Installing"));
     assert!(doc.query_selector(".progress-fill").unwrap().is_some());
+}
+
+// --- hover moves selection --------------------------------------------------
+
+#[wasm_bindgen_test]
+fn hovering_a_card_fires_on_hover() {
+    // Pointer users expect the highlight to follow the mouse; before this the
+    // card only responded to clicks.
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let hovered = Rc::new(Cell::new(false));
+    let hovered_in = hovered.clone();
+    let container = {
+        use wasm_bindgen::JsCast;
+        let doc = leptos::document();
+        let c = doc.create_element("div").unwrap().dyn_into::<web_sys::HtmlElement>().unwrap();
+        doc.body().unwrap().append_child(&c).unwrap();
+        c
+    };
+    leptos::mount_to(container.clone(), move || {
+        view! {
+            <LandscapeCard item=item() base="http://b".to_string()
+                focused=Signal::derive(|| false)
+                on_click=Callback::new(|_| {})
+                on_hover=Callback::new(move |_| hovered_in.set(true)) />
+        }
+    });
+
+    let card = container
+        .query_selector("[data-testid=card-landscape]")
+        .unwrap()
+        .expect("card")
+        .dyn_into::<web_sys::HtmlElement>()
+        .unwrap();
+    let evt = web_sys::MouseEvent::new("mouseenter").unwrap();
+    card.dispatch_event(&evt).unwrap();
+
+    assert!(hovered.get(), "mouseenter must move selection");
+    container.remove();
+}
+
+#[wasm_bindgen_test]
+fn focus_class_follows_the_signal_without_remounting() {
+    // The card must react to focus in place. Re-rendering the list instead
+    // recreated every card, which reset each row's scrollLeft and made the
+    // smooth scroll animate from the far left of the row.
+    use wasm_bindgen::JsCast;
+    let focused = create_rw_signal(false);
+    let doc = leptos::document();
+    let container = doc
+        .create_element("div")
+        .unwrap()
+        .dyn_into::<web_sys::HtmlElement>()
+        .unwrap();
+    doc.body().unwrap().append_child(&container).unwrap();
+
+    leptos::mount_to(container.clone(), move || {
+        view! {
+            <LandscapeCard item=item() base="http://b".to_string()
+                focused=Signal::derive(move || focused.get())
+                on_click=Callback::new(|_| {})
+                on_hover=Callback::new(|_| {}) />
+        }
+    });
+
+    let card = container.query_selector("[data-testid=card-landscape]").unwrap().unwrap();
+    assert!(!card.class_name().contains("focused"));
+
+    focused.set(true);
+    // Same element, updated class — not a replacement node.
+    let after = container.query_selector("[data-testid=card-landscape]").unwrap().unwrap();
+    assert!(after.class_name().contains("focused"));
+    assert!(card.is_same_node(Some(&after)), "card must not be remounted");
+    container.remove();
 }

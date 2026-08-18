@@ -191,19 +191,22 @@ pub fn BrowseScreen(
             <div class="browse-body">
                 <div class="browse-grid" data-testid="browse-grid">
                     {move || {
-                        let f = focus.get();
-                        let active = flat_index(f);
+                        // Reads `items`, never `focus`: a focus change must
+                        // update classes in place rather than rebuild the grid,
+                        // or the scroll position jumps back to the top.
                         items.get().into_iter().enumerate().map(|(idx, item)| {
-                            let focused = idx == active;
+                            let focused = Signal::derive(move || flat_index(focus.get()) == idx);
+                            let at = Focus {
+                                row: idx / COLUMNS,
+                                col: idx % COLUMNS,
+                                on_hero: false,
+                            };
                             view! {
                                 <div class="browse-cell">
                                 <PosterCard item base="".to_string() focused
+                                            on_hover=Callback::new(move |_| focus.set(at))
                                             on_click=Callback::new(move |_| {
-                                                focus.set(Focus {
-                                                    row: idx / COLUMNS,
-                                                    col: idx % COLUMNS,
-                                                    on_hero: false,
-                                                });
+                                                focus.set(at);
                                                 if let Some(it) =
                                                     items.get_untracked().get(idx).cloned()
                                                 {
