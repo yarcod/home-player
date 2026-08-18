@@ -1,4 +1,7 @@
 use home_player_web::nav::{move_focus, Direction, Focus, Grid};
+use home_player_web::scroll::{
+    note_key_focus, pointer_in_edge_zone, should_scroll_for_focus, EDGE_FRACTION,
+};
 use wasm_bindgen_test::*;
 
 wasm_bindgen_test_configure!(run_in_browser);
@@ -149,4 +152,54 @@ fn leaving_the_hero_resets_the_column() {
     let row = move_focus(&grid, on_details, Direction::Down);
     assert!(!row.on_hero);
     assert_eq!(row.col, 0);
+}
+
+// --- pointer-driven scrolling ------------------------------------------------
+
+#[wasm_bindgen_test]
+fn pointer_near_the_left_edge_is_in_the_scroll_zone() {
+    // 10% of 1000px is 100px.
+    assert!(pointer_in_edge_zone(50, 1000.0));
+    assert!(pointer_in_edge_zone(0, 1000.0));
+}
+
+#[wasm_bindgen_test]
+fn pointer_near_the_right_edge_is_in_the_scroll_zone() {
+    assert!(pointer_in_edge_zone(950, 1000.0));
+}
+
+#[wasm_bindgen_test]
+fn pointer_in_the_middle_does_not_scroll() {
+    // The bug this guards: centring the hovered card slid it out from under
+    // the cursor, so a card was only clickable near the middle of the screen.
+    for x in [150, 400, 500, 700, 850] {
+        assert!(!pointer_in_edge_zone(x, 1000.0), "x={x} must not scroll");
+    }
+}
+
+#[wasm_bindgen_test]
+fn the_edge_zone_is_a_tenth_of_the_viewport() {
+    assert_eq!(EDGE_FRACTION, 0.10);
+    // Just inside and just outside the boundary.
+    assert!(pointer_in_edge_zone(99, 1000.0));
+    assert!(!pointer_in_edge_zone(101, 1000.0));
+}
+
+#[wasm_bindgen_test]
+fn edge_zone_scales_with_viewport_width() {
+    // 200px into a narrow window is the middle; into a wide one it is the edge.
+    assert!(!pointer_in_edge_zone(200, 1000.0));
+    assert!(pointer_in_edge_zone(200, 4000.0));
+}
+
+#[wasm_bindgen_test]
+fn a_zero_width_viewport_never_scrolls() {
+    assert!(!pointer_in_edge_zone(0, 0.0));
+}
+
+#[wasm_bindgen_test]
+fn key_focus_always_scrolls() {
+    // Keys must bring the card to you: you cannot see where focus went.
+    note_key_focus();
+    assert!(should_scroll_for_focus());
 }

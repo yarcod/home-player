@@ -6,8 +6,57 @@
 //! horizontally inside their own track and the page scrolls vertically, so the
 //! focused element has to ask for both.
 
+use std::cell::Cell;
+
 use wasm_bindgen::JsCast;
 use web_sys::{ScrollBehavior, ScrollIntoViewOptions, ScrollLogicalPosition};
+
+/// Fraction of the viewport at each edge that acts as a scroll zone.
+pub const EDGE_FRACTION: f64 = 0.10;
+
+thread_local! {
+    /// Where the pointer was when it last moved focus; `None` when focus was
+    /// last moved by a key.
+    static POINTER_X: Cell<Option<i32>> = const { Cell::new(None) };
+}
+
+/// Focus moved because the pointer entered a card, at this x position.
+pub fn note_pointer_focus(x: i32) {
+    POINTER_X.with(|p| p.set(Some(x)));
+}
+
+/// Focus moved because of a key or remote press.
+pub fn note_key_focus() {
+    POINTER_X.with(|p| p.set(None));
+}
+
+/// Is `x` inside the scroll zone at either edge of a viewport `width` wide?
+pub fn pointer_in_edge_zone(x: i32, width: f64) -> bool {
+    if width <= 0.0 {
+        return false;
+    }
+    let margin = width * EDGE_FRACTION;
+    (x as f64) < margin || (x as f64) > width - margin
+}
+
+/// Whether the current focus change should scroll the view.
+///
+/// Keys always scroll: the focused card has to come to you, because you
+/// cannot see where it went. The pointer is the opposite — you are already
+/// looking at the thing you are pointing at, and centring it slides the card
+/// out from under the cursor, which made cards near-impossible to click
+/// anywhere but dead centre. So a hover only scrolls from the edge zone,
+/// where scrolling is obviously what you are asking for.
+pub fn should_scroll_for_focus() -> bool {
+    let Some(x) = POINTER_X.with(|p| p.get()) else {
+        return true; // key-driven
+    };
+    let width = web_sys::window()
+        .and_then(|w| w.inner_width().ok())
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    pointer_in_edge_zone(x, width)
+}
 
 /// Scroll whichever card currently has focus into view.
 ///
@@ -52,5 +101,8 @@ pub fn scroll_to_top() {
 /// Reading the focused element in the same tick finds the *previous* one,
 /// because Leptos has not applied the class change yet.
 pub fn scroll_focused_into_view_next_frame() {
+    if !should_scroll_for_focus() {
+        return;
+    }
     leptos::request_animation_frame(scroll_focused_into_view);
 }

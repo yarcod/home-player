@@ -19,6 +19,7 @@ web-sys = { version = "0.3", features = [
   "MediaSource",
   "HtmlTrackElement", "TextTrack", "TextTrackMode", "NodeList",
   "ScrollIntoViewOptions", "ScrollBehavior", "ScrollLogicalPosition", "ScrollToOptions",
+  "MouseEvent",
   "PopStateEvent",
 ] }
 gloo-net = { version = "0.6", features = ["http", "websocket"] }

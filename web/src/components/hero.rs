@@ -46,12 +46,18 @@ pub fn HeroBanner(
                     {show_play.then(|| view! {
                         <button class="hero-btn primary" data-testid="hero-play"
                             class:focused=move || play_focused.get()
-                            on:mouseenter=move |_| on_hover.call(0)
+                            on:mouseenter=move |ev: web_sys::MouseEvent| {
+                                crate::scroll::note_pointer_focus(ev.client_x());
+                                on_hover.call(0)
+                            }
                             on:click=move |_| on_play.call(())>{resume_label}</button>
                     })}
                     <button class="hero-btn" data-testid="hero-details"
                         class:focused=move || details_focused.get()
-                        on:mouseenter=move |_| on_hover.call(1)
+                        on:mouseenter=move |ev: web_sys::MouseEvent| {
+                            crate::scroll::note_pointer_focus(ev.client_x());
+                            on_hover.call(1)
+                        }
                         on:click=move |_| on_details.call(())>"Details"</button>
                 </div>
             </div>

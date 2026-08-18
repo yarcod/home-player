@@ -346,6 +346,9 @@ pub fn App() -> impl IntoView {
         let base_for_input = base.clone();
         let active_launch_for_input = active_launch.clone();
         input::register_input(move |dir| {
+            // A key press should always bring the focused card to you; only a
+            // hover is position-sensitive (see scroll::should_scroll_for_focus).
+            scroll::note_key_focus();
             // The launch overlay owns input exclusively while visible: its
             // buttons are otherwise unreachable on a remote/gamepad-only TV,
             // and focus must not move under the opaque overlay. Checked first,

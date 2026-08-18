@@ -81,7 +81,10 @@ pub fn LandscapeCard(
     view! {
         <div class="card landscape" class:focused=move || focused.get()
              data-testid="card-landscape"
-             on:mouseenter=move |_| on_hover.call(())
+             on:mouseenter=move |ev: web_sys::MouseEvent| {
+                 crate::scroll::note_pointer_focus(ev.client_x());
+                 on_hover.call(())
+             }
              on:click=move |_| on_click.call(())>
             {src.map(|s| view! { <img class="card-art" src=s /> })}
             {badge.map(|b| view! { <span class="badge">{b}</span> })}
@@ -107,7 +110,10 @@ pub fn LandscapeInsetCard(
     view! {
         <div class="card landscape-inset" class:focused=move || focused.get()
              data-testid="card-landscape-inset"
-             on:mouseenter=move |_| on_hover.call(())
+             on:mouseenter=move |ev: web_sys::MouseEvent| {
+                 crate::scroll::note_pointer_focus(ev.client_x());
+                 on_hover.call(())
+             }
              on:click=move |_| on_click.call(())>
             {src.map(|s| view! { <img class="card-art" src=s /> })}
             {install}
@@ -136,7 +142,10 @@ pub fn PosterCard(
     view! {
         <div class="card poster" class:focused=move || focused.get()
              data-testid="card-poster"
-             on:mouseenter=move |_| on_hover.call(())
+             on:mouseenter=move |ev: web_sys::MouseEvent| {
+                 crate::scroll::note_pointer_focus(ev.client_x());
+                 on_hover.call(())
+             }
              on:click=move |_| on_click.call(())>
             {src.map(|s| view! { <img class="card-art" src=s /> })}
             {install}
@@ -156,7 +165,10 @@ pub fn BrowseEntryCard(
     view! {
         <div class="card landscape-inset browse-card" class:focused=move || focused.get()
              data-testid="browse-entry"
-             on:mouseenter=move |_| on_hover.call(())
+             on:mouseenter=move |ev: web_sys::MouseEvent| {
+                 crate::scroll::note_pointer_focus(ev.client_x());
+                 on_hover.call(())
+             }
              on:click=move |_| on_click.call(())>
             <div class="card-caption">
                 <span class="card-title">"Browse library"</span>
