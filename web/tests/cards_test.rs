@@ -1,5 +1,5 @@
 use home_player_web::components::cards::{
-    card_image_src, install_progress, request_badge, LandscapeCard, LandscapeInsetCard,
+    card_image_src, install_progress, request_badge_at, LandscapeCard, LandscapeInsetCard,
     PosterCard,
 };
 use home_player_web::model::{Action, ActionType, CardStyle, Item, ItemType};
@@ -361,95 +361,79 @@ fn upcoming_with(state: Option<&str>, extra: &str) -> Item {
     }
 }
 
+const TODAY: &str = "2026-08-18";
+
 #[wasm_bindgen_test]
-fn each_request_state_has_its_own_badge() {
-    assert_eq!(request_badge(&upcoming_with(Some("requested"), "")), Some("Requested"));
-    assert_eq!(request_badge(&upcoming_with(Some("approved"), "")), Some("Approved"));
-    assert_eq!(request_badge(&upcoming_with(Some("downloading"), "")), Some("Downloading"));
-    assert_eq!(request_badge(&upcoming_with(Some("available"), "")), Some("Now available"));
+fn a_release_still_in_the_future_shows_its_date() {
+    // Seerr calls a request "processing" the moment it hands it to Radarr.
+    // For a 2027 film that means nothing is happening, so "Downloading" is a
+    // lie; the date is the only true thing we know.
+    let item = upcoming_with(Some("downloading"), r#","expected_at":"2027-03-11""#);
+    assert_eq!(request_badge_at(&item, TODAY).as_deref(), Some("2027-03-11"));
 }
 
 #[wasm_bindgen_test]
-fn arrived_reads_differently_from_merely_approved() {
-    // The whole point of the row: you can tell what you can watch now.
-    assert_ne!(
-        request_badge(&upcoming_with(Some("available"), "")),
-        request_badge(&upcoming_with(Some("approved"), ""))
-    );
+fn a_released_title_being_fetched_says_downloading() {
+    let item = upcoming_with(Some("downloading"), r#","expected_at":"2026-01-01""#);
+    assert_eq!(request_badge_at(&item, TODAY).as_deref(), Some("Downloading"));
 }
 
 #[wasm_bindgen_test]
-fn an_item_with_no_request_state_has_no_request_badge() {
-    assert_eq!(request_badge(&upcoming_with(None, r#""status":"pending""#)), None);
+fn due_but_not_found_says_searching() {
+    // The Minions case: out, wanted, and nothing on the indexers. The only
+    // state where something might genuinely be wrong.
+    let item = upcoming_with(Some("searching"), r#","expected_at":"2026-08-11""#);
+    assert_eq!(request_badge_at(&item, TODAY).as_deref(), Some("Searching…"));
 }
 
 #[wasm_bindgen_test]
-fn an_unknown_state_yields_no_badge_rather_than_a_wrong_one() {
-    assert_eq!(request_badge(&upcoming_with(Some("teleporting"), "")), None);
+fn available_outranks_everything_including_a_future_date() {
+    let item = upcoming_with(Some("available"), r#","expected_at":"2027-03-11""#);
+    assert_eq!(request_badge_at(&item, TODAY).as_deref(), Some("Now available"));
 }
 
 #[wasm_bindgen_test]
-fn the_request_badge_wins_over_the_calendar_date() {
-    // "Now available" beats a release date that has already passed.
-    let item = upcoming_with(Some("available"), r#","air_date":"2026-06-24""#);
-    mount_to_body(move || {
-        view! { <LandscapeCard item base="".to_string() focused=Signal::derive(|| false)
-                               on_click=Callback::new(|_| {})
-                               on_hover=Callback::new(|_| {}) /> }
-    });
-    let badge = leptos::document().query_selector(".badge").unwrap().expect("badge");
-    assert_eq!(badge.text_content().unwrap(), "Now available");
+fn a_pending_request_reads_as_requested() {
+    let item = upcoming_with(Some("requested"), "");
+    assert_eq!(request_badge_at(&item, TODAY).as_deref(), Some("Requested"));
+}
+
+#[wasm_bindgen_test]
+fn an_approved_request_with_no_date_reads_as_approved() {
+    let item = upcoming_with(Some("approved"), "");
+    assert_eq!(request_badge_at(&item, TODAY).as_deref(), Some("Approved"));
+}
+
+#[wasm_bindgen_test]
+fn a_bare_calendar_entry_shows_its_date() {
+    let item = upcoming_with(None, r#""expected_at":"2026-09-01""#);
+    assert_eq!(request_badge_at(&item, TODAY).as_deref(), Some("2026-09-01"));
+}
+
+#[wasm_bindgen_test]
+fn today_counts_as_released_not_upcoming() {
+    let item = upcoming_with(Some("searching"), r#","expected_at":"2026-08-18""#);
+    assert_eq!(request_badge_at(&item, TODAY).as_deref(), Some("Searching…"));
+}
+
+#[wasm_bindgen_test]
+fn nothing_known_yields_no_badge() {
+    assert_eq!(request_badge_at(&upcoming_with(None, ""), TODAY), None);
 }
 
 #[wasm_bindgen_test]
 fn poster_cards_show_badges_too() {
     // The upcoming rows are poster-styled, so a badge that only rendered on
     // landscape cards was invisible exactly where it mattered.
-    let item = upcoming_with(Some("downloading"), "");
+    let item = upcoming_with(Some("searching"), r#","expected_at":"2026-01-01""#);
     mount_to_body(move || {
         view! { <PosterCard item base="".to_string() focused=Signal::derive(|| false)
                             on_click=Callback::new(|_| {})
                             on_hover=Callback::new(|_| {}) /> }
     });
-    let card = leptos::document()
+    let badge = leptos::document()
         .query_selector("[data-testid=card-poster] .badge")
         .unwrap()
         .expect("poster cards must render badges");
-    assert_eq!(card.text_content().unwrap(), "Downloading");
-}
-
-#[wasm_bindgen_test]
-fn an_unrequested_calendar_entry_badges_its_date() {
-    // Not Radarr's internal word "pending", which reads as noise beside
-    // "Downloading" on the neighbouring card.
-    let item = upcoming_with(None, r#""status":"pending","expected_at":"2026-08-11""#);
-    assert_eq!(badge_of(&item).as_deref(), Some("2026-08-11"));
-}
-
-#[wasm_bindgen_test]
-fn a_downloaded_calendar_entry_reads_as_available() {
-    // The composer drops watched ones, so whatever is left is here to watch —
-    // and should say so in the same words the requested path uses.
-    let item = upcoming_with(None, r#""status":"downloaded""#);
-    assert_eq!(badge_of(&item).as_deref(), Some("Now available"));
-}
-
-#[wasm_bindgen_test]
-fn a_request_state_still_beats_the_calendar_date() {
-    let item = upcoming_with(Some("downloading"), r#","expected_at":"2027-03-11""#);
-    assert_eq!(badge_of(&item).as_deref(), Some("Downloading"));
-}
-
-/// Render a card and read whatever badge it shows.
-fn badge_of(item: &Item) -> Option<String> {
-    let item = item.clone();
-    mount_to_body(move || {
-        view! { <PosterCard item base="".to_string() focused=Signal::derive(|| false)
-                            on_click=Callback::new(|_| {})
-                            on_hover=Callback::new(|_| {}) /> }
-    });
-    let cards = leptos::document().query_selector_all("[data-testid=card-poster]").unwrap();
-    let last = cards.item(cards.length() - 1).unwrap();
-    let el = last.dyn_ref::<web_sys::Element>().unwrap();
-    el.query_selector(".badge").unwrap().and_then(|b| b.text_content())
+    assert_eq!(badge.text_content().unwrap(), "Searching…");
 }

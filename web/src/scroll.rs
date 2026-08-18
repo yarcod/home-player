@@ -8,11 +8,48 @@
 
 use std::cell::Cell;
 
+use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{ScrollBehavior, ScrollIntoViewOptions, ScrollLogicalPosition};
 
-/// Fraction of the viewport at each edge that acts as a scroll zone.
-pub const EDGE_FRACTION: f64 = 0.10;
+/// Where edge scrolling begins, as a fraction of viewport width.
+pub const EDGE_OUTER: f64 = 0.20;
+/// Where it reaches full speed. Between the two the speed ramps, so dwelling
+/// just inside the zone nudges the row and pushing to the rim moves fast —
+/// the control a single on/off threshold cannot give.
+pub const EDGE_INNER: f64 = 0.05;
+/// Pixels per frame at full speed (~840px/s at 60fps).
+pub const MAX_EDGE_SPEED_PX: f64 = 14.0;
+
+/// Kept for the focus rule below.
+pub const EDGE_FRACTION: f64 = EDGE_OUTER;
+
+fn ramp(fraction_from_edge: f64) -> f64 {
+    if fraction_from_edge >= EDGE_OUTER {
+        0.0
+    } else if fraction_from_edge <= EDGE_INNER {
+        1.0
+    } else {
+        (EDGE_OUTER - fraction_from_edge) / (EDGE_OUTER - EDGE_INNER)
+    }
+}
+
+/// Pixels to scroll this frame for a pointer at `x` in a viewport `width`
+/// wide. Negative scrolls left, positive right, zero means outside the zone.
+pub fn edge_scroll_speed(x: f64, width: f64) -> f64 {
+    if width <= 0.0 {
+        return 0.0;
+    }
+    let left = ramp(x / width);
+    if left > 0.0 {
+        return -left * MAX_EDGE_SPEED_PX;
+    }
+    let right = ramp((width - x) / width);
+    if right > 0.0 {
+        return right * MAX_EDGE_SPEED_PX;
+    }
+    0.0
+}
 
 thread_local! {
     /// Where the pointer was when it last moved focus; `None` when focus was
@@ -42,20 +79,13 @@ pub fn pointer_in_edge_zone(x: i32, width: f64) -> bool {
 /// Whether the current focus change should scroll the view.
 ///
 /// Keys always scroll: the focused card has to come to you, because you
-/// cannot see where it went. The pointer is the opposite — you are already
-/// looking at the thing you are pointing at, and centring it slides the card
-/// out from under the cursor, which made cards near-impossible to click
-/// anywhere but dead centre. So a hover only scrolls from the edge zone,
-/// where scrolling is obviously what you are asking for.
+/// cannot see where it went. A hover never does. Pointer scrolling is handled
+/// separately and continuously by [`install_edge_scroll`] — snapping the
+/// hovered card to centre moved it out from under the cursor, and because
+/// that brought the next card under the pointer it re-triggered immediately,
+/// which is what made it run away.
 pub fn should_scroll_for_focus() -> bool {
-    let Some(x) = POINTER_X.with(|p| p.get()) else {
-        return true; // key-driven
-    };
-    let width = web_sys::window()
-        .and_then(|w| w.inner_width().ok())
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.0);
-    pointer_in_edge_zone(x, width)
+    POINTER_X.with(|p| p.get()).is_none()
 }
 
 /// Scroll whichever card currently has focus into view.
@@ -105,4 +135,77 @@ pub fn scroll_focused_into_view_next_frame() {
         return;
     }
     leptos::request_animation_frame(scroll_focused_into_view);
+}
+
+thread_local! {
+    /// Latest pointer position, or `None` once it has left the window.
+    static POINTER_AT: Cell<Option<(f64, f64)>> = const { Cell::new(None) };
+    static EDGE_LOOP_RUNNING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The horizontally scrollable track under a point, if any.
+fn track_at(x: f64, y: f64) -> Option<web_sys::Element> {
+    let doc = web_sys::window()?.document()?;
+    let el = doc.element_from_point(x as f32, y as f32)?;
+    el.closest(".row-track, .browse-grid").ok().flatten()
+}
+
+fn edge_step() {
+    let Some((x, y)) = POINTER_AT.with(|p| p.get()) else {
+        EDGE_LOOP_RUNNING.with(|r| r.set(false));
+        return;
+    };
+    let width = web_sys::window()
+        .and_then(|w| w.inner_width().ok())
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+
+    let speed = edge_scroll_speed(x, width);
+    if speed != 0.0 {
+        if let Some(track) = track_at(x, y) {
+            track.set_scroll_left(track.scroll_left() + speed.round() as i32);
+        }
+    }
+
+    if speed == 0.0 {
+        // Idle out rather than burning a frame callback forever; the next
+        // mousemove restarts the loop.
+        EDGE_LOOP_RUNNING.with(|r| r.set(false));
+        return;
+    }
+    leptos::request_animation_frame(edge_step);
+}
+
+fn ensure_edge_loop() {
+    if EDGE_LOOP_RUNNING.with(|r| r.get()) {
+        return;
+    }
+    EDGE_LOOP_RUNNING.with(|r| r.set(true));
+    leptos::request_animation_frame(edge_step);
+}
+
+/// Scroll rows continuously while the pointer rests near a screen edge.
+///
+/// Driven by pointer *position* rather than by which card is hovered: the
+/// row moves by pixels, at a speed set by how deep into the zone you are, so
+/// it never depends on a new card arriving under the cursor to keep going.
+/// That dependency is what made the old behaviour run away in one direction
+/// and stall in the other.
+pub fn install_edge_scroll() {
+    let Some(win) = web_sys::window() else { return };
+
+    let on_move = Closure::<dyn Fn(web_sys::MouseEvent)>::new(move |ev: web_sys::MouseEvent| {
+        POINTER_AT.with(|p| p.set(Some((ev.client_x() as f64, ev.client_y() as f64))));
+        ensure_edge_loop();
+    });
+    let _ = win.add_event_listener_with_callback("mousemove", on_move.as_ref().unchecked_ref());
+    on_move.forget();
+
+    // Leaving the window must stop the scroll, or it keeps running against a
+    // pointer position that no longer exists.
+    let on_out = Closure::<dyn Fn(web_sys::MouseEvent)>::new(move |_| {
+        POINTER_AT.with(|p| p.set(None));
+    });
+    let _ = win.add_event_listener_with_callback("mouseout", on_out.as_ref().unchecked_ref());
+    on_out.forget();
 }

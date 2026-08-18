@@ -1,6 +1,7 @@
 use home_player_web::nav::{move_focus, Direction, Focus, Grid};
 use home_player_web::scroll::{
-    note_key_focus, pointer_in_edge_zone, should_scroll_for_focus, EDGE_FRACTION,
+    edge_scroll_speed, note_key_focus, note_pointer_focus, should_scroll_for_focus,
+    EDGE_INNER, EDGE_OUTER, MAX_EDGE_SPEED_PX,
 };
 use wasm_bindgen_test::*;
 
@@ -156,50 +157,76 @@ fn leaving_the_hero_resets_the_column() {
 
 // --- pointer-driven scrolling ------------------------------------------------
 
-#[wasm_bindgen_test]
-fn pointer_near_the_left_edge_is_in_the_scroll_zone() {
-    // 10% of 1000px is 100px.
-    assert!(pointer_in_edge_zone(50, 1000.0));
-    assert!(pointer_in_edge_zone(0, 1000.0));
-}
+const W: f64 = 1000.0;
 
 #[wasm_bindgen_test]
-fn pointer_near_the_right_edge_is_in_the_scroll_zone() {
-    assert!(pointer_in_edge_zone(950, 1000.0));
-}
-
-#[wasm_bindgen_test]
-fn pointer_in_the_middle_does_not_scroll() {
-    // The bug this guards: centring the hovered card slid it out from under
-    // the cursor, so a card was only clickable near the middle of the screen.
-    for x in [150, 400, 500, 700, 850] {
-        assert!(!pointer_in_edge_zone(x, 1000.0), "x={x} must not scroll");
+fn the_middle_of_the_screen_never_scrolls() {
+    // The bug this guards: hovering any off-centre card centred it, which
+    // slid it out from under the cursor and made cards hard to click.
+    for x in [250.0, 400.0, 500.0, 600.0, 750.0] {
+        assert_eq!(edge_scroll_speed(x, W), 0.0, "x={x} must not scroll");
     }
 }
 
 #[wasm_bindgen_test]
-fn the_edge_zone_is_a_tenth_of_the_viewport() {
-    assert_eq!(EDGE_FRACTION, 0.10);
-    // Just inside and just outside the boundary.
-    assert!(pointer_in_edge_zone(99, 1000.0));
-    assert!(!pointer_in_edge_zone(101, 1000.0));
+fn the_left_edge_scrolls_left_and_the_right_edge_right() {
+    assert!(edge_scroll_speed(10.0, W) < 0.0);
+    assert!(edge_scroll_speed(990.0, W) > 0.0);
 }
 
 #[wasm_bindgen_test]
-fn edge_zone_scales_with_viewport_width() {
-    // 200px into a narrow window is the middle; into a wide one it is the edge.
-    assert!(!pointer_in_edge_zone(200, 1000.0));
-    assert!(pointer_in_edge_zone(200, 4000.0));
+fn both_edges_behave_symmetrically() {
+    // The old behaviour scrolled right freely but needed the pointer to leave
+    // and re-enter the window before it would go left.
+    assert_eq!(edge_scroll_speed(10.0, W).abs(), edge_scroll_speed(990.0, W).abs());
+    assert_eq!(edge_scroll_speed(150.0, W).abs(), edge_scroll_speed(850.0, W).abs());
+}
+
+#[wasm_bindgen_test]
+fn speed_ramps_with_depth_into_the_zone() {
+    // Dwelling just inside nudges; pushing to the rim moves fast. A single
+    // threshold gives one speed and no control.
+    let just_inside = edge_scroll_speed(190.0, W).abs();
+    let halfway = edge_scroll_speed(120.0, W).abs();
+    let at_the_rim = edge_scroll_speed(20.0, W).abs();
+    assert!(just_inside < halfway, "{just_inside} < {halfway}");
+    assert!(halfway < at_the_rim, "{halfway} < {at_the_rim}");
+}
+
+#[wasm_bindgen_test]
+fn speed_is_capped_inside_the_inner_band() {
+    // Below 5% it is already full speed; going further must not accelerate.
+    assert_eq!(edge_scroll_speed(40.0, W).abs(), MAX_EDGE_SPEED_PX);
+    assert_eq!(edge_scroll_speed(0.0, W).abs(), MAX_EDGE_SPEED_PX);
+}
+
+#[wasm_bindgen_test]
+fn the_zone_boundaries_are_where_they_claim() {
+    assert_eq!(EDGE_OUTER, 0.20);
+    assert_eq!(EDGE_INNER, 0.05);
+    // Exactly at the outer boundary: not yet scrolling.
+    assert_eq!(edge_scroll_speed(200.0, W), 0.0);
+    assert!(edge_scroll_speed(199.0, W) < 0.0);
+}
+
+#[wasm_bindgen_test]
+fn the_zone_scales_with_viewport_width() {
+    // 200px is the middle of a laptop window and the edge of a TV.
+    assert_eq!(edge_scroll_speed(200.0, 1000.0), 0.0);
+    assert!(edge_scroll_speed(200.0, 4000.0) < 0.0);
 }
 
 #[wasm_bindgen_test]
 fn a_zero_width_viewport_never_scrolls() {
-    assert!(!pointer_in_edge_zone(0, 0.0));
+    assert_eq!(edge_scroll_speed(0.0, 0.0), 0.0);
 }
 
 #[wasm_bindgen_test]
-fn key_focus_always_scrolls() {
-    // Keys must bring the card to you: you cannot see where focus went.
+fn key_focus_always_scrolls_and_hover_never_does() {
+    // Keys must bring the card to you; the pointer is already looking at it,
+    // and its scrolling is handled continuously instead.
     note_key_focus();
     assert!(should_scroll_for_focus());
+    note_pointer_focus(500);
+    assert!(!should_scroll_for_focus());
 }

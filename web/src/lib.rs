@@ -353,6 +353,9 @@ pub fn App() -> impl IntoView {
 
     // Freshness: bring the rows up to date when attention returns.
     freshness::install_freshness(base.clone());
+    // Pointer scrolling: continuous and position-driven, so it never
+    // depends on a card arriving under the cursor to keep moving.
+    scroll::install_edge_scroll();
     let idle = freshness::IdleTracker::new();
 
     // Input handling.

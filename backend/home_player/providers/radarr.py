@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import logging
+
 from datetime import datetime, timedelta, timezone
 
 import httpx
 
 from home_player.models import Action, ActionCandidate, ActionType, Capability, CardStyle, Item, ItemType, Row
 from home_player.providers import Provider
+
+logger = logging.getLogger(__name__)
 
 
 class RadarrProvider(Provider):
@@ -29,11 +33,31 @@ class RadarrProvider(Provider):
     async def teardown(self) -> None:
         await self._client.aclose()
 
+    async def _queued_movie_ids(self) -> set[int]:
+        """Movie ids Radarr is actively fetching.
+
+        Without this "not here yet" is indistinguishable from "downloading
+        right now", which is the difference between waiting patiently and
+        wondering whether something is broken.
+        """
+        try:
+            queue = await self._get("/api/v3/queue", pageSize=200)
+        except Exception:
+            logger.warning("Radarr queue lookup failed; treating nothing as downloading")
+            return set()
+        ids = set()
+        for record in queue.get("records", []) if isinstance(queue, dict) else []:
+            movie_id = (record.get("movie") or {}).get("id") or record.get("movieId")
+            if movie_id:
+                ids.add(movie_id)
+        return ids
+
     async def poll(self) -> list[Row]:
         now = datetime.now(timezone.utc)
         start = now.strftime("%Y-%m-%d")
         end = (now + timedelta(days=30)).strftime("%Y-%m-%d")
         data = await self._get("/api/v3/calendar", start=start, end=end)
+        queued = await self._queued_movie_ids()
 
         items = []
         for movie in data:
@@ -65,6 +89,17 @@ class RadarrProvider(Provider):
                 metadata["tmdb_id"] = movie["tmdbId"]
             if release_date:
                 metadata["expected_at"] = release_date
+
+            # Why it is not here yet, in the same vocabulary Seerr uses. Radarr
+            # knows the difference between "not out", "fetching" and "looking
+            # and finding nothing", and only the last of those is worth
+            # wondering about.
+            if movie.get("hasFile"):
+                metadata["request_state"] = "available"
+            elif movie["id"] in queued:
+                metadata["request_state"] = "downloading"
+            elif movie.get("isAvailable") and movie.get("monitored"):
+                metadata["request_state"] = "searching"
 
             full_id = f"radarr:movie:{movie['id']}"
             items.append(Item(

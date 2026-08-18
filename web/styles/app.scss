@@ -38,10 +38,19 @@ body { background: var(--bg); color: var(--text); font-family: system-ui, sans-s
 .row-track { display: flex; gap: 1rem; padding: 2rem; overflow-x: auto;
              scroll-behavior: smooth; scrollbar-width: none; }
 .row-track::-webkit-scrollbar { display: none; }
-.hero { position: relative; width: 100%; height: 40vh; overflow: hidden; }
-.hero-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+// A hero this wide cannot show a whole 16:9 backdrop without leaving dead
+// space beside it — `contain` squeezed the image into half the width and
+// looked worse than the crop it fixed. So: crop less, and crop from the
+// bottom. Taller takes the box from ~3.5:1 to ~2.3:1, and anchoring at 20%
+// keeps heads and horizons — which sit in the upper third of most
+// backdrops — instead of slicing them off.
+.hero { position: relative; width: 100%; height: 52vh; min-height: 320px;
+        overflow: hidden; }
+.hero-art { position: absolute; inset: 0; width: 100%; height: 100%;
+            object-fit: cover; object-position: center 20%; }
 .hero-fade { position: absolute; inset: 0;
-             background: linear-gradient(90deg, rgba(0,0,0,.9) 0%, rgba(0,0,0,.4) 40%, transparent 70%); }
+             background: linear-gradient(90deg, rgba(0,0,0,.95) 0%, rgba(0,0,0,.75) 30%,
+                         rgba(0,0,0,.25) 55%, transparent 75%); }
 .hero-content { position: absolute; left: 2rem; bottom: 2rem; max-width: 40%; }
 .hero-logo { max-width: 320px; max-height: 120px; }
 .hero-title { font-size: 2.4rem; margin: 0; }

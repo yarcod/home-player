@@ -54,41 +54,59 @@ fn install_view(item: &Item) -> Option<impl IntoView> {
     })
 }
 
+/// Today, as an ISO date, for comparing against release dates.
+fn today() -> String {
+    let d = js_sys::Date::new_0();
+    format!("{:04}-{:02}-{:02}", d.get_full_year(), d.get_month() + 1, d.get_date())
+}
+
 /// Badge for a requested or incoming title.
 ///
-/// Takes precedence over the calendar's date badge: "Now available" or
-/// "Downloading" is what you want to know, and the release date is only
-/// interesting while nothing more definite is true.
-pub fn request_badge(item: &Item) -> Option<&'static str> {
-    match item.metadata.get("request_state")?.as_str()? {
-        "requested" => Some("Requested"),
-        "approved" => Some("Approved"),
-        "downloading" => Some("Downloading"),
-        "available" => Some("Now available"),
-        _ => None,
+/// Availability decides the wording, not the request's own status. Seerr
+/// calls a request "processing" the moment it hands it to Radarr, which for
+/// an unreleased film means nothing is happening and never will until it is
+/// out — so a date still in the future beats any in-progress wording.
+pub fn request_badge_at(item: &Item, today: &str) -> Option<String> {
+    let state = item.metadata.get("request_state").and_then(|v| v.as_str());
+
+    // Actually here: nothing outranks that.
+    if state == Some("available") {
+        return Some("Now available".to_string());
+    }
+
+    // Not out yet: say when, rather than implying work is underway.
+    let expected = item.metadata.get("expected_at").and_then(|v| v.as_str());
+    if let Some(date) = expected {
+        if date > today {
+            return Some(date.to_string());
+        }
+    }
+
+    match state {
+        Some("downloading") => Some("Downloading".to_string()),
+        // Due, wanted, and nothing found — the interesting case, because it
+        // is the only one where something might actually be wrong.
+        Some("searching") => Some("Searching…".to_string()),
+        Some("approved") => Some("Approved".to_string()),
+        Some("requested") => Some("Requested".to_string()),
+        _ => expected.map(str::to_string),
     }
 }
 
+pub fn request_badge(item: &Item) -> Option<String> {
+    request_badge_at(item, &today())
+}
+
 fn badge_text(item: &Item) -> Option<String> {
-    // Seerr's state is the most definite thing we know, so it wins.
-    if let Some(badge) = request_badge(item) {
-        return Some(badge.to_string());
-    }
     if item.item_type != ItemType::Upcoming {
         return None;
     }
-    // A calendar entry nobody requested. It still has exactly two things
-    // worth saying, and they should read the same as the requested path
-    // rather than leaking Radarr's raw vocabulary ("pending") onto the card.
-    let status = item.metadata.get("status").and_then(|v| v.as_str());
-    if status == Some("downloaded") {
-        // Watched-and-downloaded titles never reach the client — the
-        // composer drops them — so anything left is here and unwatched.
-        return Some("Now available".to_string());
+    if let Some(badge) = request_badge(item) {
+        return Some(badge);
     }
+    // Nothing known beyond a date: an episode's air date, say.
     item.metadata
-        .get("expected_at")
-        .or_else(|| item.metadata.get("air_date"))
+        .get("air_date")
         .and_then(|v| v.as_str())
         .map(str::to_string)
 }

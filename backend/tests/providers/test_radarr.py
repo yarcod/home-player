@@ -110,3 +110,65 @@ class TestRadarrIdentity:
             "id": 2, "title": "Someday", "tmdbId": 5, "hasFile": False, "images": [],
         }])
         assert "expected_at" not in items[0].metadata
+
+
+class TestRadarrWhyNotHere:
+    """Radarr knows the difference between not-out, fetching, and looking."""
+
+    @pytest.fixture
+    async def provider(self):
+        p = RadarrProvider()
+        await p.setup({"url": "http://radarr:7878", "api_token": "test"})
+        return p
+
+    async def _items(self, provider, movies, queue_records=()):
+        async def fake_get(path, **params):
+            if "queue" in path:
+                return {"records": list(queue_records)}
+            return movies
+
+        with patch.object(provider, "_get", new=fake_get):
+            rows = await provider.poll()
+        return rows[0].items if rows else []
+
+    def _movie(self, **kw):
+        base = dict(id=1, title="Minions & Monsters", tmdbId=1315772, hasFile=False,
+                    isAvailable=True, monitored=True,
+                    digitalRelease="2026-08-11T00:00:00Z", images=[])
+        base.update(kw)
+        return base
+
+    async def test_released_and_monitored_but_absent_is_searching(self, provider):
+        # The Minions case: Radarr wants it, cannot find it.
+        items = await self._items(provider, [self._movie()])
+        assert items[0].metadata["request_state"] == "searching"
+
+    async def test_a_movie_in_the_queue_is_downloading(self, provider):
+        items = await self._items(provider, [self._movie()],
+                                  queue_records=[{"movie": {"id": 1}}])
+        assert items[0].metadata["request_state"] == "downloading"
+
+    async def test_a_downloaded_movie_is_available(self, provider):
+        items = await self._items(provider, [self._movie(hasFile=True)])
+        assert items[0].metadata["request_state"] == "available"
+
+    async def test_an_unreleased_movie_claims_nothing(self, provider):
+        # Not out yet: no state at all, so the card falls back to its date
+        # rather than implying something is happening.
+        items = await self._items(provider, [self._movie(isAvailable=False)])
+        assert "request_state" not in items[0].metadata
+
+    async def test_an_unmonitored_movie_claims_nothing(self, provider):
+        items = await self._items(provider, [self._movie(monitored=False)])
+        assert "request_state" not in items[0].metadata
+
+    async def test_a_failing_queue_lookup_does_not_break_the_poll(self, provider):
+        async def fake_get(path, **params):
+            if "queue" in path:
+                raise RuntimeError("queue down")
+            return [self._movie()]
+
+        with patch.object(provider, "_get", new=fake_get):
+            rows = await provider.poll()
+        # Degrades to "searching" rather than losing the row.
+        assert rows[0].items[0].metadata["request_state"] == "searching"
