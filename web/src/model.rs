@@ -105,6 +105,39 @@ pub struct LaunchSession {
     pub action: Option<Action>,
 }
 
+/// The trailing card on the games row that opens the owned catalogue.
+///
+/// It is a real `Item` rather than an extra element in the row's markup so
+/// that focus, arrow navigation, click and Select all treat it like any other
+/// card. Modelling it as decoration is what made it unreachable by keyboard:
+/// the focus grid is built from `row.items`, so anything outside that list has
+/// no coordinate to land on.
+pub const BROWSE_ITEM_ID: &str = "browse:library";
+
+impl Item {
+    pub fn browse_entry() -> Item {
+        Item {
+            id: BROWSE_ITEM_ID.to_string(),
+            title: "Browse library".to_string(),
+            subtitle: Some("Everything you own".to_string()),
+            item_type: ItemType::Game,
+            image_url: None,
+            poster_url: None,
+            logo_url: None,
+            progress: None,
+            metadata: serde_json::Value::Null,
+            action: Action {
+                action_type: ActionType::Details,
+                value: BROWSE_ITEM_ID.to_string(),
+            },
+        }
+    }
+
+    pub fn is_browse_entry(&self) -> bool {
+        self.id == BROWSE_ITEM_ID
+    }
+}
+
 /// One install job as game-sync reports it. Only the identity and state are
 /// guaranteed; everything else is absent until the installer says otherwise,
 /// and `percent` stays None when progress output could not be parsed.

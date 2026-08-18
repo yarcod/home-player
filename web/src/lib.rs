@@ -6,6 +6,7 @@ pub mod components;
 pub mod config;
 pub mod dispatch;
 pub mod hero;
+pub mod history;
 pub mod input;
 pub mod launch_flow;
 pub mod live;
@@ -14,6 +15,7 @@ pub mod nav;
 pub mod player;
 pub mod reporter;
 
+use crate::components::browse;
 use crate::components::browse::BrowseScreen;
 use crate::components::hero::HeroBanner;
 use crate::components::launch_overlay::LaunchOverlay;
@@ -35,6 +37,18 @@ use wasm_bindgen_futures::spawn_local;
 /// handler. This is the single source of truth for "which session is the
 /// user's" — messages for any other item are dropped (see `classify_launch_msg`).
 type ActiveLaunch = Rc<RefCell<Option<String>>>;
+
+/// Append the catalogue entry to the games row.
+///
+/// Done here, once, on every set of rows the app holds — so the focus grid,
+/// `focused_item`, click handling and Select all see the same list. Adding it
+/// only at render time is what left it unreachable by keyboard.
+pub fn with_browse_entry(mut rows: Vec<Row>) -> Vec<Row> {
+    if let Some(row) = rows.iter_mut().find(|r| r.id == "games") {
+        row.items.push(Item::browse_entry());
+    }
+    rows
+}
 
 /// Build the spatial-nav grid from visible rows (one entry per row, its item count).
 pub fn focus_grid(rows: &[Row]) -> Grid {
@@ -118,7 +132,14 @@ fn activate_item(
     active_launch: ActiveLaunch,
     playing: RwSignal<Option<String>>,
     overlay: RwSignal<Option<Item>>,
+    browsing: RwSignal<bool>,
 ) {
+    // Handled here rather than in the Select branch so a mouse click on the
+    // card does the same thing as the remote.
+    if item.is_browse_entry() {
+        browsing.set(true);
+        return;
+    }
     if try_start_game_launch(base, &item, launch, active_launch) {
         return;
     }
@@ -190,6 +211,12 @@ pub fn App() -> impl IntoView {
     // this a failed install would silently restore the Install button with no
     // explanation of why the game never arrived.
     let installs = create_rw_signal(std::collections::HashMap::<String, InstallJob>::new());
+    // The library's state lives here, not inside BrowseScreen, so the one
+    // input handler can drive it the same way it drives the homescreen —
+    // rather than the library growing a second, divergent set of key handling.
+    let browse_items = create_rw_signal(Vec::<Item>::new());
+    let browse_total = create_rw_signal(0usize);
+    let browse_focus = create_rw_signal(Focus { row: 0, col: 0, on_hero: false });
     // The item id of the launch the user currently has open, shared by every
     // launch entry point, the WS handler, and cancel. Only messages for this
     // item are ever applied (see `classify_launch_msg`) — this is what stops
@@ -203,7 +230,7 @@ pub fn App() -> impl IntoView {
         let caps = caps.clone();
         spawn_local(async move {
             if let Ok(r) = api::fetch_rows(&base, &caps).await {
-                rows.set(r);
+                rows.set(with_browse_entry(r));
             }
         });
     }
@@ -213,7 +240,7 @@ pub fn App() -> impl IntoView {
         let base = base.clone();
         let caps = caps.clone();
         let active_launch = active_launch.clone();
-        live::spawn_live_updates(base, caps, move |r| rows.set(r), move |session: LaunchSession| {
+        live::spawn_live_updates(base, caps, move |r| rows.set(with_browse_entry(r)), move |session: LaunchSession| {
             // Only ever apply a message addressed to the launch the user
             // currently has open — see `classify_launch_msg` for why (fixes:
             // a redelivered `ready` starting the wrong game; a `failed`
@@ -255,6 +282,32 @@ pub fn App() -> impl IntoView {
         });
     }
 
+    // Browser and WebView Back.
+    //
+    // The Tauri shell already delivers a `back` event (gamepad B / CEC Exit),
+    // but a browser's Back button and an Android WebView's BACK key go through
+    // session history instead of firing a keydown. Keeping one spare history
+    // entry parked means a pop always has something to consume: we close the
+    // topmost layer and re-park, so Back unwinds the UI rather than leaving
+    // the page.
+    {
+        let closed_a_layer = move || {
+            if playing.get_untracked().is_some() {
+                playing.set(None);
+                true
+            } else if overlay.get_untracked().is_some() {
+                overlay.set(None);
+                true
+            } else if browsing.get_untracked() {
+                browsing.set(false);
+                true
+            } else {
+                false
+            }
+        };
+        history::install_back_handler(closed_a_layer);
+    }
+
     // Input handling.
     {
         let base_for_input = base.clone();
@@ -274,14 +327,41 @@ pub fn App() -> impl IntoView {
                 }
                 return;
             }
-            match dir {
-                Direction::Back => {
-                    if playing.get_untracked().is_some() {
-                        playing.set(None);
-                    } else if overlay.get_untracked().is_some() {
-                        overlay.set(None);
+            // Back unwinds the deepest layer first, so one key does the
+            // obvious thing wherever you are — including closing the library,
+            // which previously had no way out at all.
+            if matches!(dir, Direction::Back) {
+                if playing.get_untracked().is_some() {
+                    playing.set(None);
+                } else if overlay.get_untracked().is_some() {
+                    overlay.set(None);
+                } else if browsing.get_untracked() {
+                    browsing.set(false);
+                }
+                return;
+            }
+
+            // The library owns navigation while it is open and nothing is
+            // layered above it. Without this, arrow keys moved focus on the
+            // homescreen hidden behind it.
+            if browsing.get_untracked() && overlay.get_untracked().is_none() {
+                let items = browse_items.get_untracked();
+                match dir {
+                    Direction::Select | Direction::Info => {
+                        let idx = browse::flat_index(browse_focus.get_untracked());
+                        if let Some(item) = items.get(idx).cloned() {
+                            overlay.set(Some(item));
+                        }
+                    }
+                    d => {
+                        let grid = browse::grid_for(items.len());
+                        browse_focus.set(move_focus(&grid, browse_focus.get_untracked(), d));
                     }
                 }
+                return;
+            }
+
+            match dir {
                 Direction::Info => {
                     // Spec R7: open the detail overlay for the focused item.
                     let current = rows.get_untracked();
@@ -299,6 +379,7 @@ pub fn App() -> impl IntoView {
                             active_launch_for_input.clone(),
                             playing,
                             overlay,
+                            browsing,
                         );
                     }
                 }
@@ -378,14 +459,12 @@ pub fn App() -> impl IntoView {
                                     active_launch_for_select.clone(),
                                     playing,
                                     overlay,
+                                    browsing,
                                 );
                             }
                         });
-                        // Only the games row gets the catalogue entry point.
-                        let on_browse = (row.id == "games")
-                            .then(|| Callback::new(move |_| browsing.set(true)));
                         view! { <ContentRow row base=base.clone() active focused_col=col
-                                            on_select on_browse /> }
+                                            on_select /> }
                     }).collect_view()}
                 }
             }}
@@ -394,7 +473,9 @@ pub fn App() -> impl IntoView {
                 let caps = caps_for_browse.clone();
                 view! {
                     <BrowseScreen base caps
-                        on_close=Callback::new(move |_| browsing.set(false)) />
+                        items=browse_items total=browse_total focus=browse_focus
+                        on_close=Callback::new(move |_| browsing.set(false))
+                        on_activate=Callback::new(move |item: Item| overlay.set(Some(item))) />
                 }
             })}
             {move || overlay.get().map(|item| {

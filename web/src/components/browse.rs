@@ -79,11 +79,20 @@ pub fn available_letters(items: &[Item]) -> Vec<char> {
     letters
 }
 
+/// `items`, `total` and `focus` are owned by `App` rather than by this
+/// component: the app's single input handler drives focus here exactly as it
+/// does on the homescreen, instead of the library growing a second set of key
+/// handling that would drift from it.
 #[component]
-pub fn BrowseScreen(base: String, caps: Vec<Capability>, on_close: Callback<()>) -> impl IntoView {
-    let items = create_rw_signal(Vec::<Item>::new());
-    let total = create_rw_signal(0usize);
-    let focus = create_rw_signal(Focus { row: 0, col: 0, on_hero: false });
+pub fn BrowseScreen(
+    base: String,
+    caps: Vec<Capability>,
+    items: RwSignal<Vec<Item>>,
+    total: RwSignal<usize>,
+    focus: RwSignal<Focus>,
+    on_close: Callback<()>,
+    on_activate: Callback<Item>,
+) -> impl IntoView {
     let source = create_rw_signal(String::new());
     let error = create_rw_signal(None::<String>);
     let loading = create_rw_signal(false);
@@ -122,6 +131,18 @@ pub fn BrowseScreen(base: String, caps: Vec<Capability>, on_close: Callback<()>)
     };
 
     load(true);
+
+    // Focus is moved by the app's input handler, so paging has to react to it
+    // rather than being triggered from a key handler this component owns.
+    {
+        let load = load.clone();
+        create_effect(move |_| {
+            let f = focus.get();
+            if should_fetch_more(f, items.get_untracked().len(), total.get_untracked()) {
+                load(false);
+            }
+        });
+    }
 
     let select_source = {
         let load = load.clone();
@@ -175,6 +196,7 @@ pub fn BrowseScreen(base: String, caps: Vec<Capability>, on_close: Callback<()>)
                         items.get().into_iter().enumerate().map(|(idx, item)| {
                             let focused = idx == active;
                             view! {
+                                <div class="browse-cell">
                                 <PosterCard item base="".to_string() focused
                                             on_click=Callback::new(move |_| {
                                                 focus.set(Focus {
@@ -182,7 +204,13 @@ pub fn BrowseScreen(base: String, caps: Vec<Capability>, on_close: Callback<()>)
                                                     col: idx % COLUMNS,
                                                     on_hero: false,
                                                 });
+                                                if let Some(it) =
+                                                    items.get_untracked().get(idx).cloned()
+                                                {
+                                                    on_activate.call(it);
+                                                }
                                             }) />
+                                </div>
                             }
                         }).collect_view()
                     }}

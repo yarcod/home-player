@@ -9,7 +9,8 @@ body { background: var(--bg); color: var(--text); font-family: system-ui, sans-s
 .boot { padding: 2rem; }
 
 .card { position: relative; border-radius: 8px; overflow: hidden; flex: 0 0 auto; cursor: pointer;
-        transition: transform 180ms cubic-bezier(.2,.8,.2,1); background: #0a0a0a; }
+        transition: transform 180ms cubic-bezier(.2,.8,.2,1),
+                    box-shadow 180ms cubic-bezier(.2,.8,.2,1); background: #0a0a0a; }
 .card.focused { transform: scale(1.1); box-shadow: 0 0 0 3px var(--accent), 0 0 24px var(--accent); z-index: 2; }
 .card .card-art { width: 100%; height: 100%; object-fit: cover; display: block; }
 .card.landscape, .card.landscape-inset { width: 320px; aspect-ratio: 16/9; }
@@ -130,18 +131,25 @@ body { background: var(--bg); color: var(--text); font-family: system-ui, sans-s
 .browse-chip.active { background: var(--accent); color: #000; }
 .browse-error { color: #f39c12; }
 .browse-body { display: flex; gap: 1rem; flex: 1; min-height: 0; }
-// The gap has to clear the focus transform, not just look right at rest:
-// .card.focused scales 1.1, so each card bleeds 5% of its width per side and a
-// 1rem gap let the focused card sit on top of its neighbour. The padding does
-// the same job at the container edges — overflow-y:auto makes overflow-x
-// compute to auto as well, so without it the first and last columns get
-// clipped mid-scale instead of growing outward.
-// The negative left margin cancels the padding visually, so a card at rest
-// still lines up with the heading above it — the padding exists only to give
-// the scaled card somewhere to grow.
-.browse-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 1.75rem;
+// Space for the focus transform, reserved rather than borrowed.
+//
+// .card.focused scales 1.1, so a card bleeds 5% of its width per side. Rather
+// than widening the gap — which spaces the cards out even at rest — each cell
+// carries that slack as padding and the card fills the remaining box. The
+// scaled card then grows into its own cell and never touches its neighbour,
+// while resting cards keep their original rhythm.
+//
+// The padding also matters at the container edge: overflow-y:auto makes
+// overflow-x compute to auto too, so without room the first and last columns
+// were clipped mid-scale instead of growing outward. The negative margin
+// cancels it visually so a resting card still lines up with the heading.
+.browse-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: .5rem;
                padding: 1rem 1.25rem; margin-left: -1.25rem; overflow-y: auto;
                flex: 1; align-content: start; scrollbar-width: none; }
+// The slack lives on a wrapper, not on the card: padding on .card would eat
+// into the artwork instead of reserving room around it. A card fills 90% of
+// its cell, so scaling to 1.1 lands it exactly on the cell bounds.
+.browse-cell { padding: 5%; }
 .browse-grid::-webkit-scrollbar { display: none; }
 .browse-grid .card.poster { width: 100%; }
 .browse-rail { display: flex; flex-direction: column; gap: .1rem; overflow-y: auto;

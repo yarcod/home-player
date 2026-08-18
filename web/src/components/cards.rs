@@ -121,8 +121,30 @@ pub fn PosterCard(item: Item, base: String, focused: bool, on_click: Callback<()
     }
 }
 
+/// The catalogue entry. Rendered from a sentinel Item so it participates in
+/// focus and navigation like any other card; only its appearance is special.
+#[component]
+pub fn BrowseEntryCard(focused: bool, on_click: Callback<()>) -> impl IntoView {
+    let cls = if focused {
+        "card landscape-inset browse-card focused"
+    } else {
+        "card landscape-inset browse-card"
+    };
+    view! {
+        <div class=cls data-testid="browse-entry" on:click=move |_| on_click.call(())>
+            <div class="card-caption">
+                <span class="card-title">"Browse library"</span>
+                <span class="card-subtitle">"Everything you own"</span>
+            </div>
+        </div>
+    }
+}
+
 #[component]
 pub fn Card(item: Item, base: String, style: CardStyle, focused: bool, on_click: Callback<()>) -> impl IntoView {
+    if item.is_browse_entry() {
+        return view! { <BrowseEntryCard focused on_click /> }.into_view();
+    }
     match style {
         CardStyle::Landscape => view! { <LandscapeCard item base focused on_click /> }.into_view(),
         CardStyle::LandscapeInset => view! { <LandscapeInsetCard item base focused on_click /> }.into_view(),

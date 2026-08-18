@@ -64,7 +64,7 @@ fn dom_content_row_renders_title() {
     let row = make_row(2);
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <ContentRow row base="http://base".to_string() active=false focused_col=0 on_select=leptos::Callback::new(|_| {}) on_browse=None />
+            <ContentRow row base="http://base".to_string() active=false focused_col=0 on_select=leptos::Callback::new(|_| {}) />
         }
     });
 
@@ -85,7 +85,7 @@ fn dom_content_row_renders_correct_card_count() {
     let row = make_row(3);
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <ContentRow row base="http://base".to_string() active=false focused_col=0 on_select=leptos::Callback::new(|_| {}) on_browse=None />
+            <ContentRow row base="http://base".to_string() active=false focused_col=0 on_select=leptos::Callback::new(|_| {}) />
         }
     });
 
@@ -110,7 +110,7 @@ fn dom_content_row_active_title_class() {
     let row = make_row(1);
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <ContentRow row base="http://base".to_string() active=true focused_col=0 on_select=leptos::Callback::new(|_| {}) on_browse=None />
+            <ContentRow row base="http://base".to_string() active=true focused_col=0 on_select=leptos::Callback::new(|_| {}) />
         }
     });
 
@@ -135,7 +135,7 @@ fn dom_content_row_inactive_title_class() {
     let row = make_row(1);
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <ContentRow row base="http://base".to_string() active=false focused_col=0 on_select=leptos::Callback::new(|_| {}) on_browse=None />
+            <ContentRow row base="http://base".to_string() active=false focused_col=0 on_select=leptos::Callback::new(|_| {}) />
         }
     });
 
@@ -160,7 +160,7 @@ fn dom_content_row_focused_card_highlighted() {
     let row = make_row(3);
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <ContentRow row base="http://base".to_string() active=true focused_col=1 on_select=leptos::Callback::new(|_| {}) on_browse=None />
+            <ContentRow row base="http://base".to_string() active=true focused_col=1 on_select=leptos::Callback::new(|_| {}) />
         }
     });
 
@@ -196,7 +196,7 @@ fn dom_content_row_inactive_no_focused_card() {
     let row = make_row(2);
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
-            <ContentRow row base="http://base".to_string() active=false focused_col=0 on_select=leptos::Callback::new(|_| {}) on_browse=None />
+            <ContentRow row base="http://base".to_string() active=false focused_col=0 on_select=leptos::Callback::new(|_| {}) />
         }
     });
 
@@ -546,61 +546,3 @@ fn dom_hero_banner_hides_play_for_details_only_item() {
     remove_container(&container);
 }
 
-/// The games row carries a trailing entry into the owned catalogue.
-#[wasm_bindgen_test]
-fn content_row_renders_a_browse_entry_when_given_one() {
-    let container = mount_container();
-    let row = make_row(1);
-    leptos::mount_to(container.clone(), move || {
-        leptos::view! {
-            <ContentRow row base="http://base".to_string() active=false focused_col=0
-                on_select=leptos::Callback::new(|_| {})
-                on_browse=Some(leptos::Callback::new(|_| {})) />
-        }
-    });
-    assert!(container.query_selector("[data-testid=browse-entry]").unwrap().is_some());
-    remove_container(&container);
-}
-
-/// Rows without a catalogue behind them show no entry.
-#[wasm_bindgen_test]
-fn content_row_without_browse_has_no_entry() {
-    let container = mount_container();
-    let row = make_row(1);
-    leptos::mount_to(container.clone(), move || {
-        leptos::view! {
-            <ContentRow row base="http://base".to_string() active=false focused_col=0
-                on_select=leptos::Callback::new(|_| {}) on_browse=None />
-        }
-    });
-    assert!(container.query_selector("[data-testid=browse-entry]").unwrap().is_none());
-    remove_container(&container);
-}
-
-/// Clicking the entry fires the callback.
-#[wasm_bindgen_test]
-fn browse_entry_click_fires_the_callback() {
-    use std::cell::Cell;
-    use std::rc::Rc;
-
-    let container = mount_container();
-    let row = make_row(1);
-    let fired = Rc::new(Cell::new(false));
-    let fired_clone = fired.clone();
-    leptos::mount_to(container.clone(), move || {
-        leptos::view! {
-            <ContentRow row base="http://base".to_string() active=false focused_col=0
-                on_select=leptos::Callback::new(|_| {})
-                on_browse=Some(leptos::Callback::new(move |_| fired_clone.set(true))) />
-        }
-    });
-    let entry = container
-        .query_selector("[data-testid=browse-entry]")
-        .unwrap()
-        .expect("entry")
-        .dyn_into::<web_sys::HtmlElement>()
-        .unwrap();
-    entry.click();
-    assert!(fired.get());
-    remove_container(&container);
-}

@@ -2,8 +2,9 @@ use home_player_web::components::browse::{
     available_letters, browse_nav, first_index_for_letter, flat_index, grid_for,
     should_fetch_more, COLUMNS, PAGE, SOURCES,
 };
-use home_player_web::model::{Action, ActionType, Item, ItemType};
-use home_player_web::nav::{Direction, Focus};
+use home_player_web::model::{Action, ActionType, CardStyle, Item, ItemType, Row};
+use home_player_web::nav::{move_focus, Direction, Focus};
+use home_player_web::{focus_grid, focused_item, with_browse_entry};
 use wasm_bindgen_test::*;
 
 wasm_bindgen_test_configure!(run_in_browser);
@@ -25,6 +26,16 @@ fn game(title: &str) -> Item {
 
 fn games(titles: &[&str]) -> Vec<Item> {
     titles.iter().map(|t| game(t)).collect()
+}
+
+fn row(id: &str, n: usize) -> Row {
+    Row {
+        id: id.into(),
+        title: id.into(),
+        card_style: CardStyle::LandscapeInset,
+        priority: 1,
+        items: (0..n).map(|i| game(&format!("g{i}"))).collect(),
+    }
 }
 
 fn focus(row: usize, col: usize) -> Focus {
@@ -162,4 +173,61 @@ fn source_chips_cover_the_installable_stores() {
     let values: Vec<&str> = SOURCES.iter().map(|(v, _)| *v).collect();
     assert!(values.contains(&"steam"));
     assert!(values.contains(&"epic"));
+}
+
+// --- the catalogue entry is a real, navigable item --------------------------
+
+#[wasm_bindgen_test]
+fn browse_entry_is_appended_to_the_games_row() {
+    let rows = vec![row("games", 2), row("continue-watching", 3)];
+    let out = with_browse_entry(rows);
+    let games = out.iter().find(|r| r.id == "games").unwrap();
+    assert_eq!(games.items.len(), 3, "entry appended");
+    assert!(games.items.last().unwrap().is_browse_entry());
+    // Other rows are untouched.
+    assert_eq!(out.iter().find(|r| r.id == "continue-watching").unwrap().items.len(), 3);
+}
+
+#[wasm_bindgen_test]
+fn browse_entry_is_last_so_it_sits_after_your_games() {
+    let out = with_browse_entry(vec![row("games", 3)]);
+    let items = &out[0].items;
+    assert!(items.last().unwrap().is_browse_entry());
+    assert!(!items[0].is_browse_entry());
+}
+
+#[wasm_bindgen_test]
+fn no_games_row_means_no_entry() {
+    let out = with_browse_entry(vec![row("continue-watching", 2)]);
+    assert!(out.iter().all(|r| r.items.iter().all(|i| !i.is_browse_entry())));
+}
+
+#[wasm_bindgen_test]
+fn the_entry_is_reachable_by_the_focus_grid() {
+    // The bug this guards: the grid is built from row.items, so an entry
+    // rendered outside that list has no coordinate and arrows can never
+    // land on it.
+    let rows = with_browse_entry(vec![row("games", 2)]);
+    let grid = focus_grid(&rows);
+    assert_eq!(grid.rows(), vec![3]);
+
+    let last = Focus { row: 0, col: 2, on_hero: false };
+    assert!(focused_item(&rows, last).unwrap().is_browse_entry());
+}
+
+#[wasm_bindgen_test]
+fn arrowing_right_off_the_last_game_reaches_the_entry() {
+    let rows = with_browse_entry(vec![row("games", 2)]);
+    let grid = focus_grid(&rows);
+    let at_last_game = Focus { row: 0, col: 1, on_hero: false };
+    let next = move_focus(&grid, at_last_game, Direction::Right);
+    assert!(focused_item(&rows, next).unwrap().is_browse_entry());
+}
+
+#[wasm_bindgen_test]
+fn an_empty_games_row_is_just_the_entry() {
+    let rows = with_browse_entry(vec![row("games", 0)]);
+    assert_eq!(focus_grid(&rows).rows(), vec![1]);
+    let only = Focus { row: 0, col: 0, on_hero: false };
+    assert!(focused_item(&rows, only).unwrap().is_browse_entry());
 }
