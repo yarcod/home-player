@@ -160,3 +160,10 @@ body { background: var(--bg); color: var(--text); font-family: system-ui, sans-s
 .browse-rail-letter[disabled] { color: rgba(255,255,255,.25); cursor: default; }
 .browse-card { display: flex; align-items: flex-end;
                background: linear-gradient(135deg, rgba(61,174,233,.35), rgba(0,0,0,.6)); }
+
+.boot-error { max-width: 42rem; }
+.boot-error h1 { font-size: 1.6rem; margin: 0 0 .5rem; }
+.boot-detail { color: #f39c12; font-family: ui-monospace, monospace; font-size: .9rem;
+               overflow-wrap: anywhere; }
+.boot-hint { color: var(--text-dim); }
+.boot-hint code { background: rgba(255,255,255,.12); padding: .1rem .35rem; border-radius: 4px; }

@@ -217,6 +217,10 @@ pub fn App() -> impl IntoView {
     let browse_items = create_rw_signal(Vec::<Item>::new());
     let browse_total = create_rw_signal(0usize);
     let browse_focus = create_rw_signal(Focus { row: 0, col: 0, on_hero: false });
+    // Why the backend gave us nothing. Without this an unreachable backend
+    // renders as an entirely black screen — indistinguishable from a crash,
+    // and the first thing anyone does is go looking for a bug in the UI.
+    let load_error = create_rw_signal(None::<String>);
     // The item id of the launch the user currently has open, shared by every
     // launch entry point, the WS handler, and cancel. Only messages for this
     // item are ever applied (see `classify_launch_msg`) — this is what stops
@@ -229,8 +233,12 @@ pub fn App() -> impl IntoView {
         let base = base.clone();
         let caps = caps.clone();
         spawn_local(async move {
-            if let Ok(r) = api::fetch_rows(&base, &caps).await {
-                rows.set(with_browse_entry(r));
+            match api::fetch_rows(&base, &caps).await {
+                Ok(r) => {
+                    rows.set(with_browse_entry(r));
+                    load_error.set(None);
+                }
+                Err(e) => load_error.set(Some(e)),
             }
         });
     }
@@ -240,7 +248,10 @@ pub fn App() -> impl IntoView {
         let base = base.clone();
         let caps = caps.clone();
         let active_launch = active_launch.clone();
-        live::spawn_live_updates(base, caps, move |r| rows.set(with_browse_entry(r)), move |session: LaunchSession| {
+        live::spawn_live_updates(base, caps, move |r| {
+            rows.set(with_browse_entry(r));
+            load_error.set(None);
+        }, move |session: LaunchSession| {
             // Only ever apply a message addressed to the launch the user
             // currently has open — see `classify_launch_msg` for why (fixes:
             // a redelivered `ready` starting the wrong game; a `failed`
@@ -399,6 +410,23 @@ pub fn App() -> impl IntoView {
     let active_launch_for_overlay = active_launch.clone();
     view! {
         <main id="home-player-root" data-testid="root">
+            // Nothing to show yet: say why, rather than presenting a black
+            // screen that looks identical to a crash.
+            {move || rows.get().is_empty().then(|| match load_error.get() {
+                Some(err) => view! {
+                    <div class="boot boot-error" data-testid="boot-error">
+                        <h1>"Can’t reach the backend"</h1>
+                        <p class="boot-detail">{err}</p>
+                        <p class="boot-hint">
+                            "Start it with " <code>"just run"</code>
+                            ", then this page recovers on its own."
+                        </p>
+                    </div>
+                }.into_view(),
+                None => view! {
+                    <div class="boot" data-testid="boot-loading">"Loading…"</div>
+                }.into_view(),
+            })}
             {move || {
                 let rs = rows.get();
                 let f = focus.get();
