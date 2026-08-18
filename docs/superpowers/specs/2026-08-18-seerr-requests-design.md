@@ -47,9 +47,14 @@ Established against the live estate on 2026-08-18:
 - **Jellyseerr is already running** at `192.168.1.122:5055`, version 3.4.1,
   `applicationTitle: "Seerr"`, `mediaServerLogin: true`, `hideAvailable:
   false`. Nothing needs deploying.
-- **Its request API needs auth.** `/api/v1/status` is open; `/api/v1/request`,
-  `/api/v1/request/count` and `/api/v1/media` all return `401 cookie
-  'connect.sid' required`. An API key is required (see §10).
+- **Its request API needs its own API key.** `/api/v1/status` is open;
+  `/api/v1/request`, `/api/v1/request/count` and `/api/v1/media` return `401
+  cookie 'connect.sid' required` unauthenticated. Seerr shares Jellyfin's
+  *login* for its web UI, but not its token: presenting the working Jellyfin
+  API token as `X-Api-Key` returns **403** where the same token returns 200
+  against Jellyfin. That the error moves from 401 to 403 confirms `X-Api-Key`
+  is the right header and only the value differs — so a separate key from
+  Seerr's Settings → General is required (see §11).
 - **Both Radarr and Sonarr are already integrated.** Radarr emits
   `upcoming-movies` over a 30-day calendar window; Sonarr emits
   `upcoming-episodes` over 14 days. The episodes row is absent right now
@@ -125,7 +130,8 @@ introducing a second screen with its own navigation.
 ### 6.3 The unwatched cap
 
 "Stays until watched" is unbounded: request twenty films, watch none, and the
-row is twenty long. The **available-and-unwatched segment is capped at 10**,
+row is twenty long. The **available-and-unwatched segment is capped at 10**
+(confirmed 2026-08-18),
 oldest arrival first, and the row logs when it truncates. A silently trimmed
 row reads as "that is everything" when it is not.
 
