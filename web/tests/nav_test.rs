@@ -203,9 +203,32 @@ fn the_ramp_is_gentle_early_and_steep_late() {
 
 #[wasm_bindgen_test]
 fn the_top_speed_actually_traverses_a_row() {
-    // ~9 cards a second at 60fps. Anything much slower is unusable on a long
-    // row, which is what the first version got wrong.
-    assert!(MAX_EDGE_SPEED_PX >= 40.0, "top speed {MAX_EDGE_SPEED_PX} is too slow");
+    // ~15 cards a second at 60fps. Two earlier attempts were too slow to
+    // browse with, so this floor is deliberately generous.
+    assert!(MAX_EDGE_SPEED_PX >= 70.0, "top speed {MAX_EDGE_SPEED_PX} is too slow");
+}
+
+#[wasm_bindgen_test]
+fn rows_must_not_use_css_smooth_scrolling() {
+    // The reason two speed increases did nothing: edge scrolling assigns
+    // scrollLeft every frame, and `scroll-behavior: smooth` turns each
+    // assignment into an eased animation the next frame immediately
+    // retargets, so effective speed collapses regardless of the constant.
+    //
+    // Asserted against the stylesheet source, not computed style: the test
+    // page never loads app.scss, so getComputedStyle would return the default
+    // and the check could never fail.
+    const SCSS: &str = include_str!("../styles/app.scss");
+
+    let rule = SCSS
+        .split(".row-track {")
+        .nth(1)
+        .expect("a .row-track rule must exist");
+    let body = rule.split('}').next().unwrap();
+    assert!(
+        !body.contains("scroll-behavior"),
+        ".row-track must not set scroll-behavior; got: {body}"
+    );
 }
 
 #[wasm_bindgen_test]

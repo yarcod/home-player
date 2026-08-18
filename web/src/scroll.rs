@@ -18,9 +18,10 @@ pub const EDGE_OUTER: f64 = 0.20;
 /// just inside the zone nudges the row and pushing to the rim moves fast —
 /// the control a single on/off threshold cannot give.
 pub const EDGE_INNER: f64 = 0.08;
-/// Pixels per frame at full speed (~2900px/s at 60fps) — roughly nine cards a
-/// second, which is what makes a long row traversable at all.
-pub const MAX_EDGE_SPEED_PX: f64 = 48.0;
+/// Pixels per frame at full speed (~4700px/s at 60fps) — about fifteen cards
+/// a second, so a long row crosses in roughly the time it takes to decide you
+/// want to cross it.
+pub const MAX_EDGE_SPEED_PX: f64 = 78.0;
 
 /// Kept for the focus rule below.
 pub const EDGE_FRACTION: f64 = EDGE_OUTER;

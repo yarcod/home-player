@@ -35,8 +35,14 @@ body { background: var(--bg); color: var(--text); font-family: system-ui, sans-s
 // 2rem clears both halves of the focus treatment: the card grows ~9px per
 // side at scale 1.1, and its glow blurs 24px beyond that. Measured at 1.25rem
 // the card fit but the halo was still being sliced.
+// NO scroll-behavior: smooth here. Edge scrolling sets scrollLeft every
+// animation frame, and with smooth behaviour each assignment starts a fresh
+// eased animation toward a target a few dozen pixels away — which the next
+// frame then retargets. The result is a fraction of the intended speed, no
+// matter how high the constant. Keyboard navigation is unaffected: it calls
+// scrollIntoView with an explicit behavior, which does not depend on this.
 .row-track { display: flex; gap: 1rem; padding: 2rem; overflow-x: auto;
-             scroll-behavior: smooth; scrollbar-width: none; }
+             scrollbar-width: none; }
 .row-track::-webkit-scrollbar { display: none; }
 // A hero this wide cannot show a whole 16:9 backdrop without leaving dead
 // space beside it — `contain` squeezed the image into half the width and
