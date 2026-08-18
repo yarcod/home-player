@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -40,6 +41,10 @@ DEFAULT_CONFIG_PATH = Path.home() / ".config" / "home-player" / "config.yaml"
 # is free to garbage-collect them mid-flight.
 _background_tasks: set[asyncio.Task] = set()
 MAX_PROXY_SIZE = 20 * 1024 * 1024  # 20MB
+# Shortest gap between honoured /refresh calls. A device waking, a tab
+# regaining focus and a first keypress can all land at once; upstreams
+# should see one poll, not three.
+REFRESH_FLOOR_SECONDS = 30.0
 
 
 class GpuProfileBody(BaseModel):
@@ -246,6 +251,9 @@ def create_app(
     # Refreshed by the Jellyfin poll loop; /rows must not wait on a
     # network call to decide what has already been watched.
     app.state.watched_ids = set()
+    # Injectable so the debounce is testable without sleeping.
+    app.state.clock = time.monotonic
+    _last_refresh = {"at": None}
 
     @app.get("/health")
     async def health():
@@ -405,6 +413,31 @@ def create_app(
     async def list_installs():
         provider = _gamesync_or_503()
         return {"jobs": await _forward(provider.list_jobs())}
+
+    @app.post("/refresh", status_code=202)
+    async def refresh():
+        """Re-poll now, unless we just did.
+
+        Debounced rather than rate-limited: a call inside the floor answers
+        202 having done nothing, so the caller cannot tell the difference and
+        will not retry. Making it visible would only teach clients to retry
+        harder.
+        """
+        now = app.state.clock()
+        last = _last_refresh["at"]
+        if last is not None and (now - last) < REFRESH_FLOOR_SECONDS:
+            return {"status": "debounced"}
+        _last_refresh["at"] = now
+
+        if registry is not None:
+            for provider in registry.all():
+                try:
+                    _cache.update(provider.id, await provider.poll())
+                except Exception:
+                    # One dead upstream must not stop the others refreshing.
+                    logger.exception("refresh failed for provider %s", provider.id)
+            await broadcast_rows()
+        return {"status": "refreshed"}
 
     @app.get("/requests")
     async def get_requests(
