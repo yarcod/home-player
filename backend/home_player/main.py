@@ -607,6 +607,7 @@ def build_app(config_path: Path = DEFAULT_CONFIG_PATH) -> FastAPI:
     from home_player.providers.favorites import FavoritesProvider
     from home_player.providers.gamesync import GameSyncProvider
     from home_player.providers.jellyfin import JellyfinProvider
+    from home_player.providers.jellyseerr import JellyseerrProvider
     from home_player.providers.radarr import RadarrProvider
     from home_player.providers.sonarr import SonarrProvider
     from home_player.providers.waydroid import WaydroidProvider
@@ -620,6 +621,7 @@ def build_app(config_path: Path = DEFAULT_CONFIG_PATH) -> FastAPI:
     for ProviderClass in [
         JellyfinProvider, SonarrProvider, RadarrProvider,
         DesktopProvider, WaydroidProvider, GameSyncProvider,
+        JellyseerrProvider,
     ]:
         if ProviderClass.id in config.providers or ProviderClass.id in always_on:
             registry.register(ProviderClass())
