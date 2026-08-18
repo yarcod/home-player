@@ -60,3 +60,53 @@ class TestRadarrProvider:
             assert item.actions[0].type == "details"
             assert item.actions[0].value == item.id
             assert Capability.PLAY_VIDEO not in reqs
+
+
+class TestRadarrIdentity:
+    """The composer joins sources on TMDB id, so the provider must emit it."""
+
+    @pytest.fixture
+    async def provider(self):
+        p = RadarrProvider()
+        await p.setup({"url": "http://radarr:7878", "api_token": "test"})
+        return p
+
+    async def _items(self, provider, payload):
+        with patch.object(provider, "_get", new_callable=AsyncMock, return_value=payload):
+            rows = await provider.poll()
+        return rows[0].items if rows else []
+
+    async def test_movie_carries_its_tmdb_id(self, provider):
+        items = await self._items(provider, [{
+            "id": 1, "title": "Dune", "tmdbId": 438631, "year": 2021,
+            "hasFile": False, "digitalRelease": "2026-09-01T00:00:00Z", "images": [],
+        }])
+        assert items[0].metadata["tmdb_id"] == 438631
+
+    async def test_expected_date_is_exposed_for_ordering(self, provider):
+        items = await self._items(provider, [{
+            "id": 1, "title": "Dune", "tmdbId": 438631,
+            "hasFile": False, "digitalRelease": "2026-09-01T00:00:00Z", "images": [],
+        }])
+        assert items[0].metadata["expected_at"] == "2026-09-01"
+
+    async def test_physical_release_is_used_when_there_is_no_digital(self, provider):
+        items = await self._items(provider, [{
+            "id": 1, "title": "Dune", "tmdbId": 438631,
+            "hasFile": False, "physicalRelease": "2026-10-05T00:00:00Z", "images": [],
+        }])
+        assert items[0].metadata["expected_at"] == "2026-10-05"
+
+    async def test_movie_without_a_tmdb_id_omits_the_key(self, provider):
+        # Absent, not null: the composer reads a missing id as "never merge",
+        # and a null would need special-casing at every read.
+        items = await self._items(provider, [{
+            "id": 2, "title": "Unknown", "hasFile": False, "images": [],
+        }])
+        assert "tmdb_id" not in items[0].metadata
+
+    async def test_movie_without_a_release_date_omits_expected_at(self, provider):
+        items = await self._items(provider, [{
+            "id": 2, "title": "Someday", "tmdbId": 5, "hasFile": False, "images": [],
+        }])
+        assert "expected_at" not in items[0].metadata

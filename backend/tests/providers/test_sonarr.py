@@ -75,3 +75,44 @@ class TestSonarrProvider:
             assert item.actions[0].type == "details"
             assert item.actions[0].value == item.id
             assert Capability.PLAY_VIDEO not in reqs
+
+
+class TestSonarrIdentity:
+    """Series join on TVDB id, falling back to TMDB."""
+
+    @pytest.fixture
+    async def provider(self):
+        p = SonarrProvider()
+        await p.setup({"url": "http://sonarr:8989", "api_token": "test"})
+        return p
+
+    async def _items(self, provider, payload):
+        with patch.object(provider, "_get", new_callable=AsyncMock, return_value=payload):
+            rows = await provider.poll()
+        return rows[0].items if rows else []
+
+    async def test_episode_carries_its_series_ids(self, provider):
+        items = await self._items(provider, [{
+            "id": 1, "seriesId": 9, "seasonNumber": 2, "episodeNumber": 4,
+            "title": "The One", "airDateUtc": "2026-09-01T20:00:00Z", "hasFile": False,
+            "series": {"title": "Bosch", "tvdbId": 121361, "tmdbId": 61667, "images": []},
+        }])
+        assert items[0].metadata["tvdb_id"] == 121361
+        assert items[0].metadata["tmdb_id"] == 61667
+
+    async def test_air_date_is_exposed_for_ordering(self, provider):
+        items = await self._items(provider, [{
+            "id": 1, "seriesId": 9, "seasonNumber": 1, "episodeNumber": 1,
+            "title": "Pilot", "airDateUtc": "2026-09-01T20:00:00Z", "hasFile": False,
+            "series": {"title": "Bosch", "tvdbId": 121361, "images": []},
+        }])
+        assert items[0].metadata["expected_at"] == "2026-09-01"
+
+    async def test_series_without_ids_omits_the_keys(self, provider):
+        items = await self._items(provider, [{
+            "id": 2, "seriesId": 9, "seasonNumber": 1, "episodeNumber": 1,
+            "title": "Pilot", "hasFile": False,
+            "series": {"title": "Homemade", "images": []},
+        }])
+        assert "tvdb_id" not in items[0].metadata
+        assert "tmdb_id" not in items[0].metadata

@@ -54,6 +54,18 @@ class RadarrProvider(Provider):
                 movie.get("digitalRelease") or movie.get("physicalRelease") or ""
             )[:10]
 
+            metadata = {
+                "year": movie.get("year"),
+                "status": "downloaded" if movie.get("hasFile") else "pending",
+            }
+            # Identity for the upcoming composer. Absent rather than null when
+            # upstream omits it: a missing id means "never merge this", and a
+            # null would have to be special-cased at every read.
+            if movie.get("tmdbId"):
+                metadata["tmdb_id"] = movie["tmdbId"]
+            if release_date:
+                metadata["expected_at"] = release_date
+
             full_id = f"radarr:movie:{movie['id']}"
             items.append(Item(
                 id=full_id,
@@ -62,10 +74,7 @@ class RadarrProvider(Provider):
                 type=ItemType.UPCOMING,
                 image_url=fanart,
                 poster_url=poster,
-                metadata={
-                    "year": movie.get("year"),
-                    "status": "downloaded" if movie.get("hasFile") else "pending",
-                },
+                metadata=metadata,
                 actions=[ActionCandidate(type=ActionType.DETAILS, value=full_id, requires=Capability.DETAILS)],
                 action=Action(type=ActionType.DETAILS, value=full_id),
             ))

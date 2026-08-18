@@ -56,6 +56,20 @@ class SonarrProvider(Provider):
                 None,
             )
 
+            metadata = {
+                "air_date": air_date,
+                "status": "downloaded" if ep.get("hasFile") else "pending",
+            }
+            # Identity for the upcoming composer: series-level, since that is
+            # what a request is for. Absent rather than null when upstream
+            # omits it — a missing id means "never merge this".
+            if series.get("tvdbId"):
+                metadata["tvdb_id"] = series["tvdbId"]
+            if series.get("tmdbId"):
+                metadata["tmdb_id"] = series["tmdbId"]
+            if air_date:
+                metadata["expected_at"] = air_date
+
             full_id = f"sonarr:episode:{ep['id']}"
             items.append(Item(
                 id=full_id,
@@ -64,10 +78,7 @@ class SonarrProvider(Provider):
                 type=ItemType.UPCOMING,
                 image_url=fanart,
                 poster_url=poster,
-                metadata={
-                    "air_date": air_date,
-                    "status": "downloaded" if ep.get("hasFile") else "pending",
-                },
+                metadata=metadata,
                 actions=[ActionCandidate(type=ActionType.DETAILS, value=full_id, requires=Capability.DETAILS)],
                 action=Action(type=ActionType.DETAILS, value=full_id),
             ))
