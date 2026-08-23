@@ -13,6 +13,11 @@ run:
     if ! curl -sf http://127.0.0.1:8085 >/dev/null; then
         (cd web && trunk serve) &
     fi
+    # Both halves, not just the web one. Opening the browser on the web UI
+    # alone shows "Can't reach the backend" for as long as the backend is
+    # still starting — which reads as a broken app rather than a slow one.
+    echo "Waiting for the backend (slow while 1Password references resolve)..."
+    timeout 300 bash -c 'until curl -sf http://127.0.0.1:9600/health >/dev/null; do sleep 2; done'
     echo "Waiting for web UI (first WASM build can take ~1 min)..."
     timeout 300 bash -c 'until curl -sf http://127.0.0.1:8085 >/dev/null; do sleep 2; done'
     xdg-open http://127.0.0.1:8085
