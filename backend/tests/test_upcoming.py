@@ -265,3 +265,56 @@ def test_requested_only_is_empty_for_an_unknown_row():
     from home_player.upcoming import requested_only
 
     assert requested_only([], "upcoming-movies") == []
+
+
+# --- the one-time arrival celebration ---------------------------------------
+
+def test_arrival_is_tagged_for_celebration_once():
+    # It is here and has never been announced: the row gets one chance to
+    # say so before the title leaves for good.
+    rows = [row("upcoming-movies", [item("a", tmdb=7, state="available")])]
+    kept = items_of(compose_upcoming(rows, watched=set(), celebrated=set()))
+    assert [i.metadata.get("arrival") for i in kept] == ["celebrate"]
+
+
+def test_celebrated_arrival_is_dropped():
+    rows = [row("upcoming-movies", [item("a", tmdb=7, state="available")])]
+    assert items_of(compose_upcoming(rows, watched=set(),
+                                     celebrated={"tmdb:7"})) == []
+
+
+def test_watched_arrival_never_celebrates():
+    # Already seen elsewhere: it leaves quietly rather than throwing a party
+    # for news you already had.
+    rows = [row("upcoming-movies", [item("a", tmdb=7, state="available")])]
+    assert items_of(compose_upcoming(rows, watched={"tmdb:7"},
+                                     celebrated=set())) == []
+
+
+def test_unarrived_title_is_never_tagged():
+    # Still downloading is not an arrival; no halo for a film you cannot watch.
+    rows = [row("upcoming-movies", [item("a", tmdb=7, state="downloading")])]
+    kept = items_of(compose_upcoming(rows, watched=set(), celebrated=set()))
+    assert kept[0].metadata.get("arrival") is None
+
+
+def test_celebrated_is_optional():
+    # Callers that predate the store keep working.
+    rows = [row("upcoming-movies", [item("a", tmdb=7, state="available")])]
+    assert len(items_of(compose_upcoming(rows, watched=set()))) == 1
+
+
+def test_celebration_carries_the_key_to_report():
+    # The client reports identity, not item id: the same title arrives under
+    # a different provider id depending on who noticed it first.
+    rows = [row("upcoming-movies", [item("radarr:1", tmdb=7, state="available")])]
+    kept = items_of(compose_upcoming(rows, watched=set(), celebrated=set()))
+    assert kept[0].metadata["arrival_key"] == "tmdb:7"
+
+
+def test_an_unidentifiable_arrival_is_not_celebrated():
+    # With no id there is nothing to report, so a celebration could never be
+    # retired — it would replay on every load. Better to stay quiet.
+    rows = [row("upcoming-movies", [item("a", state="available")])]
+    kept = items_of(compose_upcoming(rows, watched=set(), celebrated=set()))
+    assert kept[0].metadata.get("arrival") is None

@@ -123,6 +123,27 @@ pub async fn launch_game(base: &str, item_id: &str, profile: Option<&str>) -> Re
     Ok(())
 }
 
+/// Where a played arrival send-off gets reported.
+pub fn celebrated_url(base: &str) -> String {
+    format!("{}/upcoming/celebrated", base.trim_end_matches('/'))
+}
+
+/// Report that an arrival's send-off has played, retiring the title.
+///
+/// Best-effort by design: a failure means the row says goodbye once more on
+/// the next load, which is a far smaller harm than a card that hangs around
+/// mid-animation because the report did not land.
+pub async fn mark_celebrated(base: &str, key: &str) -> Result<(), String> {
+    let url = celebrated_url(base);
+    let body = json!({ "id": key });
+    let req = Request::post(&url).json(&body).map_err(|e| e.to_string())?;
+    let resp = req.send().await.map_err(|e| format!("POST {url} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("{url} returned {}", resp.status()));
+    }
+    Ok(())
+}
+
 /// Confirm preempting a blocking session so the pending launch can proceed.
 pub async fn launch_confirm(base: &str, item_id: &str) -> Result<(), String> {
     let url = format!(

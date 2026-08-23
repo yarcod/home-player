@@ -3,6 +3,8 @@
   --accent: #3daee9;
   --text: #ffffff;
   --text-dim: rgba(255, 255, 255, 0.6);
+  --poster-w: 180px;
+  --row-gap: 1rem;
 }
 * { box-sizing: border-box; }
 body { background: var(--bg); color: var(--text); font-family: system-ui, sans-serif; }
@@ -14,7 +16,7 @@ body { background: var(--bg); color: var(--text); font-family: system-ui, sans-s
 .card.focused { transform: scale(1.1); box-shadow: 0 0 0 3px var(--accent), 0 0 24px var(--accent); z-index: 2; }
 .card .card-art { width: 100%; height: 100%; object-fit: cover; display: block; }
 .card.landscape, .card.landscape-inset { width: 320px; aspect-ratio: 16/9; }
-.card.poster { width: 180px; aspect-ratio: 2/3; }
+.card.poster { width: var(--poster-w); aspect-ratio: 2/3; }
 .card-caption { position: absolute; left: 0; right: 0; bottom: 0; padding: .5rem .6rem;
                 background: linear-gradient(transparent, rgba(0,0,0,.85)); display: flex; flex-direction: column; }
 .card-title { font-weight: 600; font-size: .95rem; }
@@ -41,7 +43,7 @@ body { background: var(--bg); color: var(--text); font-family: system-ui, sans-s
 // frame then retargets. The result is a fraction of the intended speed, no
 // matter how high the constant. Keyboard navigation is unaffected: it calls
 // scrollIntoView with an explicit behavior, which does not depend on this.
-.row-track { display: flex; gap: 1rem; padding: 2rem; overflow-x: auto;
+.row-track { display: flex; gap: var(--row-gap); padding: 2rem; overflow-x: auto;
              scrollbar-width: none; }
 .row-track::-webkit-scrollbar { display: none; }
 // A hero this wide cannot show a whole 16:9 backdrop without leaving dead
@@ -192,3 +194,49 @@ body { background: var(--bg); color: var(--text); font-family: system-ui, sans-s
 
 .requests-card { display: flex; align-items: flex-end;
                  background: linear-gradient(135deg, rgba(243,156,18,.30), rgba(0,0,0,.6)); }
+
+// --- the arrival send-off ----------------------------------------------------
+// A title that has landed leaves the upcoming row, but not before the row gets
+// to say so exactly once: a gold halo blooms and fades, then the card collapses
+// so its neighbours slide over and close the gap instead of leaving a hole.
+//
+// The collapse absorbs one `--row-gap` as it goes, because a zero-width card
+// still sits between two gaps where the row should only have one.
+//
+// `forwards` holds the collapsed state until fresh rows arrive — the card has
+// already reported itself gone by then, so it never reappears at full size.
+// The bloom stays inside `.row-track`'s 2rem padding; any wider and the
+// track's own `overflow-x: auto` would clip it.
+.card.poster.celebrating {
+  animation: arrival-halo 900ms cubic-bezier(.2,.8,.2,1) both,
+             arrival-collapse 380ms cubic-bezier(.4,0,.2,1) 900ms forwards;
+  z-index: 3;
+}
+
+@keyframes arrival-halo {
+  0%   { transform: scale(1);
+         box-shadow: 0 0 0 0 rgba(255,232,170,0),
+                     0 0 0 0 rgba(255,180,40,0); }
+  25%  { transform: scale(1.06);
+         box-shadow: 0 0 0 4px rgba(255,236,182,1),
+                     0 0 20px 9px rgba(255,182,44,.95); }
+  55%  { transform: scale(1.02);
+         box-shadow: 0 0 0 4px rgba(255,236,182,.92),
+                     0 0 24px 11px rgba(255,182,44,.72); }
+  100% { transform: scale(1);
+         box-shadow: 0 0 0 3px rgba(255,236,182,0),
+                     0 0 28px 13px rgba(255,180,40,0); }
+}
+
+@keyframes arrival-collapse {
+  from { width: var(--poster-w); margin-left: 0; opacity: 1; transform: scale(1); }
+  to   { width: 0; margin-left: calc(var(--row-gap) * -1); opacity: 0; transform: scale(.88); }
+}
+
+// The send-off still has to happen — the card must leave and the report must
+// fire — so this drops the bloom and shortens the exit rather than removing it.
+@media (prefers-reduced-motion: reduce) {
+  .card.poster.celebrating {
+    animation: arrival-collapse 200ms linear forwards;
+  }
+}

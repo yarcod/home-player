@@ -205,3 +205,22 @@ fn a_running_job_still_blocks_a_second_install() {
     let item = item_json(r#"{"state":"not_installed"}"#).with_install_job(&job);
     assert!(!item.is_installable());
 }
+
+// --- arrival celebration ----------------------------------------------------
+
+#[wasm_bindgen_test]
+fn arrival_key_is_the_id_to_report() {
+    let it = item_json(r#"{"arrival":"celebrate","arrival_key":"tmdb:1315772"}"#);
+    assert_eq!(it.arrival_key(), Some("tmdb:1315772"));
+}
+
+#[wasm_bindgen_test]
+fn an_untagged_item_has_no_arrival_key() {
+    assert_eq!(item_json(r#"{"arrival_key":"tmdb:7"}"#).arrival_key(), None);
+}
+
+#[wasm_bindgen_test]
+fn a_tagged_item_without_a_key_is_not_celebrated() {
+    // Nothing to report back means the send-off could never be retired.
+    assert_eq!(item_json(r#"{"arrival":"celebrate"}"#).arrival_key(), None);
+}

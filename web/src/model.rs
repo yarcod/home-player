@@ -203,6 +203,18 @@ impl Item {
         self.metadata_str("state")
     }
 
+    /// The id to report once this arrival's send-off has played.
+    ///
+    /// `Some` only when the backend both tagged the item for celebration and
+    /// gave it a key: a tag without a key could never be retired, so the card
+    /// stays quiet rather than replaying the same goodbye on every load.
+    pub fn arrival_key(&self) -> Option<&str> {
+        if self.metadata_str("arrival")? != "celebrate" {
+            return None;
+        }
+        self.metadata_str("arrival_key")
+    }
+
     /// Which store the game came from, for the browse screen's filters.
     pub fn source(&self) -> Option<&str> {
         self.metadata_str("source")

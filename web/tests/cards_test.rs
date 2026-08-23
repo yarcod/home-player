@@ -437,3 +437,53 @@ fn poster_cards_show_badges_too() {
         .expect("poster cards must render badges");
     assert_eq!(badge.text_content().unwrap(), "Searching…");
 }
+
+// --- the arrival send-off ---------------------------------------------------
+
+fn arrived_item() -> Item {
+    Item {
+        item_type: ItemType::Upcoming,
+        metadata: serde_json::json!({
+            "request_state": "available",
+            "arrival": "celebrate",
+            "arrival_key": "tmdb:1315772",
+        }),
+        ..item()
+    }
+}
+
+#[wasm_bindgen_test]
+fn an_arrival_gets_the_celebrating_class() {
+    let container = mount_container();
+    let item = arrived_item();
+    mount_to(container.clone(), move || {
+        view! { <PosterCard item base="".to_string() focused=Signal::derive(|| false)
+                            on_click=Callback::new(|_| ()) on_hover=Callback::new(|_| ()) /> }
+    });
+    let card = container.query_selector(".card.poster").unwrap().unwrap();
+    assert!(card.class_name().contains("celebrating"), "got {}", card.class_name());
+    remove_container(&container);
+}
+
+#[wasm_bindgen_test]
+fn an_ordinary_card_does_not_celebrate() {
+    let container = mount_container();
+    let item = Item { item_type: ItemType::Upcoming, ..item() };
+    mount_to(container.clone(), move || {
+        view! { <PosterCard item base="".to_string() focused=Signal::derive(|| false)
+                            on_click=Callback::new(|_| ()) on_hover=Callback::new(|_| ()) /> }
+    });
+    let card = container.query_selector(".card.poster").unwrap().unwrap();
+    assert!(!card.class_name().contains("celebrating"));
+    remove_container(&container);
+}
+
+#[wasm_bindgen_test]
+fn only_the_collapse_ends_the_send_off() {
+    use home_player_web::components::cards::ends_the_send_off;
+    // The halo and the collapse each raise animationend; reporting on the
+    // halo would retire the title while the card is still on screen.
+    assert!(ends_the_send_off("arrival-collapse"));
+    assert!(!ends_the_send_off("arrival-halo"));
+    assert!(!ends_the_send_off(""));
+}

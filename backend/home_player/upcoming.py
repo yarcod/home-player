@@ -172,9 +172,11 @@ def _apply_cap(items: list[Item], cap: int, row_id: str) -> list[Item]:
 def compose_upcoming(
     rows: list[Row],
     watched: set[str],
+    celebrated: set[str] | None = None,
     cap: int = DEFAULT_CAP,
 ) -> list[Row]:
     """Dedup, drop, order and cap the upcoming rows. Other rows pass through."""
+    celebrated = celebrated or set()
     out: list[Row] = []
     for row in rows:
         if not row.id.startswith("upcoming-"):
@@ -201,6 +203,22 @@ def compose_upcoming(
             i for i in items
             if not (_is_available(i) and (identity(i) or "") in watched)
         ]
+
+        # An arrival leaves the row, but only after the row has had one
+        # chance to say it arrived. Titles already announced go quietly;
+        # the rest are tagged so the client can play the send-off once and
+        # then report back, which is what puts them in `celebrated`.
+        items = [
+            i for i in items
+            if not (_is_available(i) and (identity(i) or "") in celebrated)
+        ]
+        for i in items:
+            key = identity(i)
+            # No key means no way to report the send-off, which would leave
+            # the title celebrating on every load. It waits for `watched`.
+            if _is_available(i) and key is not None:
+                i.metadata["arrival"] = "celebrate"
+                i.metadata["arrival_key"] = key
 
         # Requested-but-unapproved titles are the least actionable thing
         # here and can be numerous, so they move to an overflow view rather

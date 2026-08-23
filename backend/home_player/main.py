@@ -20,6 +20,7 @@ from home_player.cache import RowCache
 from home_player.capabilities import parse_client_capabilities
 from home_player.config import AppConfig, load_config
 from home_player.gpu_manager import GpuManagerClient
+from home_player.arrivals import ArrivalStore
 from home_player.gpu_profiles import GpuProfileStore
 from home_player.icons import MEDIA_TYPES, find_icon
 from home_player.identity import read_caller_identity
@@ -49,6 +50,10 @@ REFRESH_FLOOR_SECONDS = 30.0
 
 class GpuProfileBody(BaseModel):
     profile: Literal["Q-8C", "Q-12C", "Q-24C"]
+
+
+class CelebratedBody(BaseModel):
+    id: str
 
 
 class LaunchBody(BaseModel):
@@ -143,6 +148,7 @@ def create_app(
     proxy_client: httpx.AsyncClient | None = None,
     icon_dirs: list[Path] | None = None,
     gpu_profile_store: GpuProfileStore | None = None,
+    arrival_store: ArrivalStore | None = None,
     gpu_client: GpuManagerClient | None = None,
     launch_manager: LaunchManager | None = None,
 ) -> FastAPI:
@@ -150,6 +156,9 @@ def create_app(
     _config = config or AppConfig()
     _gpu_profiles = gpu_profile_store or GpuProfileStore(
         Path.home() / ".config" / "home-player" / "gpu-profiles.json"
+    )
+    _arrivals = arrival_store or ArrivalStore(
+        Path.home() / ".config" / "home-player" / "arrivals.json"
     )
     _ws_manager = ConnectionManager()
     _poll_tasks: list[asyncio.Task] = []
@@ -364,7 +373,8 @@ def create_app(
     async def get_rows(x_client_capabilities: str | None = Header(default=None)):
         caps = parse_client_capabilities(x_client_capabilities)
         rows = _cache.get_all(order=_config.rows.order, hide_empty=True)
-        rows = compose_upcoming(rows, getattr(app.state, "watched_ids", set()))
+        rows = compose_upcoming(rows, getattr(app.state, "watched_ids", set()),
+                                _arrivals.celebrated())
         resolved = resolve_rows(rows, caps)
         return [row.model_dump(exclude=_ITEM_EXCLUDE) for row in resolved]
 
@@ -498,13 +508,24 @@ def create_app(
             ],
         }
 
+    @app.post("/upcoming/celebrated", status_code=204)
+    async def mark_celebrated(body: CelebratedBody) -> None:
+        """The client played an arrival's send-off; retire the title.
+
+        Idempotent and incurious about whether the id is one we still serve:
+        the client is reporting what it showed, and a report we cannot match
+        is not a failure it could do anything about.
+        """
+        _arrivals.mark(body.id)
+
     @app.get("/rows/{row_id}")
     async def get_row(row_id: str, x_client_capabilities: str | None = Header(default=None)):
         caps = parse_client_capabilities(x_client_capabilities)
         row = _cache.get(row_id)
         if row is None:
             raise HTTPException(status_code=404, detail="Row not found")
-        composed = compose_upcoming([row], getattr(app.state, "watched_ids", set()))
+        composed = compose_upcoming([row], getattr(app.state, "watched_ids", set()),
+                                    _arrivals.celebrated())
         if not composed:
             raise HTTPException(status_code=404, detail="Row not found")
         resolved = resolve_rows(composed, caps)

@@ -181,3 +181,11 @@ fn catalogue_response_deserializes() {
     assert_eq!(page.items.len(), 1);
     assert_eq!(page.items[0].title, "Portal");
 }
+
+#[wasm_bindgen_test]
+fn celebrated_url_is_built_off_the_backend_base() {
+    use home_player_web::api::celebrated_url;
+    assert_eq!(celebrated_url("http://host:9600"), "http://host:9600/upcoming/celebrated");
+    // A configured base with a trailing slash must not double it.
+    assert_eq!(celebrated_url("http://host:9600/"), "http://host:9600/upcoming/celebrated");
+}

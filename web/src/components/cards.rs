@@ -1,6 +1,7 @@
 use crate::config::resolve_image_url;
 use crate::model::{CardStyle, Item, ItemType};
 use leptos::*;
+use wasm_bindgen_futures::spawn_local;
 
 /// Choose the image URL for a card based on its row's card style.
 pub fn card_image_src(item: &Item, style: &CardStyle, base: &str) -> Option<String> {
@@ -172,6 +173,35 @@ pub fn LandscapeInsetCard(
     }
 }
 
+/// The animation whose end retires the title.
+///
+/// The send-off is two animations on one element — the halo, then the
+/// collapse — and both raise `animationend`. Reporting on the halo would
+/// retire a card still sitting in the row at full size.
+pub fn ends_the_send_off(animation_name: &str) -> bool {
+    animation_name == "arrival-collapse"
+}
+
+/// Report a played send-off, then ask for fresh rows.
+///
+/// The refresh is the point: the collapsed card keeps its slot in the row
+/// until new data arrives, and a zero-width card is still something focus can
+/// land on. Asking for rows now keeps that ghost to a moment rather than a
+/// whole poll interval.
+fn report_send_off(base: String, key: String) {
+    spawn_local(async move {
+        if let Err(e) = crate::api::mark_celebrated(&base, &key).await {
+            // Worth no more than a log: the row simply says goodbye again
+            // next time, which is the failure mode we designed for.
+            leptos::logging::warn!("celebration report failed: {e}");
+            return;
+        }
+        if let Err(e) = crate::api::refresh(&base).await {
+            leptos::logging::warn!("refresh after celebration failed: {e}");
+        }
+    });
+}
+
 #[component]
 pub fn PosterCard(
     item: Item,
@@ -186,9 +216,20 @@ pub fn PosterCard(
     // without this the request state — the whole point of those rows — was
     // computed and then never shown.
     let badge = badge_text(&item);
+    // A title that has just landed leaves the row, but not before the row
+    // gets to say so once. The class carries the whole send-off.
+    let send_off = item.arrival_key().map(|k| (base.clone(), k.to_string()));
+    let celebrating = send_off.is_some();
     view! {
         <div class="card poster" class:focused=move || focused.get()
+             class:celebrating=celebrating
              data-testid="card-poster"
+             on:animationend=move |ev: web_sys::AnimationEvent| {
+                 if !ends_the_send_off(&ev.animation_name()) { return }
+                 if let Some((base, key)) = send_off.clone() {
+                     report_send_off(base, key)
+                 }
+             }
              on:mouseenter=move |ev: web_sys::MouseEvent| {
                  crate::scroll::note_pointer_focus(ev.client_x());
                  on_hover.call(())
