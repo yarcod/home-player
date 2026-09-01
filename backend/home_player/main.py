@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import asyncio
 import hashlib
 import json
@@ -744,9 +745,21 @@ def build_app(config_path: Path = DEFAULT_CONFIG_PATH) -> FastAPI:
     return create_app(cache=cache, config=config, registry=registry, gpu_client=gpu_client)
 
 
-def cli():
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="home-player-backend")
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=DEFAULT_CONFIG_PATH,
+        help="Path to config.yaml (default: %(default)s)",
+    )
+    return parser.parse_args(argv)
+
+
+def cli(argv: list[str] | None = None):
     import uvicorn
-    app = build_app()
+    args = parse_args(argv)
+    app = build_app(args.config)
     cfg = app.state.config.backend
     logger.info("Binding Home Player backend to %s", cfg.bind_summary())
     uvicorn.run(app, host=cfg.host, port=cfg.port)
