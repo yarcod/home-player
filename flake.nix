@@ -36,6 +36,37 @@
         default = pkgs.callPackage ./nix/devshell.nix { };
       });
 
+      checks = forAllSystems (pkgs: {
+        # Proves the modules evaluate without needing a real host to deploy to.
+        nixos-module =
+          (nixpkgs.lib.nixosSystem {
+            inherit (pkgs.stdenv.hostPlatform) system;
+            modules = [
+              self.nixosModules.default
+              {
+                boot.loader.grub.enable = false;
+                fileSystems."/" = {
+                  device = "/dev/null";
+                  fsType = "ext4";
+                };
+                system.stateVersion = "25.05";
+                services.home-player = {
+                  enable = true;
+                  openFirewall = true;
+                  settings.backend = {
+                    host = "0.0.0.0";
+                    port = 9600;
+                  };
+                  web.enable = true;
+                  wakeOnLan.enable = true;
+                };
+              }
+            ];
+          }).config.system.build.toplevel;
+      });
+
       formatter = forAllSystems (pkgs: pkgs.nixfmt-tree);
+
+      nixosModules.default = import ./nix/modules/nixos.nix self;
     };
 }
