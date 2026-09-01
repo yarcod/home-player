@@ -156,11 +156,10 @@ pinned `wasm-bindgen-cli` and `binaryen` (for `wasm-opt`) are supplied on
 
 ### 6.4 `nix/wasm-bindgen-cli.nix`
 
-Pins `wasm-bindgen-cli` to 0.2.125 to match `web/Cargo.lock`, preferring an
-override of the nixpkgs derivation and falling back to a small
-`buildRustPackage` from crates.io if the derivation does not accept a version
-override. Kept in its own file so a future bump is a version string plus two
-hashes.
+Pins `wasm-bindgen-cli` to 0.2.125 to match `web/Cargo.lock`, via nixpkgs'
+top-level `buildWasmBindgenCli` (which takes exactly `{ cargoDeps, src,
+version }`). Verified to build, and already present in `cache.nixos.org`. Kept
+in its own file so a future bump is a version string plus two hashes.
 
 ### 6.5 `packages.shell`
 
@@ -244,7 +243,15 @@ the wrapper, the generated unit is shorter than the hand-written one.
 
 ## 10. Open questions
 
-None blocking. The one judgement call deferred to implementation is whether
-`wasm-bindgen-cli` can be produced by overriding the nixpkgs derivation or
-needs its own `buildRustPackage` (§6.4); both paths are known-good and the
-choice does not affect any other component.
+None. The one judgement call originally deferred to implementation — how to
+produce a 0.2.125 `wasm-bindgen-cli` (§6.4) — was resolved before planning:
+`buildWasmBindgenCli` accepts the pin directly, both hashes are known, and the
+result builds. See the plan's "Verified facts" section for the values.
+
+Two things were found while resolving it, neither blocking:
+
+- `web/index.html` declares `<link data-trunk rel="scss" …>`, so the web build
+  needs `dart-sass` on `PATH`. Folded into §6.3.
+- `web/index.html` loads `hls.js` from a CDN at runtime, so a fully offline TV
+  box cannot play HLS. That is a frontend concern, not a packaging one, and is
+  listed as out of scope.
