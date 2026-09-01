@@ -10,3 +10,7 @@ dist/
 
 # uv lockfile — generated; kept untracked per repo convention
 backend/uv.lock
+
+# nix build output symlinks
+/result
+/result-*

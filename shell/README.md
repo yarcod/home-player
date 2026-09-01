@@ -43,18 +43,15 @@ PKG_CONFIG_PATH=/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/share/pkgconfig \
   cargo build --release --features cec --manifest-path shell/src-tauri/Cargo.toml
 ```
 
-On nix-on-Ubuntu dev machines where `libudev-dev` lives in the nix store rather
-than the system package tree, a local `shell/src-tauri/.cargo/config.toml` can
-point the linker at the nix store path.  That file is **intentionally untracked**
-(`.gitignore`d): the committed repo must NOT carry machine-specific nix store
-paths, which would break builds on the real TV box and on Android.  Create the
-file locally only when needed:
+On a machine with this repo's flake, `nix develop` sets `PKG_CONFIG_PATH` and
+`LD_LIBRARY_PATH` for webkitgtk, gtk3, libsoup and openssl, so `cargo build`
+resolves them with no local configuration:
 
-```toml
-# shell/src-tauri/.cargo/config.toml  (local only, do NOT commit)
-[target.x86_64-unknown-linux-gnu]
-rustflags = [
-    "-L", "/nix/store/<hash>-systemd-minimal-libs-<version>/lib",
-    "-l", "udev",
-]
+```bash
+nix develop -c cargo build --release --manifest-path shell/src-tauri/Cargo.toml
 ```
+
+Outside `nix develop`, a local `shell/src-tauri/.cargo/config.toml` pointing the
+linker at store paths is still an option, but it is **intentionally untracked**
+(`.gitignore`d): the committed repo must NOT carry machine-specific nix store
+paths, which would break builds on the real TV box and on Android.
