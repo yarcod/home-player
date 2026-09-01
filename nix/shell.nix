@@ -4,13 +4,13 @@
   home-player-web,
   lib,
   libsoup_3,
-  makeWrapper,
   openssl,
   pkg-config,
   rustPlatform,
   webkitgtk_4_1,
   withCec ? false,
-  libcec,
+  systemdLibs,
+  wrapGAppsHook3,
 }:
 rustPlatform.buildRustPackage {
   pname = "home-player-shell";
@@ -19,9 +19,26 @@ rustPlatform.buildRustPackage {
   # tauri.conf.json's frontendDist is "../../web/dist", relative to
   # shell/src-tauri — so the source root has to be the repo root, with web/dist
   # materialised below.
+  #
+  # The fileset is enumerated rather than a blanket `../shell`, because
+  # lib.fileset does NOT honour .gitignore: a blanket copy would drag
+  # shell/src-tauri/{target,gen}, shell/core/target and — worst — the untracked,
+  # machine-specific shell/src-tauri/.cargo/config.toml into the store on any
+  # machine where someone has run `cargo build`. shell/src-tauri/gen is written
+  # by `tauri android/ios init` and is not read by the desktop build.
   src = lib.fileset.toSource {
     root = ../.;
-    fileset = ../shell;
+    fileset = lib.fileset.unions [
+      ../shell/core/Cargo.lock
+      ../shell/core/Cargo.toml
+      ../shell/core/src
+      ../shell/src-tauri/Cargo.lock
+      ../shell/src-tauri/Cargo.toml
+      ../shell/src-tauri/build.rs
+      ../shell/src-tauri/icons
+      ../shell/src-tauri/src
+      ../shell/src-tauri/tauri.conf.json
+    ];
   };
 
   cargoRoot = "shell/src-tauri";
@@ -33,12 +50,18 @@ rustPlatform.buildRustPackage {
   postPatch = ''
     mkdir -p web
     cp -r ${home-player-web} web/dist
+    # Store paths are read-only and the Tauri build writes into the frontend
+    # dir, so the copy has to be made writable.
     chmod -R u+w web/dist
   '';
 
   nativeBuildInputs = [
-    makeWrapper
     pkg-config
+    # Not plain makeWrapper: GTK3 aborts via g_error when g_settings_new() hits
+    # an uninstalled schema, and only the gapps hook assembles XDG_DATA_DIRS /
+    # GSETTINGS_SCHEMA_DIR. On a keyboardless TV box that failure is only
+    # debuggable over SSH, so pay for the hook up front.
+    wrapGAppsHook3
   ];
 
   buildInputs = [
@@ -48,17 +71,38 @@ rustPlatform.buildRustPackage {
     openssl
     webkitgtk_4_1
   ]
-  ++ lib.optional withCec libcec;
+  # withCec has no package of its own; the only route to a CEC build is the
+  # overlay: pkgs.home-player-shell.override { withCec = true; }.
+  #
+  # libudev, the one system library libcec-sys links dynamically. It does NOT
+  # want nixpkgs' libcec: its libcec.pc declares `Requires: p8-platform` and
+  # nixpkgs has no p8-platform package, so that probe can never succeed.
+  #
+  # Caveat: `withCec = true` does not build in a pure Nix sandbox at all.
+  # libcec-sys 9.0.3 resolves libcec by downloading a prebuilt static archive
+  # from GitHub at build time, which the sandbox has no network for. The CEC
+  # build works from `nix develop`, where the network is available — see
+  # shell/README.md. This option is kept for that dev path and for a future
+  # libcec-sys that can be satisfied offline.
+  ++ lib.optional withCec systemdLibs;
 
   buildFeatures = lib.optional withCec "cec";
 
   # Bake in what systemd/home-player-shell.service sets by hand, so whoever
-  # installs this does not have to know about them.
-  postInstall = ''
-    wrapProgram $out/bin/home-player-shell \
-      --set-default GDK_BACKEND "wayland,x11" \
-      --set-default WEBKIT_DISABLE_COMPOSITING_MODE "1" \
+  # installs this does not have to know about them. These go through
+  # gappsWrapperArgs rather than a second wrapProgram, so the gapps hook does
+  # exactly one wrap. Keeping a hand-written wrapProgram alongside the hook
+  # would wrap the wrapper, which is how argv[0] and $0 start lying.
+  #
+  # GIO_EXTRA_MODULES is kept explicit even though glib-networking's own setup
+  # hook contributes the same entry: without it the webview's TLS fails
+  # silently, and a duplicate entry in a `:`-list costs nothing.
+  preFixup = ''
+    gappsWrapperArgs+=(
+      --set-default GDK_BACKEND "wayland,x11"
+      --set-default WEBKIT_DISABLE_COMPOSITING_MODE "1"
       --prefix GIO_EXTRA_MODULES : "${glib-networking}/lib/gio/modules"
+    )
   '';
 
   meta = {

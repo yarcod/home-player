@@ -13,7 +13,7 @@
 let
   wasm-bindgen-cli = callPackage ./wasm-bindgen-cli.nix { };
 in
-stdenv.mkDerivation (finalAttrs: {
+stdenv.mkDerivation {
   pname = "home-player-web";
   version = "0.1.0";
 
@@ -48,8 +48,10 @@ stdenv.mkDerivation (finalAttrs: {
     lld
   ];
 
-  # Trunk otherwise downloads its own toolchain into $HOME at build time, which
-  # the sandbox has no network for. --offline makes it use what is on PATH.
+  # Trunk otherwise phones home to check for a newer release, which the sandbox
+  # has no network for. (Its sibling guard is `--offline` on the build command
+  # below, which stops Trunk downloading its own wasm-bindgen/sass toolchain
+  # into $HOME and makes it use what is on PATH instead.)
   TRUNK_SKIP_VERSION_CHECK = "true";
 
   buildPhase = ''
@@ -66,8 +68,14 @@ stdenv.mkDerivation (finalAttrs: {
     runHook postInstall
   '';
 
+  # No checkPhase: unlike the backend derivation, which runs pytest in-build,
+  # the wasm test suite is wasm-bindgen-test driving a real browser through
+  # geckodriver. That needs a browser and a display, so it stays a `just
+  # test-web` job in the dev shell.
+  doCheck = false;
+
   meta = {
     description = "Home Player Leptos web UI, built to static wasm";
     platforms = lib.platforms.linux;
   };
-})
+}

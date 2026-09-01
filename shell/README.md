@@ -43,13 +43,28 @@ PKG_CONFIG_PATH=/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/share/pkgconfig \
   cargo build --release --features cec --manifest-path shell/src-tauri/Cargo.toml
 ```
 
-On a machine with this repo's flake, `nix develop` sets `PKG_CONFIG_PATH` and
-`LD_LIBRARY_PATH` for webkitgtk, gtk3, libsoup and openssl, so `cargo build`
-resolves them with no local configuration:
+On a machine with this repo's flake, `nix develop` puts webkitgtk, gtk3,
+libsoup, openssl and libudev on the pkg-config search path and their shared
+objects on `LD_LIBRARY_PATH`, so `cargo build` resolves them with no local
+configuration — including the CEC build, whose `libudev` is exactly what the
+old `.cargo/config.toml` hack existed to point at:
 
 ```bash
-nix develop -c cargo build --release --manifest-path shell/src-tauri/Cargo.toml
+nix develop -c cargo build --release --features cec \
+  --manifest-path shell/src-tauri/Cargo.toml
 ```
+
+Two caveats, both about libcec rather than libudev:
+
+- `pkg-config --libs libcec` does *not* resolve in the dev shell, and adding
+  nixpkgs' `libcec` would not change that: its `libcec.pc` declares
+  `Requires: p8-platform`, and nixpkgs has no `p8-platform` package. It does
+  not matter, because `libcec-sys` falls back to its own libcec.
+- That fallback **downloads** a prebuilt static libcec from GitHub during the
+  build. So `--features cec` works under `nix develop` (network available) but
+  `pkgs.home-player-shell.override { withCec = true; }` — the only route to a
+  CEC build of the packaged shell, since there is no `packages.shell-cec` —
+  fails in the pure Nix sandbox, which has no network.
 
 Outside `nix develop`, a local `shell/src-tauri/.cargo/config.toml` pointing the
 linker at store paths is still an option, but it is **intentionally untracked**

@@ -65,7 +65,7 @@ in
       '';
       example = lib.literalExpression ''
         {
-          backend.host = "0.0.0.0";
+          backend.host = "127.0.0.1";
           backend.port = 9600;
           providers.jellyfin = {
             url = "https://media.example.com";
@@ -88,11 +88,35 @@ in
     openFirewall = mkOption {
       type = types.bool;
       default = false;
-      description = "Open the backend port. Leave off when only the local shell connects.";
+      description = ''
+        Open the backend port. Leave off when only the local shell connects.
+
+        The backend has **no authentication on any route**: `/proxy/…`
+        forwards arbitrary upstream paths with the Jellyfin/Sonarr/Radarr API
+        key attached, and `/games/…/launch` drives GPU and VM orchestration.
+        Only open this on a network you trust completely.
+      '';
     };
 
     web = {
-      enable = mkEnableOption "serving the web UI over HTTP via nginx";
+      enable = mkEnableOption "serving the web UI over HTTP via nginx" // {
+        description = ''
+          Whether to serve the built web UI over HTTP via nginx.
+
+          Limitation, as of this branch: the bundle in {option}`web.package`
+          has `http://127.0.0.1:9600` compiled into it (`web/index.html` sets
+          `window.__HOMEPLAYER_BACKEND__`), and the backend only allows
+          loopback and `tauri://` CORS origins. A browser on another device
+          would therefore call *its own* loopback and be refused. Until the
+          frontend gains a configurable backend origin, this is useful only
+          from the box itself — for example to check the UI over an SSH
+          tunnel without starting the kiosk shell.
+
+          This option also does not open port 80;
+          {option}`services.home-player.openFirewall` covers the backend port
+          only.
+        '';
+      };
 
       package = mkOption {
         type = types.package;
@@ -116,6 +140,17 @@ in
   config = mkIf cfg.enable (
     lib.mkMerge [
       {
+        # StateDirectory= is always interpreted relative to /var/lib, so a
+        # stateDir anywhere else would have systemd silently create and hand
+        # over /var/lib/<basename> while the unit's WorkingDirectory pointed
+        # somewhere that never gets created.
+        assertions = [
+          {
+            assertion = lib.hasPrefix "/var/lib/" cfg.stateDir;
+            message = "services.home-player.stateDir must live under /var/lib (systemd StateDirectory=).";
+          }
+        ];
+
         users.users.${cfg.user} = {
           isSystemUser = true;
           inherit (cfg) group;

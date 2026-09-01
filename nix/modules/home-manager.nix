@@ -87,6 +87,12 @@ in
       }
 
       (mkIf cfg.backend.enable {
+        # Matches the hand-written systemd/home-player-shell.service: the shell
+        # is useless without the backend, so pull it in rather than only
+        # ordering after it. Only meaningful when the user-level backend unit
+        # is the one being managed here.
+        systemd.user.services.home-player-shell.Unit.Wants = [ "home-player-backend.service" ];
+
         systemd.user.services.home-player-backend = {
           Unit = {
             Description = "Home Player Backend";
