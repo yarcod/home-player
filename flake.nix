@@ -63,10 +63,28 @@
               }
             ];
           }).config.system.build.toplevel;
+
+        # Proves the home-manager module's option tree evaluates. home-manager
+        # is not a flake input, so this evaluates the module function directly
+        # against a stub instead of building a real home-manager configuration.
+        # Forcing only `.options` (never `.config`) is what makes the empty
+        # `config = { }` stub safe here.
+        home-manager-module =
+          let
+            m = self.homeModules.default {
+              inherit pkgs;
+              config = { };
+              lib = pkgs.lib;
+            };
+          in
+          pkgs.runCommand "home-player-hm-module-eval" { } ''
+            echo ${pkgs.lib.escapeShellArg (builtins.toJSON (builtins.attrNames m.options.services.home-player-shell))} > $out
+          '';
       });
 
       formatter = forAllSystems (pkgs: pkgs.nixfmt-tree);
 
       nixosModules.default = import ./nix/modules/nixos.nix self;
+      homeModules.default = import ./nix/modules/home-manager.nix self;
     };
 }

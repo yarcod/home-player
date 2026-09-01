@@ -1,0 +1,108 @@
+self:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  cfg = config.services.home-player-shell;
+  inherit (lib)
+    mkEnableOption
+    mkIf
+    mkOption
+    types
+    ;
+  flakePkgs = self.packages.${pkgs.stdenv.hostPlatform.system};
+in
+{
+  options.services.home-player-shell = {
+    enable = mkEnableOption "the Home Player TV kiosk shell as a user service";
+
+    package = mkOption {
+      type = types.package;
+      default = flakePkgs.shell;
+      defaultText = lib.literalMD "the `shell` package from the home-player flake";
+      description = "Kiosk shell package to run.";
+    };
+
+    extraEnvironment = mkOption {
+      type = types.attrsOf types.str;
+      default = { };
+      example = {
+        WAYLAND_DISPLAY = "wayland-1";
+      };
+      description = ''
+        Extra environment for the shell unit. `GDK_BACKEND` and
+        `WEBKIT_DISABLE_COMPOSITING_MODE` are already set by the package
+        wrapper and do not need repeating here.
+      '';
+    };
+
+    backend = {
+      enable = mkEnableOption ''
+        a user-level backend unit. Use this on hosts that are not NixOS, where
+        {option}`services.home-player` is unavailable; on NixOS prefer the
+        system service
+      '';
+
+      package = mkOption {
+        type = types.package;
+        default = flakePkgs.backend;
+        defaultText = lib.literalMD "the `backend` package from the home-player flake";
+        description = "Backend package for the user-level unit.";
+      };
+
+      configFile = mkOption {
+        type = types.nullOr types.path;
+        default = null;
+        description = ''
+          Config path passed as `--config`. When null the backend uses its own
+          default, `~/.config/home-player/config.yaml`.
+        '';
+      };
+    };
+  };
+
+  config = mkIf cfg.enable (
+    lib.mkMerge [
+      {
+        systemd.user.services.home-player-shell = {
+          Unit = {
+            Description = "Home Player TV Kiosk";
+            After = [
+              "home-player-backend.service"
+              "graphical-session.target"
+            ];
+            PartOf = [ "graphical-session.target" ];
+          };
+          Service = {
+            ExecStart = lib.getExe cfg.package;
+            Restart = "on-failure";
+            RestartSec = 5;
+            Environment = lib.mapAttrsToList (n: v: "${n}=${v}") cfg.extraEnvironment;
+          };
+          Install.WantedBy = [ "graphical-session.target" ];
+        };
+      }
+
+      (mkIf cfg.backend.enable {
+        systemd.user.services.home-player-backend = {
+          Unit = {
+            Description = "Home Player Backend";
+            After = [ "network.target" ];
+          };
+          Service = {
+            ExecStart =
+              "${lib.getExe cfg.backend.package}"
+              + lib.optionalString (cfg.backend.configFile != null) " --config ${cfg.backend.configFile}";
+            Restart = "on-failure";
+            RestartSec = 5;
+            Environment = [ "PYTHONUNBUFFERED=1" ];
+          };
+          Install.WantedBy = [ "default.target" ];
+        };
+      })
+    ]
+  );
+}
