@@ -19,7 +19,7 @@ choice reads better.
 - `nix build .#backend .#web .#shell` produces store artifacts that can be
   copied to the TV box, replacing manual `install -Dm755 … ~/.local/bin`.
 - A NixOS module runs the backend as a hardened system service and optionally
-  serves the web UI over HTTP on the LAN.
+  serves the web UI over HTTP (see §7 for how narrow that is today).
 - A home-manager module lays down the kiosk shell's graphical-session user
   unit, which is where it belongs (it is a session service, not a daemon).
 
@@ -98,6 +98,7 @@ nix/
   shell.nix
   wasm-bindgen-cli.nix       # the 0.2.125 pin, isolated for easy bumping
   devshell.nix
+  checks.nix                 # the flake checks, so flake.nix stays outputs-only
   modules/nixos.nix
   modules/home-manager.nix
 ```
@@ -118,7 +119,7 @@ Outputs:
 | `nixosModules.default` | `services.home-player` |
 | `homeModules.default` | `services.home-player-shell` |
 | `overlays.default` | the three packages, for NixOS configs |
-| `formatter.<system>` | `nixfmt-rfc-style` |
+| `formatter.<system>` | `nixfmt-tree` |
 
 ## 6. Components
 
@@ -173,7 +174,12 @@ filtered to `shell/`; `preBuild` materialises `web/dist` from
   `glib-networking`.
 - Tauri's `deb`/`appimage` bundle targets are irrelevant under Nix; we build
   the plain binary.
-- A `withCec ? false` argument adds `libcec` and the `cec` cargo feature.
+- A `withCec ? false` argument adds the `cec` cargo feature and `systemdLibs`
+  (for `libudev`). It deliberately does *not* add nixpkgs' `libcec`, whose
+  `libcec.pc` requires an unpackaged `p8-platform`; `libcec-sys` supplies its
+  own libcec instead — by downloading it, which is why `withCec = true` does
+  not build in the sandbox. There is no `packages.shell-cec`; the override
+  through the overlay is the only route.
 - The wrapper sets `WEBKIT_DISABLE_COMPOSITING_MODE=1` and
   `GDK_BACKEND=wayland,x11`, matching the current unit, so those no longer
   have to be spelled out by whoever installs it.
@@ -187,8 +193,10 @@ as a follow-up. The flake must not be held hostage to its riskiest component.
 
 python313 and `uv`; `rustc`/`cargo`/`clippy`/`rustfmt` with the wasm32 target;
 `trunk`; the pinned `wasm-bindgen-cli`; `binaryen`; `geckodriver` with
-`GECKODRIVER` already exported; `just`; and the §6.5 build inputs with
-`PKG_CONFIG_PATH` wired up so `cargo build` on `shell/` needs no local
+`GECKODRIVER` already exported; `just`; `curl` and `xdg-utils` for the
+`justfile`'s `run` recipe; and the §6.5 build inputs — plus `systemdLibs` for
+`libudev` — passed as `buildInputs` so pkg-config's own setup hook assembles
+the search path and `cargo build` on `shell/` needs no local
 `.cargo/config.toml`.
 
 Two documented pains die here: the machine-specific linker config in
@@ -206,7 +214,7 @@ the wasm test suite.
 | `settings` | freeform attrset rendered to `config.yaml` by `pkgs.formats.yaml` |
 | `environmentFile` | systemd `EnvironmentFile`; feeds the existing `${env:NAME}` resolver without putting secrets in the store |
 | `openFirewall` | opens `settings.backend.port` |
-| `web.enable`, `web.package`, `web.virtualHost` | serves the `dist` store path via nginx for phones, browsers, and Android shells on the LAN |
+| `web.enable`, `web.package`, `web.virtualHost` | serves the `dist` store path via nginx, **on the box itself only** (see below) |
 | `wakeOnLan.enable` | oneshot unit wrapping `scripts/arm-wol.sh` with `ethtool` on `PATH`, replacing the manual `install`/`cp` steps in `systemd/home-player-wol.service` |
 
 The service invokes `home-player-backend --config <store path>` (§6.2) and
@@ -214,6 +222,18 @@ runs as the configured `user`/`group` — not `DynamicUser`, which would conflic
 with those options and with a stable `stateDir` the operator can inspect.
 Hardening: `StateDirectory=home-player`, `ProtectSystem=strict`,
 `ProtectHome=true`, `NoNewPrivileges=true`, `PrivateTmp=true`.
+
+**Scope of `web.enable`, stated honestly.** It does not serve a usable UI to
+other devices, and nothing in this flake can make it do so. `web/index.html`
+compiles `window.__HOMEPLAYER_BACKEND__ = "http://127.0.0.1:9600"` into the
+`dist` bundle, so a phone loading it would call its own loopback; and
+`backend/home_player/main.py` allows only loopback and `tauri://` CORS
+origins, so a LAN origin is rejected even if the bundle pointed at the box.
+`openFirewall` covers the backend port only — nothing here opens port 80.
+The option is therefore useful from the box itself (or over an SSH tunnel),
+and becomes a LAN option only once the frontend gains a configurable backend
+origin and the backend's CORS policy is widened. Both are out of scope for
+this packaging work.
 
 **Secrets guidance to carry in the option docs:** `op://` references cannot
 resolve inside a hardened unit with no 1Password session. On the box, use
