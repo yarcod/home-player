@@ -64,11 +64,21 @@
             ];
           }).config.system.build.toplevel;
 
-        # Proves the home-manager module's option tree evaluates. home-manager
-        # is not a flake input, so this evaluates the module function directly
-        # against a stub instead of building a real home-manager configuration.
-        # Forcing only `.options` (never `.config`) is what makes the empty
-        # `config = { }` stub safe here.
+        # Proves the home-manager module's option tree evaluates *and* still
+        # matches its expected shape. home-manager is not a flake input, so
+        # this evaluates the module function directly against a stub instead
+        # of building a real home-manager configuration. Forcing only
+        # `.options` (never `.config`) is what makes the empty `config = { }`
+        # stub safe here.
+        #
+        # The `assert` makes a renamed/typo'd leaf option (e.g. `package` ->
+        # `packcage`) a hard eval failure instead of a silently-passing build
+        # — `builtins.attrNames` alone only forces the *keys* of the options
+        # attrset, not the `mkOption { ... }` bodies underneath them, so it
+        # would not have caught that on its own. Passing `shellPackage` and
+        # `backendPackage` as derivation attrs forces the two `package.default`
+        # thunks (`flakePkgs.shell` / `flakePkgs.backend`), so a broken
+        # default is caught too.
         home-manager-module =
           let
             m = self.homeModules.default {
@@ -76,10 +86,23 @@
               config = { };
               lib = pkgs.lib;
             };
+            optionNames = builtins.attrNames m.options.services.home-player-shell;
+            expectedOptionNames = [
+              "backend"
+              "enable"
+              "extraEnvironment"
+              "package"
+            ];
           in
-          pkgs.runCommand "home-player-hm-module-eval" { } ''
-            echo ${pkgs.lib.escapeShellArg (builtins.toJSON (builtins.attrNames m.options.services.home-player-shell))} > $out
-          '';
+          assert optionNames == expectedOptionNames;
+          pkgs.runCommand "home-player-hm-module-eval"
+            {
+              shellPackage = m.options.services.home-player-shell.package.default;
+              backendPackage = m.options.services.home-player-shell.backend.package.default;
+            }
+            ''
+              echo ${pkgs.lib.escapeShellArg (builtins.toJSON optionNames)} > $out
+            '';
       });
 
       formatter = forAllSystems (pkgs: pkgs.nixfmt-tree);
