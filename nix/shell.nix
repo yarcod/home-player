@@ -1,5 +1,6 @@
 {
   glib-networking,
+  gst_all_1,
   gtk3,
   home-player-web,
   lib,
@@ -12,6 +13,22 @@
   systemdLibs,
   wrapGAppsHook3,
 }:
+let
+  # WebKitGTK plays <video> through GStreamer, not through anything it bundles.
+  # Without these the webview comes up fine and then reports
+  #   GStreamer element appsink not found. Please install it.
+  # and every video silently fails — which for this app is the whole point.
+  # appsink/appsrc live in -base; -good and -bad carry the demuxers, the H.264
+  # decoder and the HLS/MPEG-TS handling Jellyfin actually streams. Each of
+  # these ships a setup hook that appends to GST_PLUGIN_SYSTEM_PATH_1_0, which
+  # wrapGAppsHook3 then bakes into the wrapper.
+  gstPlugins = with gst_all_1; [
+    gstreamer
+    gst-plugins-base
+    gst-plugins-good
+    gst-plugins-bad
+  ];
+in
 rustPlatform.buildRustPackage {
   pname = "home-player-shell";
   version = "0.1.0";
@@ -71,6 +88,7 @@ rustPlatform.buildRustPackage {
     openssl
     webkitgtk_4_1
   ]
+  ++ gstPlugins
   # withCec has no package of its own; the only route to a CEC build is the
   # overlay: pkgs.home-player-shell.override { withCec = true; }.
   #

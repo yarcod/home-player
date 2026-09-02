@@ -64,7 +64,6 @@ pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>) {
             .title("Home Player")
             .fullscreen(true)
             .decorations(false)
-            .resizable(false)
             .focused(true)
             .initialization_script(bridge::inject::bridge_init_script())
             .build()?;

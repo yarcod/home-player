@@ -16,6 +16,20 @@ are implemented in `shell/src-tauri/` on top of the tested `shell/core/` crate.
   browser stub) — confirming `window.__HOMEPLAYER_BRIDGE__` install + capability detection.
 - **Unit tests**: 50 in `shell/core`, 38 in `shell/src-tauri`, all green.
 
+### Fullscreen — resolved 2026-09-02
+The kiosk now goes genuinely fullscreen (measured 1920×1200 on this Wayland
+session, previously stuck at ~890×690). Root cause was `.resizable(false)` on
+the window builder: a non-resizable GTK window refuses the compositor's
+fullscreen configure on Wayland, so the surface kept its default size while
+KWin still reported `fullScreen=true` — which is why it looked like the
+fullscreen request was being ignored rather than accepted-then-dropped.
+Removing `.resizable(false)` fixes it, and costs nothing: a decorationless
+fullscreen kiosk offers no way to resize anyway.
+
+Note this was never a regression from moving window creation into `setup()`
+(commit ee7e656) — the shell was first run 13 minutes after that commit, so
+the config-declared path was simply never observed at runtime.
+
 ## Build & run on this machine (nix toolchain + system/apt libs)
 The nix-managed toolchain needs to be pointed at the apt-installed GUI libs:
 ```bash
@@ -37,7 +51,6 @@ vs nix-nightly incompatibility).
 | **Gamepad live** | Controller nav end-to-end; also **no hot-plug** (device discovery runs once at startup) | a gamepad on the TV |
 | **GPU picker dialog** | The native dialog appears + selection persists | a real launch flow + display |
 | **App/game/D-Bus launch** | `SystemLauncher` actually spawns apps / Moonlight / D-Bus calls | desktop apps + the gaming VM (Sunshine) |
-| **Fullscreen** | Kiosk did not visibly go fullscreen on this Wayland session (~890×690) | verify on the TV's compositor |
 | **ipid-ipc (Task 13)** | Replace the `RealIpidTransport` Err-stub with real daemon wiring (3 `TODO(ipid-ipc integration gate)` in `shell/core/src/ipid_real.rs`); `cargo doc -p ipid-ipc` to confirm the API. Until then the kiosk uses the `OfflineTransport` fallback (default backend `127.0.0.1:9600`) — which is correct for local/LAN. | the `ipid-ipc` crate API |
 | **GPU claim launch** | Play on an installed game shows the overlay, claims via gpu-manager, auto-starts Moonlight at ready | gpu-manager daemon live on the Proxmox host (Plan 1 Task 12), `gpu_manager:` key in config.yaml |
 | **Preempt confirmation** | Launch while another VM has an active session → "Suspend it / Cancel" dialog; confirm suspends and proceeds | two gaming VMs + an active Sunshine session |
