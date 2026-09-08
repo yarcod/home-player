@@ -1,0 +1,26 @@
+---
+stages:
+  - check
+  - trigger
+
+check:
+  image: nixos/nix:latest
+  tags:
+    - nix
+  stage: check
+  before_script:
+    - printf 'experimental-features = nix-command flakes\n' >> /etc/nix/nix.conf
+  script:
+    - nix flake check -L
+    - nix build -L .#backend .#web .#shell
+
+# Deliberately no `strategy: depend`. terranse's deploy job succeeds even when
+# the television is asleep, so waiting on it would only couple two pipelines
+# without telling us anything new.
+trigger-terranse:
+  stage: trigger
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  trigger:
+    project: yarcod/terranse
+    branch: main
