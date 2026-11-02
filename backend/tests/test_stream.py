@@ -68,7 +68,8 @@ class TestStream:
         assert resp.headers["content-type"] == "video/mp4"
         # Range header forwarded upstream with provider auth token.
         assert captured["headers"]["Range"] == "bytes=0-1023"
-        assert captured["headers"]["X-Emby-Token"] == "secret"
+        assert captured["headers"]["Authorization"] == 'MediaBrowser Token="secret"'
+        assert captured["headers"]["X-Api-Key"] == "secret"
 
     async def test_forwards_query_string_for_hls(self):
         # HLS master.m3u8 / playlists / segments carry required query params

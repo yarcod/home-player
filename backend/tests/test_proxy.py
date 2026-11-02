@@ -54,6 +54,27 @@ def _make_app_with_mock_proxy(stream_response):
 
 
 class TestProxy:
+    async def test_forwards_auth_for_jellyfin_and_arr(self):
+        # Jellyfin 12 answers 401 to a bare X-Emby-Token.
+        captured = {}
+        config = AppConfig(providers={
+            "jellyfin": {"url": "http://jellyfin.local:8096", "api_token": "test-token"},
+        })
+        mock_client = MagicMock()
+
+        @asynccontextmanager
+        async def mock_stream(method, url, headers=None):
+            captured.update(headers)
+            yield _make_stream_response(content=b"img")
+
+        mock_client.stream = mock_stream
+        app = create_app(config=config, proxy_client=mock_client)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            resp = await c.get("/proxy/jellyfin/Items/abc/Images/Primary")
+        assert resp.status_code == 200
+        assert captured["Authorization"] == 'MediaBrowser Token="test-token"'
+        assert captured["X-Api-Key"] == "test-token"
+
     async def test_unknown_provider_404(self, client):
         resp = await client.get("/proxy/unknown/some/path")
         assert resp.status_code == 404

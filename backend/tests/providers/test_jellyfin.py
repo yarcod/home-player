@@ -81,6 +81,12 @@ class TestJellyfinProvider:
         })
         return p
 
+    async def test_client_authenticates_with_mediabrowser_header(self, provider):
+        # Jellyfin 12 answers 401 to a bare X-Emby-Token, which empties every
+        # row this provider serves.
+        assert provider._client.headers["Authorization"] == 'MediaBrowser Token="test-token"'
+        assert "X-Emby-Token" not in provider._client.headers
+
     async def test_continue_watching_row(self, provider):
         with patch.object(provider, "_get", new_callable=AsyncMock) as mock_get:
             mock_get.return_value = RESUME_RESPONSE

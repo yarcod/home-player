@@ -110,12 +110,13 @@ class JellyfinProvider(Provider):
         self._token = config["api_token"]
         self._user_id = config["user_id"]
         self._genre_rows = config.get("genre_rows", [])
-        self._headers = {"X-Emby-Token": self._token}
+        # 12.x answers 401 to the older X-Emby-Token.
+        self._headers = {"Authorization": f'MediaBrowser Token="{self._token}"'}
         self._client = httpx.AsyncClient(base_url=self._url, headers=self._headers, timeout=10)
 
     def _report_auth(self, play_session_id: str) -> str:
-        # /Sessions/Playing* requires a device identity: with a bare
-        # X-Emby-Token the live server hangs the request indefinitely.
+        # /Sessions/Playing* requires a device identity: with a bare token
+        # the live server hangs the request indefinitely.
         # The DeviceId must be per play session: a shared one coalesces all
         # playbacks into a single Jellyfin session, whose delayed session
         # flush then overwrites item UserData with stale positions from the

@@ -141,6 +141,17 @@ async def poll_provider(provider, cache: RowCache, on_update=None) -> None:
         await asyncio.sleep(provider.poll_interval)
 
 
+def _upstream_auth(provider_config: dict) -> dict[str, str]:
+    api_token = provider_config.get("api_token")
+    if not api_token:
+        return {}
+    return {
+        # Jellyfin. 12.x answers 401 to the older X-Emby-Token.
+        "Authorization": f'MediaBrowser Token="{api_token}"',
+        "X-Api-Key": api_token,  # Sonarr/Radarr
+    }
+
+
 def create_app(
     *,
     cache: RowCache | None = None,
@@ -621,11 +632,7 @@ def create_app(
             raise HTTPException(status_code=404, detail=f"No URL for provider {provider_id}")
 
         target = f"{base_url}/{path}"
-        headers = {}
-        api_token = provider_config.get("api_token")
-        if api_token:
-            headers["X-Emby-Token"] = api_token  # Jellyfin
-            headers["X-Api-Key"] = api_token      # Sonarr/Radarr
+        headers = _upstream_auth(provider_config)
 
         # Stream the response to enforce size limit without buffering entire body
         try:
@@ -667,11 +674,7 @@ def create_app(
         # without them the upstream returns 400.
         if request.url.query:
             target = f"{target}?{request.url.query}"
-        headers: dict[str, str] = {}
-        api_token = provider_config.get("api_token")
-        if api_token:
-            headers["X-Emby-Token"] = api_token  # Jellyfin
-            headers["X-Api-Key"] = api_token      # Sonarr/Radarr
+        headers = _upstream_auth(provider_config)
         # Forward the Range header so the client can seek / fetch partial content.
         range_header = request.headers.get("range")
         if range_header:
