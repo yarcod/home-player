@@ -30,4 +30,6 @@ Decision: legendary + umu + GE-Proton works, with the launcher handling focus. T
 
 Decision: link `config/heroic/legendaryConfig/legendary` to legendary's config, and copy `userInfo` (name and account id only) into Heroic's `store/config.json`. Heroic then shows the library and installed state. It renders in gamescope and a game started from it gets focus.
 
-Not solved: Heroic keeps its own prefixes, so saves from a Heroic launch and a Home Player launch of the same game are separate. Its analytics prompt also shows at first run despite the setting being off, until answered once.
+Heroic and Home Player launches share one prefix and one Proton per game, set in `GamesConfig/<app>.json` for every owned game. Heroic's install dialog rewrites that file with the first Proton in `tools/proton` and holds it in memory until restart, so correcting the file mid-session has no effect: game-sync links our Proton into that folder, and links any other prefix path it finds to the shared prefix, leaving folders with files in them alone. Opening Heroic downloads saves for all installed games, and closing it uploads them.
+
+Not solved: Heroic's analytics prompt shows at first run despite the setting being off, until answered once.
