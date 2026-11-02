@@ -5,6 +5,7 @@
   home-player-web,
   lib,
   libsoup_3,
+  moonlight-qt,
   openssl,
   pkg-config,
   rustPlatform,
@@ -120,6 +121,7 @@ rustPlatform.buildRustPackage {
       --set-default GDK_BACKEND "wayland,x11"
       --set-default WEBKIT_DISABLE_COMPOSITING_MODE "1"
       --prefix GIO_EXTRA_MODULES : "${glib-networking}/lib/gio/modules"
+      --prefix PATH : "${lib.makeBinPath [ moonlight-qt ]}"
     )
   '';
 
