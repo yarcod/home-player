@@ -3,6 +3,7 @@ pub mod commands;
 pub mod input;
 pub mod ipid;
 pub mod ipid_real;
+pub mod stream;
 
 use std::sync::Arc;
 
@@ -19,6 +20,9 @@ struct WebviewSink {
 impl InputSink for WebviewSink {
     fn emit(&self, event: &InputEvent) {
         use tauri::Manager;
+        if stream::is_live() {
+            return;
+        }
         if let Some(window) = self.app.get_webview_window("main") {
             let _ = window.eval(&js_call(event));
         }
@@ -67,6 +71,18 @@ pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>) {
             .focused(true)
             .initialization_script(bridge::inject::bridge_init_script())
             .build()?;
+
+            let stream_handle = handle.clone();
+            stream::set_listener(move |event| {
+                use home_player_shell_core::bridge::stream::{stream_js_call, StreamEvent};
+                if let Some(window) = stream_handle.get_webview_window("main") {
+                    let _ = window.eval(&stream_js_call(&event));
+                    // Moonlight's window is gone; give the remote back to the UI.
+                    if matches!(event, StreamEvent::Ended { .. }) {
+                        let _ = window.set_focus();
+                    }
+                }
+            });
 
             // Start input device readers.
             let sink: Arc<dyn InputSink> = Arc::new(WebviewSink { app: handle.clone() });

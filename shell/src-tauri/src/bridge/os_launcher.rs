@@ -1,6 +1,20 @@
-use std::process::Command;
+use std::process::{Command, Stdio};
 
+use home_player_shell_core::bridge::stream::moonlight_command;
 use home_player_shell_core::bridge::{BridgeError, OsLauncher};
+
+fn on_path(program: &str) -> bool {
+    std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
+        .unwrap_or(false)
+}
+
+fn moonlight_process() -> Command {
+    let argv = moonlight_command(on_path("moonlight"));
+    let mut command = Command::new(argv[0]);
+    command.args(&argv[1..]);
+    command
+}
 
 /// Build the argv passed to the `moonlight` binary.
 /// v1 semantics: `moonlight stream <vm_host> "<sunshine_app>"`.
@@ -98,16 +112,19 @@ impl OsLauncher for SystemLauncher {
 
     fn moonlight(&self, vm_host: &str, sunshine_app: &str) -> Result<(), BridgeError> {
         let args = build_moonlight_args(vm_host, sunshine_app);
-        Command::new("moonlight")
+        let child = moonlight_process()
             .args(&args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .spawn()
-            .map(|_| ())
-            .map_err(|e| BridgeError::Failed(format!("moonlight: {e}")))
+            .map_err(|e| BridgeError::Failed(format!("moonlight: {e}")))?;
+        crate::stream::watch(child);
+        Ok(())
     }
 
     fn moonlight_pair(&self, vm_host: &str, pin: &str) -> Result<(), BridgeError> {
         let args = build_moonlight_pair_args(vm_host, pin);
-        Command::new("moonlight")
+        moonlight_process()
             .args(&args)
             .spawn()
             .map(|_| ())
