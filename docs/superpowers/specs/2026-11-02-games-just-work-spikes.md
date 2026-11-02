@@ -16,3 +16,18 @@ Also learned:
 - After a session ends, gpu-manager stops the VM after 300s and starts `ai-vm`. A cold wake to Sunshine took 87s, and Steam's UI needs roughly 40s more, so launches right after a wake must wait for Steam.
 - Reading `steam.pipe` blocks and can consume Steam's commands. Never read it.
 - Pending: S3 (Epic under gamescope) and S5 (Heroic) need `legendary auth`.
+
+## S3: an Epic game inside gamescope
+
+Decision: legendary + umu + GE-Proton works, with the launcher handling focus. Tested with Cat Quest.
+
+- In its Steam mode gamescope shows only windows with a `STEAM_GAME` id, and Proton sets none outside Steam, so the game ran unseen behind Big Picture. The launcher tags the window and puts a stable id first in `GAMESCOPECTRL_BASELAYER_APPID`. A later Steam game rewrites the list and takes focus normally.
+- Prefixes stay on the VM's disk because of the virtiofs lock hang. Saves go through Epic's cloud: download before launch, upload after exit. 111 of 219 owned games support it; the rest have no copy elsewhere.
+- Don't use a legendary `<app>.env` section for the prefix: it overrides the launch environment. Use `[<app>] wine_prefix`.
+- `-y sync-saves` skips a game with no confirmed save path unless given `--accept-path`.
+
+## S5: Heroic sharing legendary's library
+
+Decision: link `config/heroic/legendaryConfig/legendary` to legendary's config, and copy `userInfo` (name and account id only) into Heroic's `store/config.json`. Heroic then shows the library and installed state. It renders in gamescope and a game started from it gets focus.
+
+Not solved: Heroic keeps its own prefixes, so saves from a Heroic launch and a Home Player launch of the same game are separate. Its analytics prompt also shows at first run despite the setting being off, until answered once.
