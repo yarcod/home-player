@@ -14,7 +14,7 @@ wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = [
   "Window", "Document", "Element", "HtmlElement", "HtmlVideoElement",
-  "Event", "KeyboardEvent", "EventTarget", "DomRect",
+  "Event", "KeyboardEvent", "EventTarget", "DomRect", "NodeList",
   "WebSocket", "MessageEvent", "CloseEvent",
   "MediaSource",
   "HtmlTrackElement", "TextTrack", "TextTrackMode", "NodeList",

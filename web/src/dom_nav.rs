@@ -1,0 +1,116 @@
+//! Remote navigation over a screen's real buttons.
+//!
+//! Screens with a few controls (the detail overlay, the launch prompts, the
+//! library's filters) mark them `data-nav` and move actual DOM focus. Select then
+//! clicks what has focus, so the remote and the mouse run the same handler and
+//! there is no second list of controls to keep in step with the markup.
+
+use crate::nav::Direction;
+use std::cell::RefCell;
+use wasm_bindgen::JsCast;
+use web_sys::{HtmlElement, NodeList};
+
+thread_local! {
+    /// The screen being navigated and its focused control. A screen can re-render
+    /// while open, as the overlay does on install progress, and focus must survive.
+    static POSITION: RefCell<(String, String)> = const { RefCell::new((String::new(), String::new())) };
+}
+
+/// Where to go from `current` among `count` controls. Stops at the ends: wrapping
+/// around would send a press meant for one end of a short row to the other.
+pub fn next_index(current: Option<usize>, count: usize, dir: Direction) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    let Some(at) = current else { return Some(0) };
+    Some(match dir {
+        Direction::Left | Direction::Up => at.saturating_sub(1),
+        Direction::Right | Direction::Down => (at + 1).min(count - 1),
+        _ => at,
+    })
+}
+
+fn controls(scope: &str) -> Vec<HtmlElement> {
+    let selector = format!("{scope} [data-nav]:not([disabled])");
+    let document = gloo_utils::document();
+    let Ok(list): Result<NodeList, _> = document.query_selector_all(&selector) else {
+        return Vec::new();
+    };
+    (0..list.length())
+        .filter_map(|i| list.item(i))
+        .filter_map(|node| node.dyn_into::<HtmlElement>().ok())
+        .collect()
+}
+
+fn active_index(items: &[HtmlElement]) -> Option<usize> {
+    let active = gloo_utils::document().active_element()?;
+    items.iter().position(|el| {
+        let el: &web_sys::Element = el.as_ref();
+        el == &active
+    })
+}
+
+fn focus(el: &HtmlElement) {
+    let _ = el.focus();
+    if let Some(key) = el.get_attribute("data-nav") {
+        POSITION.with(|p| p.borrow_mut().1 = key);
+    }
+}
+
+/// Focus the screen identified by `key`: its last control if it was already open,
+/// otherwise the first, which is the primary action.
+pub fn enter(scope: &str, key: &str) {
+    let items = controls(scope);
+    let remembered = POSITION.with(|p| {
+        let mut p = p.borrow_mut();
+        if p.0 != key {
+            *p = (key.to_string(), String::new());
+        }
+        p.1.clone()
+    });
+    let target = items
+        .iter()
+        .find(|el| el.get_attribute("data-nav").as_deref() == Some(remembered.as_str()))
+        .or_else(|| items.first());
+    if let Some(el) = target {
+        focus(el);
+    }
+}
+
+/// Move focus within `scope`.
+pub fn step(scope: &str, dir: Direction) {
+    let items = controls(scope);
+    if let Some(index) = next_index(active_index(&items), items.len(), dir) {
+        focus(&items[index]);
+    }
+}
+
+/// Whether focus is on one of `scope`'s controls.
+pub fn has_focus(scope: &str) -> bool {
+    active_index(&controls(scope)).is_some()
+}
+
+/// Click the focused control in `scope`. False if focus is elsewhere.
+pub fn activate(scope: &str) -> bool {
+    let items = controls(scope);
+    match active_index(&items) {
+        Some(index) => {
+            items[index].click();
+            true
+        }
+        None => false,
+    }
+}
+
+/// Hand focus back to whatever the app's own navigation is driving.
+pub fn release(scope: &str) {
+    let items = controls(scope);
+    if let Some(index) = active_index(&items) {
+        let _ = items[index].blur();
+    }
+}
+
+/// Run `f` after the current render has reached the DOM.
+pub fn after_render(f: impl FnOnce() + 'static) {
+    leptos::set_timeout(f, std::time::Duration::from_millis(0));
+}

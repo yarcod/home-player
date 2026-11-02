@@ -5,6 +5,7 @@ pub mod bridge;
 pub mod components;
 pub mod config;
 pub mod dispatch;
+pub mod dom_nav;
 pub mod freshness;
 pub mod hero;
 pub mod history;
@@ -16,20 +17,25 @@ pub mod nav;
 pub mod player;
 pub mod reporter;
 pub mod scroll;
+pub mod stream_events;
 
 use crate::components::browse;
 use crate::components::browse::BrowseScreen;
 use crate::components::hero::HeroBanner;
 use crate::components::launch_overlay::LaunchOverlay;
-use crate::components::overlay::DetailOverlay;
+use crate::components::overlay::{DetailOverlay, OVERLAY_SCOPE};
 use crate::components::player_view::PlayerView;
 use crate::components::row::ContentRow;
-use crate::config::backend_base_url;
+use crate::config::{backend_base_url, resolve_image_url};
 use crate::dispatch::{dispatch, DispatchOutcome};
 use crate::hero::select_hero;
-use crate::launch_flow::{classify_launch_msg, launch_input_action, LaunchInputAction, LaunchMsgAction};
+use crate::launch_flow::{
+    classify_launch_msg, is_connecting, launch_input_action, launch_target, set_launch_target, LaunchInputAction,
+    LaunchMsgAction, LaunchTarget,
+};
 use crate::model::{Action, ActionType, InstallJob, InstallJobMsg, Item, ItemType, LaunchSession, Row};
 use crate::nav::{move_focus, Direction, Focus, Grid};
+use crate::stream_events::StreamEvent;
 use std::cell::RefCell;
 use std::rc::Rc;
 use wasm_bindgen_futures::spawn_local;
@@ -70,16 +76,89 @@ pub fn selected_action(rows: &[Row], focus: Focus) -> Option<Action> {
     focused_item(rows, focus).map(|i| i.action)
 }
 
-/// If `item` is a game whose resolved action is Moonlight, kick off a
-/// claim-backed GPU launch (spec: GPU orchestration) instead of dispatching
-/// the action directly: `POST /games/{id}/launch`, then show a synthetic
-/// `allocating` step immediately so the user gets instant feedback ahead of
-/// the real progress pushed over `/ws`. Real progress (and failure) replace
-/// this signal as `launch_session` messages arrive. Marks this item as the
-/// active launch (`active_launch`) so `classify_launch_msg` accepts messages
-/// for it and drops anything addressed to a previous, no-longer-relevant
-/// launch. Returns `false` for any other item, so the caller falls back to
-/// its normal dispatch handling.
+/// A stream that hasn't started by now isn't going to. Generous, as Moonlight has
+/// to reach a VM that may have only just woken.
+const STREAM_START_TIMEOUT_MS: u32 = 120_000;
+
+/// The launch screen's root, for remote navigation.
+const LAUNCH_SCOPE: &str = ".launch-overlay";
+
+thread_local! {
+    /// What's holding the stream, from the backend's last refusal.
+    static RUNNING_APP: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+fn set_running_app(item_id: Option<String>) {
+    RUNNING_APP.with(|r| *r.borrow_mut() = item_id);
+}
+
+fn take_running_app() -> Option<String> {
+    RUNNING_APP.with(|r| r.borrow_mut().take())
+}
+
+/// What the loading screen shows for `item`.
+fn target_for(base: &str, item: &Item) -> LaunchTarget {
+    LaunchTarget {
+        item_id: item.id.clone(),
+        title: item.title.clone(),
+        backdrop: item.image_url.as_ref().map(|u| resolve_image_url(base, u)),
+        logo: item.logo_url.as_ref().map(|u| resolve_image_url(base, u)),
+        store: None,
+    }
+}
+
+fn launch_message(item_id: &str, phase: &str, reason: Option<String>) -> LaunchSession {
+    LaunchSession {
+        msg_type: "launch_session".into(),
+        item_id: item_id.to_string(),
+        phase: phase.into(),
+        reason,
+        blocked_by: Vec::new(),
+        action: None,
+    }
+}
+
+/// Start a launch: show the loading screen at once, ahead of the real progress
+/// pushed over `/ws`, then ask the backend. Marks it as the active launch so
+/// `classify_launch_msg` accepts messages for it and drops anything addressed to a
+/// previous, no-longer-relevant one.
+fn start_launch(
+    base: &str,
+    target: LaunchTarget,
+    replace: bool,
+    launch: RwSignal<Option<LaunchSession>>,
+    active_launch: ActiveLaunch,
+) {
+    let base = base.to_string();
+    let item_id = target.item_id.clone();
+    let store = target.store.clone();
+    set_launch_target(target);
+    *active_launch.borrow_mut() = Some(item_id.clone());
+    launch.set(Some(launch_message(&item_id, "allocating", None)));
+    spawn_local(async move {
+        let result = match &store {
+            Some(source) => api::launch_store(&base, source, replace).await,
+            None => api::launch_game(&base, &item_id, None, replace).await,
+        };
+        let Err(error) = result else { return };
+        leptos::logging::error!("launch failed: {error:?}");
+        // Terminal either way: clear the active session so any later stray
+        // message for this item is ignored.
+        *active_launch.borrow_mut() = None;
+        let session = match error {
+            api::LaunchError::AppRunning { item_id: running, title } => {
+                set_running_app(running);
+                launch_message(&item_id, "app_running", title)
+            }
+            api::LaunchError::Other(reason) => launch_message(&item_id, "failed", Some(reason)),
+        };
+        launch.set(Some(session));
+    });
+}
+
+/// If `item` is a game whose resolved action is Moonlight, claim the GPU and launch
+/// it (spec: GPU orchestration) instead of dispatching the action directly. Returns
+/// `false` for any other item, so the caller falls back to its normal handling.
 fn try_start_game_launch(
     base: &str,
     item: &Item,
@@ -89,49 +168,54 @@ fn try_start_game_launch(
     if item.item_type != ItemType::Game || item.action.action_type != ActionType::Moonlight {
         return false;
     }
-    let base = base.to_string();
-    let item_id = item.id.clone();
-    *active_launch.borrow_mut() = Some(item_id.clone());
-    launch.set(Some(LaunchSession {
-        msg_type: "launch_session".into(),
-        item_id: item_id.clone(),
-        phase: "allocating".into(),
-        reason: None,
-        blocked_by: Vec::new(),
-        action: None,
-    }));
-    spawn_local(async move {
-        if let Err(e) = api::launch_game(&base, &item_id, None).await {
-            leptos::logging::error!("launch_game failed: {e}");
-            // Terminal: show the failure once, then clear the active session
-            // so any later stray message for this item is ignored.
-            *active_launch.borrow_mut() = None;
-            launch.set(Some(LaunchSession {
-                msg_type: "launch_session".into(),
-                item_id,
-                phase: "failed".into(),
-                reason: Some(e),
-                blocked_by: Vec::new(),
-                action: None,
-            }));
-        }
-    });
+    start_launch(base, target_for(base, item), false, launch, active_launch);
     true
 }
 
-/// Activate an item: the one path both the `Select` key and a card click take,
-/// so a mouse/touch tap behaves exactly like the remote. Games claim the GPU
-/// first (`try_start_game_launch`); everything else dispatches its action, with
-/// a `details` outcome opening the overlay for the item that was activated.
-///
-/// A free function rather than a closure because the callers need it in two
-/// places at once — capturing `base` and `active_launch` would make a closure
-/// non-`Copy` and unusable inside the per-row `map`.
-fn activate_item(
-    item: Item,
+/// A store's own client, launched like a game.
+fn start_store_launch(
     base: &str,
+    source: &str,
+    title: &str,
     launch: RwSignal<Option<LaunchSession>>,
     active_launch: ActiveLaunch,
+) {
+    let target = LaunchTarget {
+        item_id: format!("store:{source}"),
+        title: title.to_string(),
+        store: Some(source.to_string()),
+        ..Default::default()
+    };
+    start_launch(base, target, false, launch, active_launch);
+}
+
+/// A Moonlight launch the backend has cleared: start it, and hold the loading
+/// screen until the stream is really up, or the home screen would flash in between.
+fn start_stream(action: Action, launch: RwSignal<Option<LaunchSession>>) {
+    let Some(item_id) = launch.get_untracked().map(|s| s.item_id) else { return };
+    launch.set(Some(launch_message(&item_id, "connecting", None)));
+    let fail = move |reason: String| {
+        launch.set(Some(launch_message(&item_id, "failed", Some(reason))));
+    };
+    let fail_for_timeout = fail.clone();
+    spawn_local(async move {
+        if let Err(e) = bridge::launch(&action).await {
+            fail(format!("Moonlight didn't start: {e}"));
+            return;
+        }
+        gloo_timers::future::TimeoutFuture::new(STREAM_START_TIMEOUT_MS).await;
+        if is_connecting(launch.get_untracked().as_ref()) {
+            fail_for_timeout("The stream didn't start. Check that the gaming PC is on.".to_string());
+        }
+    });
+}
+
+/// Activate an item: the one path both the `Select` key and a card click take, so
+/// a mouse/touch tap behaves exactly like the remote. Games open their details;
+/// everything else dispatches its action, with a `details` outcome opening the
+/// overlay for the item that was activated.
+fn activate_item(
+    item: Item,
     playing: RwSignal<Option<String>>,
     overlay: RwSignal<Option<Item>>,
     browsing: RwSignal<bool>,
@@ -149,7 +233,10 @@ fn activate_item(
         browsing.set(true);
         return;
     }
-    if try_start_game_launch(base, &item, launch, active_launch) {
+    // A game opens its details, with Play focused, so each game has a visible Play
+    // button and a way to see where it comes from. Hero Play skips this.
+    if item.item_type == ItemType::Game {
+        overlay.set(Some(item));
         return;
     }
     let action = item.action.clone();
@@ -240,6 +327,49 @@ pub fn App() -> impl IntoView {
     // a stale/redelivered message from a previous launch, or one racing a
     // cancel, from acting on the wrong session.
     let active_launch: ActiveLaunch = Rc::new(RefCell::new(None));
+    provide_context(installs);
+    // Store clients that can be opened, and the store a flare asked to show.
+    let stores = create_rw_signal(Vec::<(String, String)>::new());
+    let browse_source = create_rw_signal(String::new());
+    {
+        let base = base.clone();
+        spawn_local(async move {
+            if let Ok(found) = api::fetch_stores(&base).await {
+                stores.set(found);
+            }
+        });
+    }
+    // Hold the loading screen until the stream is up, and say so if it never was.
+    stream_events::register_stream_events(move |event| {
+        let waiting = launch.get_untracked();
+        match event {
+            StreamEvent::Started => {
+                if is_connecting(waiting.as_ref()) {
+                    launch.set(None);
+                }
+            }
+            StreamEvent::Ended { clean, started } => {
+                if let Some(session) = waiting.filter(|s| s.phase == "connecting") {
+                    if started && clean {
+                        launch.set(None);
+                    } else {
+                        launch.set(Some(launch_message(
+                            &session.item_id,
+                            "failed",
+                            Some("The stream stopped before the game started.".to_string()),
+                        )));
+                    }
+                }
+            }
+        }
+    });
+    // A prompt or failure takes the remote's focus, so Select acts on its buttons.
+    create_effect(move |_| {
+        if launch.with(|s| s.as_ref().map(|s| s.phase == "app_running" || s.phase == "failed" || s.phase == "pending_confirmation")) == Some(true) {
+            let key = launch.with_untracked(|s| s.as_ref().map(|s| format!("{}{}", s.item_id, s.phase))).unwrap_or_default();
+            dom_nav::after_render(move || dom_nav::enter(LAUNCH_SCOPE, &key));
+        }
+    });
 
     // Initial fetch.
     {
@@ -283,19 +413,11 @@ pub fn App() -> impl IntoView {
                 }
                 LaunchMsgAction::Dispatch => {
                     // Spec: a `ready` session with an action means the VM is
-                    // up — auto-start Moonlight via the bridge (same path as
-                    // a Native action dispatch) and clear the overlay instead
-                    // of showing it as just another progress step. Clear
-                    // active first so a duplicate `ready` classifies as
-                    // Ignore rather than dispatching twice.
+                    // up. Clear active first so a duplicate `ready` classifies
+                    // as Ignore rather than dispatching twice.
                     *active_launch.borrow_mut() = None;
-                    launch.set(None);
                     if let Some(action) = session.action.clone() {
-                        spawn_local(async move {
-                            if let Err(e) = bridge::launch(&action).await {
-                                leptos::logging::error!("bridge launch failed: {e}");
-                            }
-                        });
+                        start_stream(action, launch);
                     }
                 }
             }
@@ -377,6 +499,13 @@ pub fn App() -> impl IntoView {
             // and focus must not move under the opaque overlay. Checked first,
             // before any playing/overlay/focus handling below.
             if let Some(session) = launch.get_untracked() {
+                if matches!(dir, Direction::Left | Direction::Right | Direction::Up | Direction::Down) {
+                    dom_nav::step(LAUNCH_SCOPE, dir);
+                    return;
+                }
+                if matches!(dir, Direction::Select) && dom_nav::activate(LAUNCH_SCOPE) {
+                    return;
+                }
                 match launch_input_action(&session.phase, dir) {
                     LaunchInputAction::Confirm => confirm_launch(&base_for_input, launch),
                     LaunchInputAction::Cancel => {
@@ -410,10 +539,48 @@ pub fn App() -> impl IntoView {
                 return;
             }
 
+            // The overlay owns input while it's up. Without this a press went to
+            // the homescreen hidden behind it, where Select could launch a game.
+            if overlay.get_untracked().is_some() {
+                match dir {
+                    Direction::Select => {
+                        dom_nav::activate(OVERLAY_SCOPE);
+                    }
+                    Direction::Info => overlay.set(None),
+                    d => dom_nav::step(OVERLAY_SCOPE, d),
+                }
+                return;
+            }
+
             // The library owns navigation while it is open and nothing is
             // layered above it. Without this, arrow keys moved focus on the
             // homescreen hidden behind it.
             if browsing.get_untracked() && overlay.get_untracked().is_none() {
+                // The filters and A–Z rail have their own focus until left again.
+                let in_header = dom_nav::has_focus(browse::HEADER_SCOPE);
+                let in_rail = dom_nav::has_focus(browse::RAIL_SCOPE);
+                if in_header || in_rail {
+                    let scope = if in_header { browse::HEADER_SCOPE } else { browse::RAIL_SCOPE };
+                    let leaves = (in_header && matches!(dir, Direction::Down))
+                        || (in_rail && matches!(dir, Direction::Left));
+                    match dir {
+                        Direction::Select => {
+                            dom_nav::activate(scope);
+                        }
+                        _ if leaves => dom_nav::release(scope),
+                        d => dom_nav::step(scope, d),
+                    }
+                    return;
+                }
+                let f = browse_focus.get_untracked();
+                if matches!(dir, Direction::Up) && f.row == 0 {
+                    dom_nav::step(browse::HEADER_SCOPE, dir);
+                    return;
+                }
+                if matches!(dir, Direction::Right) && f.col == browse::COLUMNS - 1 {
+                    dom_nav::step(browse::RAIL_SCOPE, dir);
+                    return;
+                }
                 let items = browse_items.get_untracked();
                 match dir {
                     Direction::Select | Direction::Info => {
@@ -450,11 +617,19 @@ pub fn App() -> impl IntoView {
                         return;
                     }
                     if let Some(item) = focused_item(&current, f) {
+                        // The hero's Play button plays; only cards open details.
+                        if f.on_hero
+                            && try_start_game_launch(
+                                &base_for_input,
+                                &item,
+                                launch,
+                                active_launch_for_input.clone(),
+                            )
+                        {
+                            return;
+                        }
                         activate_item(
                             item,
-                            &base_for_input,
-                            launch,
-                            active_launch_for_input.clone(),
                             playing,
                             overlay,
                             browsing,
@@ -472,6 +647,7 @@ pub fn App() -> impl IntoView {
 
     let base_for_view = base.clone();
     let base_for_launch = base.clone();
+    let active_launch_for_browse = active_launch.clone();
     let active_launch_for_rows = active_launch.clone();
     let base_for_browse = base.clone();
     let caps_for_browse = caps.clone();
@@ -546,8 +722,6 @@ pub fn App() -> impl IntoView {
                         }
                     })}
                     {rs.into_iter().enumerate().map(|(idx, row)| {
-                        let base_for_select = base.clone();
-                        let active_launch_for_select = active_launch.clone();
                         let on_select = Callback::new(move |col: usize| {
                             // A click both moves focus and activates, so the card
                             // the pointer hit is the one that ends up highlighted.
@@ -556,9 +730,6 @@ pub fn App() -> impl IntoView {
                             if let Some(item) = current.get(idx).and_then(|r| r.items.get(col)).cloned() {
                                 activate_item(
                                     item,
-                                    &base_for_select,
-                                    launch,
-                                    active_launch_for_select.clone(),
                                     playing,
                                     overlay,
                                     browsing,
@@ -575,11 +746,28 @@ pub fn App() -> impl IntoView {
                 }
             }}
             {move || browsing.get().then(|| {
+                let base_for_store = base_for_browse.clone();
+                let active_launch_for_store = active_launch_for_browse.clone();
+                // One visit's worth: the library's own entry opens it unfiltered.
+                let initial_source = browse_source.get_untracked();
+                browse_source.set(String::new());
                 let base = base_for_browse.clone();
                 let caps = caps_for_browse.clone();
                 view! {
                     <BrowseScreen base caps
                         requests_media=requests_media.get()
+                        initial_source=initial_source
+                        stores=stores.get()
+                        on_open_store=Callback::new({
+                            let base = base_for_store.clone();
+                            let active_launch = active_launch_for_store.clone();
+                            move |source: String| {
+                                let title = stores.with_untracked(|all| {
+                                    all.iter().find(|(s, _)| *s == source).map(|(_, t)| t.clone())
+                                }).unwrap_or_default();
+                                start_store_launch(&base, &source, &title, launch, active_launch.clone());
+                            }
+                        })
                         items=browse_items total=browse_total focus=browse_focus
                         on_close=Callback::new(move |_| browsing.set(false))
                         on_activate=Callback::new(move |item: Item| overlay.set(Some(item))) />
@@ -589,9 +777,14 @@ pub fn App() -> impl IntoView {
                 // A job that has finished exists only in the WS-fed map, so
                 // graft it on before rendering — otherwise a failed install
                 // just silently restores the Install button.
+                // Prefer the row's copy: once installed, the game can be played
+                // from here without closing and reopening this.
+                let item = rows.with(|rows| {
+                    rows.iter().flat_map(|r| r.items.iter()).find(|i| i.id == item.id).cloned()
+                }).unwrap_or(item);
                 let item = match installs.get().get(&item.id) {
-                    Some(job) => item.with_install_job(job),
-                    None => item,
+                    Some(job) if job.state != "done" => item.with_install_job(job),
+                    _ => item,
                 };
                 let base = base.clone();
                 let base_for_play = base.clone();
@@ -612,6 +805,20 @@ pub fn App() -> impl IntoView {
                                     // The backend forwards game-sync's own
                                     // explanation; it is the actionable one.
                                     leptos::logging::error!("install failed: {e}");
+                                    let job = InstallJob {
+                                        job_id: String::new(),
+                                        game_id: id.clone(),
+                                        state: "failed".to_string(),
+                                        percent: None,
+                                        bytes_done: None,
+                                        bytes_total: None,
+                                        eta: None,
+                                        reason: Some(e),
+                                        cancellable: false,
+                                    };
+                                    installs.update(|m| {
+                                        m.insert(id, job);
+                                    });
                                 }
                             });
                         })
@@ -625,6 +832,14 @@ pub fn App() -> impl IntoView {
                             });
                         })
                         on_close=Callback::new(move |_| overlay.set(None))
+                        on_source=Callback::new(move |source: String| {
+                            overlay.set(None);
+                            requests_media.set(None);
+                            // Remounts with the filter if the library was open.
+                            browsing.set(false);
+                            browse_source.set(source);
+                            browsing.set(true);
+                        })
                         on_play=Callback::new(move |_| {
                             if let Some(it) = overlay.get_untracked() {
                                 // Spec: GPU orchestration — Play on a game shows launch
@@ -662,12 +877,41 @@ pub fn App() -> impl IntoView {
             })}
             {
                 let base_for_confirm = base_for_launch.clone();
+                let base_for_replace = base_for_launch.clone();
+                let active_launch_for_replace = active_launch.clone();
                 let base_for_cancel = base_for_launch;
                 let active_launch_for_cancel = active_launch.clone();
                 view! {
                     <LaunchOverlay
                         session=launch
                         on_confirm=Callback::new(move |_| confirm_launch(&base_for_confirm, launch))
+                        on_replace=Callback::new({
+                            let base = base_for_replace.clone();
+                            let active_launch = active_launch_for_replace.clone();
+                            move |_| {
+                                if let Some(target) = launch_target() {
+                                    start_launch(&base, target, true, launch, active_launch.clone());
+                                }
+                            }
+                        })
+                        on_resume=Callback::new({
+                            let base = base_for_replace.clone();
+                            let active_launch = active_launch_for_replace.clone();
+                            move |_| {
+                                // Only a game this backend started can be named.
+                                let running = take_running_app().and_then(|id| {
+                                    rows.with_untracked(|rows| {
+                                        rows.iter().flat_map(|r| r.items.iter()).find(|i| i.id == id).cloned()
+                                    })
+                                });
+                                match running {
+                                    Some(item) => {
+                                        try_start_game_launch(&base, &item, launch, active_launch.clone());
+                                    }
+                                    None => launch.set(None),
+                                }
+                            }
+                        })
                         on_cancel=Callback::new(move |_| {
                             cancel_launch(&base_for_cancel, launch, active_launch_for_cancel.clone())
                         }) />

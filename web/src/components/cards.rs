@@ -1,6 +1,7 @@
 use crate::config::resolve_image_url;
-use crate::model::{CardStyle, Item, ItemType};
+use crate::model::{CardStyle, InstallJob, Item, ItemType};
 use leptos::*;
+use std::collections::HashMap;
 use wasm_bindgen_futures::spawn_local;
 
 /// Choose the image URL for a card based on its row's card style.
@@ -44,15 +45,23 @@ pub fn install_progress(item: &Item) -> Option<(String, Option<f64>)> {
     Some((label, fraction))
 }
 
-fn install_view(item: &Item) -> Option<impl IntoView> {
-    let (label, fraction) = install_progress(item)?;
-    Some(view! {
-        <span class="install-badge">{label}</span>
-        {fraction.map(|f| {
-            let pct = format!("{}%", (f * 100.0).round());
-            view! { <div class="progress"><div class="progress-fill" style=format!("width:{pct}") /></div> }
-        })}
-    })
+fn install_view(item: &Item) -> impl IntoView {
+    // Live from the WebSocket rather than the row, which only refetches now and
+    // then, and rebuilding a row on every update would reset its scroll position.
+    let installs = use_context::<RwSignal<HashMap<String, InstallJob>>>();
+    let item = item.clone();
+    move || {
+        let job = installs.and_then(|m| m.with(|m| m.get(&item.id).cloned()));
+        let current = job.map(|j| item.with_install_job(&j)).unwrap_or_else(|| item.clone());
+        let (label, fraction) = install_progress(&current)?;
+        Some(view! {
+            <span class="install-badge">{label}</span>
+            {fraction.map(|f| {
+                let pct = format!("{}%", (f * 100.0).round());
+                view! { <div class="progress"><div class="progress-fill" style=format!("width:{pct}") /></div> }
+            })}
+        })
+    }
 }
 
 /// Today, as an ISO date, for comparing against release dates.

@@ -1,11 +1,15 @@
 use crate::api;
 use crate::config::resolve_image_url;
+use crate::dom_nav;
 use crate::model::{ActionType, Item, ItemType};
 use leptos::*;
 use wasm_bindgen_futures::spawn_local;
 
 /// The fixed vocabulary of GPU slice profiles offered in the picker.
 const GPU_PROFILES: [&str; 3] = ["Q-8C", "Q-12C", "Q-24C"];
+
+/// The overlay's root, for remote navigation.
+pub const OVERLAY_SCOPE: &str = ".overlay-scrim";
 
 fn install_state_label(state: &str) -> Option<&'static str> {
     match state {
@@ -62,7 +66,12 @@ pub fn DetailOverlay(
     on_play: Callback<()>,
     on_install: Callback<()>,
     on_cancel_install: Callback<String>,
+    /// Go to the game's store page. Absent, the store is only named.
+    #[prop(optional)]
+    on_source: Option<Callback<String>>,
 ) -> impl IntoView {
+    let focus_key = item.id.clone();
+    dom_nav::after_render(move || dom_nav::enter(OVERLAY_SCOPE, &focus_key));
     let backdrop = item.image_url.as_ref().map(|u| resolve_image_url(&base, u));
     let lines = metadata_lines(&item);
     // Install is an operation on the item, not a launch action — it has a
@@ -72,9 +81,10 @@ pub fn DetailOverlay(
     let running_job = item.install_job();
     let description = item.metadata.get("description").and_then(|v| v.as_str()).map(str::to_string);
     // For games the subtitle is just the source again — show it as a badge instead.
-    let source_badge = (item.item_type == ItemType::Game)
-        .then(|| item.metadata.get("source").and_then(|v| v.as_str()).map(str::to_uppercase))
+    let source = (item.item_type == ItemType::Game)
+        .then(|| item.source().map(str::to_string))
         .flatten();
+    let source_badge = source.as_ref().map(|s| s.to_uppercase());
     let subtitle = if source_badge.is_some() { None } else { item.subtitle.clone() };
     // A details-only item (e.g. a game in a browser) has nothing to play.
     let show_play = item.action.action_type != ActionType::Details;
@@ -115,6 +125,7 @@ pub fn DetailOverlay(
                     view! {
                         <button
                             class="gpu-profile-btn"
+                            data-nav=format!("profile-{profile}")
                             class:recommended=is_recommended
                             class:selected=move || selected.get().as_deref() == Some(profile_for_class.as_str())
                             on:click=move |_| {
@@ -163,11 +174,11 @@ pub fn DetailOverlay(
 
     let cancel_button = running_job
         .as_ref()
-        .filter(|job| job.is_running())
+        .filter(|job| job.is_running() && job.cancellable)
         .map(|job| {
             let job_id = job.job_id.clone();
             view! {
-                <button class="hero-btn" data-testid="overlay-install-cancel"
+                <button class="hero-btn" data-testid="overlay-install-cancel" data-nav="cancel"
                     on:click=move |_| on_cancel_install.call(job_id.clone())>"Cancel install"</button>
             }
         });
@@ -178,27 +189,34 @@ pub fn DetailOverlay(
                 {backdrop.map(|s| view! { <img class="overlay-art" src=s /> })}
                 <div class="overlay-body">
                     <h1 class="overlay-title">{item.title.clone()}</h1>
-                    {source_badge.map(|b| view! { <span class="overlay-badge">{b}</span> })}
+                    {source_badge.map(|b| match (on_source, source.clone()) {
+                        (Some(open), Some(source)) => view! {
+                            <button class="overlay-badge overlay-source" data-testid="overlay-source"
+                                data-nav="source" title=format!("Go to {b}")
+                                on:click=move |_| open.call(source.clone())>{b.clone()}</button>
+                        }.into_view(),
+                        _ => view! { <span class="overlay-badge">{b}</span> }.into_view(),
+                    })}
                     {subtitle.map(|s| view! { <p class="overlay-subtitle">{s}</p> })}
                     <ul class="overlay-meta">
                         {lines.into_iter().map(|l| view! { <li>{l}</li> }).collect_view()}
                     </ul>
                     {description.map(|d| view! { <p class="overlay-description">{d}</p> })}
-                    {profile_picker}
                     {install_status}
                     <div class="overlay-actions">
                         {show_play.then(|| view! {
-                            <button class="hero-btn primary" data-testid="overlay-play"
+                            <button class="hero-btn primary" data-testid="overlay-play" data-nav="play"
                                 on:click=move |_| on_play.call(())>"Play"</button>
                         })}
                         {installable.then(|| view! {
-                            <button class="hero-btn primary" data-testid="overlay-install"
+                            <button class="hero-btn primary" data-testid="overlay-install" data-nav="install"
                                 on:click=move |_| on_install.call(())>"Install"</button>
                         })}
                         {cancel_button}
-                        <button class="hero-btn" data-testid="overlay-close"
+                        <button class="hero-btn" data-testid="overlay-close" data-nav="close"
                             on:click=move |_| on_close.call(())>"Close"</button>
                     </div>
+                    {profile_picker}
                 </div>
             </div>
         </div>

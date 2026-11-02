@@ -7,6 +7,9 @@ use gloo_timers::future::TimeoutFuture;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::console;
 
+/// Quick enough that a launch in progress hardly notices a backend restart.
+const RECONNECT_MS: u32 = 3_000;
+
 pub fn ws_url(base: &str) -> String {
     let trimmed = base.trim_end_matches('/');
     let scheme_swapped = if let Some(rest) = trimmed.strip_prefix("https://") {
@@ -42,8 +45,9 @@ pub fn parse_install_job(text: &str) -> Option<InstallJobMsg> {
 
 /// Open the WS; on each `rows_updated` signal, RE-FETCH `GET /rows` with this client's
 /// capability header (spec R6) and hand the fresh rows to `on_rows`. `launch_session`
-/// messages are handed to `on_launch` instead of triggering a refetch. On failure or
-/// close, fall back to polling every 15s.
+/// messages are handed to `on_launch` instead of triggering a refetch. If it closes or
+/// can't open, keep trying and catch up on rows meanwhile: launch and install progress
+/// only ever arrive here, so a client that settled for polling would stop seeing them.
 pub fn spawn_live_updates<F, L, I>(
     base: String,
     caps: Vec<Capability>,
@@ -56,8 +60,8 @@ pub fn spawn_live_updates<F, L, I>(
     I: Fn(InstallJobMsg) + 'static,
 {
     spawn_local(async move {
-        match WebSocket::open(&ws_url(&base)) {
-            Ok(mut ws) => {
+        loop {
+            if let Ok(mut ws) = WebSocket::open(&ws_url(&base)) {
                 while let Some(Ok(msg)) = ws.next().await {
                     if let Message::Text(text) = msg {
                         if let Some(launch) = parse_launch_session(&text) {
@@ -80,26 +84,12 @@ pub fn spawn_live_updates<F, L, I>(
                         }
                     }
                 }
-                // WS closed: fall through to polling.
-                console::warn_1(&"home-player: WebSocket closed, falling back to polling".into());
-                poll_loop(base, caps, on_rows).await;
             }
-            Err(_) => {
-                console::warn_1(&"home-player: WebSocket unavailable, falling back to polling".into());
-                poll_loop(base, caps, on_rows).await;
+            console::warn_1(&"home-player: WebSocket closed, reconnecting".into());
+            TimeoutFuture::new(RECONNECT_MS).await;
+            if let Ok(rows) = fetch_rows(&base, &caps).await {
+                on_rows(rows);
             }
         }
     });
-}
-
-async fn poll_loop<F>(base: String, caps: Vec<Capability>, on_rows: F)
-where
-    F: Fn(Vec<Row>) + 'static,
-{
-    loop {
-        TimeoutFuture::new(15_000).await;
-        if let Ok(rows) = fetch_rows(&base, &caps).await {
-            on_rows(rows);
-        }
-    }
 }

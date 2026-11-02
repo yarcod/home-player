@@ -113,29 +113,29 @@ fn overlay_hidden_when_no_session() {
 fn overlay_shows_allocating_step() {
     let guard = mount_overlay(Some(session("allocating")));
     let step = guard.element().query_selector(".launch-step").unwrap().unwrap();
-    assert!(step.text_content().unwrap().contains("Allocating GPU"));
-    assert!(guard.element().query_selector(".launch-spinner").unwrap().is_some());
+    assert!(step.text_content().unwrap().contains("Getting the graphics card ready"));
+    assert!(guard.element().query_selector("[data-testid=\"launch-spinner\"]").unwrap().is_some());
 }
 
 #[wasm_bindgen_test]
 fn overlay_shows_reconfigure_step() {
     let guard = mount_overlay(Some(session("reconfiguring_gpu")));
     let step = guard.element().query_selector(".launch-step").unwrap().unwrap();
-    assert!(step.text_content().unwrap().contains("Reconfiguring GPU"));
+    assert!(step.text_content().unwrap().contains("Resizing the graphics card"));
 }
 
 #[wasm_bindgen_test]
 fn overlay_shows_waking_vm_step() {
     let guard = mount_overlay(Some(session("waking_vm")));
     let step = guard.element().query_selector(".launch-step").unwrap().unwrap();
-    assert!(step.text_content().unwrap().contains("Waking VM"));
+    assert!(step.text_content().unwrap().contains("Waking the gaming PC"));
 }
 
 #[wasm_bindgen_test]
 fn overlay_shows_starting_stream_step() {
     let guard = mount_overlay(Some(session("starting_stream")));
     let step = guard.element().query_selector(".launch-step").unwrap().unwrap();
-    assert!(step.text_content().unwrap().contains("Starting stream"));
+    assert!(step.text_content().unwrap().contains("Waiting for the gaming PC"));
 }
 
 #[wasm_bindgen_test]
@@ -156,7 +156,7 @@ fn overlay_pending_shows_confirm_and_cancel() {
 #[wasm_bindgen_test]
 fn overlay_pending_no_spinner() {
     let guard = mount_overlay(Some(session("pending_confirmation")));
-    assert!(guard.element().query_selector(".launch-spinner").unwrap().is_none());
+    assert!(guard.element().query_selector("[data-testid=\"launch-spinner\"]").unwrap().is_none());
 }
 
 #[wasm_bindgen_test]
@@ -207,7 +207,68 @@ fn cancel_button_fires_on_cancel() {
 #[wasm_bindgen_test]
 fn overlay_reacts_to_signal_updates() {
     let m = mount_overlay_with_signal(Some(session("allocating")));
-    assert!(m.container().query_selector(".launch-spinner").unwrap().is_some());
+    assert!(m.container().query_selector("[data-testid=\"launch-spinner\"]").unwrap().is_some());
     m.session.set(None);
     assert!(m.container().query_selector(".launch-overlay").unwrap().is_none());
+}
+
+#[wasm_bindgen_test]
+fn art_sharpens_as_the_launch_progresses() {
+    use home_player_web::launch_flow::blur_for_phase;
+    assert!(blur_for_phase("allocating") > blur_for_phase("waking_vm"));
+    assert!(blur_for_phase("waking_vm") > blur_for_phase("starting_stream"));
+    assert_eq!(blur_for_phase("connecting"), 0);
+}
+
+#[wasm_bindgen_test]
+fn shows_the_games_art_and_title_from_its_target() {
+    use home_player_web::launch_flow::{set_launch_target, LaunchTarget};
+    set_launch_target(LaunchTarget {
+        item_id: "gamesync:1".into(),
+        title: "Portal".into(),
+        backdrop: Some("http://b/art.jpg".into()),
+        ..Default::default()
+    });
+    let guard = mount_overlay(Some(LaunchSession {
+        msg_type: "launch_session".into(),
+        item_id: "gamesync:1".into(),
+        phase: "waking_vm".into(),
+        reason: None,
+        blocked_by: vec![],
+        action: None,
+    }));
+    let art = guard.element().query_selector("[data-testid=\"launch-art\"]").unwrap().unwrap();
+    assert!(art.get_attribute("style").unwrap().contains("blur(14px)"));
+    let title = guard.element().query_selector("[data-testid=\"launch-title\"]").unwrap().unwrap();
+    assert_eq!(title.text_content().unwrap(), "Portal");
+    set_launch_target(LaunchTarget::default());
+}
+
+#[wasm_bindgen_test]
+fn app_running_names_it_and_offers_to_replace_it() {
+    let guard = mount_overlay(Some(LaunchSession {
+        msg_type: "launch_session".into(),
+        item_id: "gamesync:1".into(),
+        phase: "app_running".into(),
+        reason: Some("Portal".into()),
+        blocked_by: vec![],
+        action: None,
+    }));
+    let text = guard.element().text_content().unwrap();
+    assert!(text.contains("Portal is still running."));
+    let replace = guard.element().query_selector("[data-testid=\"launch-replace\"]").unwrap().unwrap();
+    assert_eq!(replace.text_content().unwrap(), "Quit Portal and play");
+}
+
+#[wasm_bindgen_test]
+fn app_running_with_nothing_known_is_still_clear() {
+    let guard = mount_overlay(Some(LaunchSession {
+        msg_type: "launch_session".into(),
+        item_id: "gamesync:1".into(),
+        phase: "app_running".into(),
+        reason: None,
+        blocked_by: vec![],
+        action: None,
+    }));
+    assert!(guard.element().text_content().unwrap().contains("Something is still running."));
 }

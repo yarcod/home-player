@@ -112,15 +112,74 @@ struct GpuProfileResponse {
 
 /// Kick off a game launch (spec: GPU orchestration). `profile` overrides any
 /// server-stored/per-item default for this one launch.
-pub async fn launch_game(base: &str, item_id: &str, profile: Option<&str>) -> Result<(), String> {
+pub async fn launch_game(
+    base: &str,
+    item_id: &str,
+    profile: Option<&str>,
+    replace: bool,
+) -> Result<(), LaunchError> {
     let url = format!("{}/games/{}/launch", base.trim_end_matches('/'), item_id);
-    let body = json!({ "profile": profile });
-    let req = Request::post(&url).json(&body).map_err(|e| e.to_string())?;
-    let resp = req.send().await.map_err(|e| format!("POST {url} failed: {e}"))?;
-    if !resp.ok() {
-        return Err(format!("{url} returned {}", resp.status()));
+    post_launch(&url, json!({ "profile": profile, "replace": replace })).await
+}
+
+/// Open a store's own client (`steam`, `epic`), the same way as a game.
+pub async fn launch_store(base: &str, source: &str, replace: bool) -> Result<(), LaunchError> {
+    let url = format!("{}/stores/{}/launch", base.trim_end_matches('/'), source);
+    post_launch(&url, json!({ "replace": replace })).await
+}
+
+async fn post_launch(url: &str, body: serde_json::Value) -> Result<(), LaunchError> {
+    let req = Request::post(url)
+        .json(&body)
+        .map_err(|e| LaunchError::Other(e.to_string()))?;
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| LaunchError::Other(format!("POST {url} failed: {e}")))?;
+    if resp.ok() {
+        return Ok(());
     }
-    Ok(())
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    Err(parse_launch_error(status, &text))
+}
+
+/// Why a launch didn't start.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LaunchError {
+    /// Something else holds the stream. Moonlight would hang rather than say so.
+    AppRunning { item_id: Option<String>, title: Option<String> },
+    Other(String),
+}
+
+pub fn parse_launch_error(status: u16, body: &str) -> LaunchError {
+    let detail = serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v.get("detail").cloned());
+    let field = |key: &str| {
+        detail.as_ref().and_then(|d| d.get(key)).and_then(|v| v.as_str()).map(str::to_string)
+    };
+    if field("code").as_deref() == Some("app_running") {
+        return LaunchError::AppRunning {
+            item_id: field("running_item_id"),
+            title: field("running_title"),
+        };
+    }
+    let text = field("message").or_else(|| detail.as_ref().and_then(|d| d.as_str()).map(str::to_string));
+    LaunchError::Other(text.unwrap_or_else(|| format!("the server answered {status}")))
+}
+
+/// Store clients the gaming VM has, as `(source, title)`.
+pub async fn fetch_stores(base: &str) -> Result<Vec<(String, String)>, String> {
+    #[derive(serde::Deserialize)]
+    struct Store {
+        source: String,
+        title: String,
+    }
+    let url = format!("{}/stores", base.trim_end_matches('/'));
+    let resp = Request::get(&url).send().await.map_err(|e| e.to_string())?;
+    let stores: Vec<Store> = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(stores.into_iter().map(|s| (s.source, s.title)).collect())
 }
 
 /// Where a played arrival send-off gets reported.

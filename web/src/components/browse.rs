@@ -79,6 +79,15 @@ pub fn available_letters(items: &[Item]) -> Vec<char> {
     letters
 }
 
+/// The filters and buttons above the grid, and the A–Z rail, for remote navigation.
+pub const HEADER_SCOPE: &str = ".browse-nav";
+pub const RAIL_SCOPE: &str = ".browse-rail";
+
+/// "Steam Big Picture" is what Sunshine calls it; the button only needs "Steam".
+fn store_client_name(title: &str) -> &str {
+    title.strip_suffix(" Big Picture").unwrap_or(title)
+}
+
 /// `items`, `total` and `focus` are owned by `App` rather than by this
 /// component: the app's single input handler drives focus here exactly as it
 /// does on the homescreen, instead of the library growing a second set of key
@@ -99,10 +108,19 @@ pub fn BrowseScreen(
     /// Not a leptos `optional` prop: that generates a setter taking the inner
     /// type, so an Option cannot be threaded through it.
     requests_media: Option<String>,
+    /// The store to open filtered to, when arriving from a game's store flare.
+    #[prop(optional)]
+    initial_source: String,
+    /// Store clients that can be opened, as `(source, title)`.
+    #[prop(optional)]
+    stores: Vec<(String, String)>,
+    #[prop(optional)]
+    on_open_store: Option<Callback<String>>,
 ) -> impl IntoView {
     let is_requests = requests_media.is_some();
+    let base_for_grid = base.clone();
     let heading = if is_requests { "Requests" } else { "Your library" };
-    let source = create_rw_signal(String::new());
+    let source = create_rw_signal(initial_source);
     let error = create_rw_signal(None::<String>);
     let loading = create_rw_signal(false);
 
@@ -174,23 +192,34 @@ pub fn BrowseScreen(
 
     view! {
         <div class="browse-screen" data-testid="browse-screen">
-            <div class="browse-header">
+            <div class="browse-header browse-nav">
                 <h1 class="browse-title">{heading}</h1>
                 <span class="browse-count">
                     {move || format!("{} of {}", items.get().len(), total.get())}
                 </span>
-                <button class="browse-close" data-testid="browse-close"
+                {move || {
+                    let selected = source.get();
+                    let store = stores.iter().find(|(s, _)| *s == selected).cloned();
+                    store.zip(on_open_store).map(|((source, title), open)| view! {
+                        <button class="hero-btn primary browse-open-store" data-testid="browse-open-store"
+                                data-nav="open-store"
+                                on:click=move |_| open.call(source.clone())>
+                            {format!("Open {}", store_client_name(&title))}
+                        </button>
+                    })
+                }}
+                <button class="browse-close" data-testid="browse-close" data-nav="close"
                         on:click=move |_| on_close.call(())>"Close"</button>
             </div>
 
-            <div class="browse-chips" data-testid="browse-chips"
+            <div class="browse-chips browse-nav" data-testid="browse-chips"
                  style=move || if is_requests { "display:none" } else { "" }>
                 {SOURCES.iter().map(|(value, label)| {
                     let value = value.to_string();
                     let for_class = value.clone();
                     let select = select_source.clone();
                     view! {
-                        <button class="browse-chip"
+                        <button class="browse-chip" data-nav=format!("chip-{}", *label)
                                 class:active=move || source.get() == for_class
                                 on:click=move |_| select(value.clone())>
                             {*label}
@@ -218,7 +247,7 @@ pub fn BrowseScreen(
                             };
                             view! {
                                 <div class="browse-cell">
-                                <PosterCard item base="".to_string() focused
+                                <PosterCard item base=base_for_grid.clone() focused
                                             on_hover=Callback::new(move |_| focus.set(at))
                                             on_click=Callback::new(move |_| {
                                                 focus.set(at);
@@ -240,7 +269,7 @@ pub fn BrowseScreen(
                         ('A'..='Z').map(|letter| {
                             let enabled = first_index_for_letter(&loaded, letter).is_some();
                             view! {
-                                <button class="browse-rail-letter" disabled=!enabled
+                                <button class="browse-rail-letter" disabled=!enabled data-nav=letter.to_string()
                                         on:click=move |_| jump_to_letter(letter)>
                                     {letter.to_string()}
                                 </button>

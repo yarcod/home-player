@@ -1,5 +1,49 @@
 use crate::model::LaunchSession;
 use crate::nav::Direction;
+use std::cell::RefCell;
+
+/// What's being launched, for the loading screen. Kept apart from `LaunchSession`
+/// because that is replaced wholesale by every message from the backend, which
+/// knows the session's progress but has no reason to know its artwork.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LaunchTarget {
+    pub item_id: String,
+    pub title: String,
+    pub backdrop: Option<String>,
+    pub logo: Option<String>,
+    /// A store client rather than a game: `store:steam`.
+    pub store: Option<String>,
+}
+
+thread_local! {
+    static TARGET: RefCell<Option<LaunchTarget>> = const { RefCell::new(None) };
+}
+
+pub fn set_launch_target(target: LaunchTarget) {
+    TARGET.with(|t| *t.borrow_mut() = Some(target));
+}
+
+pub fn launch_target() -> Option<LaunchTarget> {
+    TARGET.with(|t| t.borrow().clone())
+}
+
+/// How blurred the game's art is at each step: it sharpens as the launch nears the
+/// game. Prompts and failures keep it soft, as the text over it is what matters.
+pub fn blur_for_phase(phase: &str) -> u32 {
+    match phase {
+        "allocating" => 28,
+        "reconfiguring_gpu" => 22,
+        "waking_vm" => 14,
+        "starting_stream" => 6,
+        "connecting" => 0,
+        _ => 18,
+    }
+}
+
+/// Whether a launch is past the backend and waiting on Moonlight.
+pub fn is_connecting(session: Option<&LaunchSession>) -> bool {
+    session.map(|s| s.phase == "connecting").unwrap_or(false)
+}
 
 /// What the caller should do with an incoming `launch_session` WS message,
 /// given which item (if any) is the currently active launch.
@@ -48,7 +92,8 @@ pub fn classify_launch_msg(active: Option<&str>, session: &LaunchSession) -> Lau
 /// users — unreachable confirm/cancel buttons, focus moving under the opaque
 /// overlay, Enter re-triggering Select on a hidden card):
 /// - `Select` while `pending_confirmation` mirrors the overlay's "Suspend it"
-///   button (`Confirm`).
+///   button (`Confirm`) unless focus is on another of its buttons, which the
+///   input handler checks first.
 /// - `Back` always cancels, regardless of phase (`Cancel`) — this is also the
 ///   only escape hatch if the WS drops mid-launch and no terminal message ever
 ///   arrives.

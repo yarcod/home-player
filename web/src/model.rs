@@ -172,6 +172,13 @@ pub struct InstallJob {
     pub eta: Option<String>,
     #[serde(default)]
     pub reason: Option<String>,
+    /// Steam does its own downloading, and has no unattended way to stop one.
+    #[serde(default = "default_cancellable")]
+    pub cancellable: bool,
+}
+
+fn default_cancellable() -> bool {
+    true
 }
 
 impl InstallJob {

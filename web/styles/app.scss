@@ -240,3 +240,24 @@ body { background: var(--bg); color: var(--text); font-family: system-ui, sans-s
     animation: arrival-collapse 200ms linear forwards;
   }
 }
+
+// The loading screen. The game's art comes into focus as the launch progresses,
+// so the wait reads as progress with nothing else moving on the screen.
+.launch-overlay { background: #000; backdrop-filter: none; align-items: flex-end; justify-content: flex-start; }
+.launch-art { position: absolute; inset: -60px; width: calc(100% + 120px); height: calc(100% + 120px);
+              object-fit: cover; opacity: .9; transition: filter 2.4s cubic-bezier(.2,.8,.2,1); }
+.launch-art-empty { background: radial-gradient(120% 90% at 20% 110%, rgba(61,174,233,.28), transparent 60%), #000; }
+.launch-overlay::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+                         background: linear-gradient(to top, rgba(0,0,0,.92) 8%, rgba(0,0,0,.25) 45%, transparent 70%); }
+.launch-panel { position: relative; z-index: 1; align-items: flex-start; text-align: left;
+                gap: .9rem; max-width: 70vw; padding: 0 0 7vh 5vw; }
+.launch-title { margin: 0; font-size: clamp(2.4rem, 5.5vw, 5rem); font-weight: 700; line-height: 1.05; }
+.launch-logo { max-width: 38vw; max-height: 22vh; object-fit: contain; object-position: left bottom; }
+.launch-step { font-size: 1.35rem; color: var(--text); }
+.launch-blocked { margin: 0; color: var(--text-dim); }
+.launch-confirm:focus, .launch-cancel:focus, .hero-btn:focus, .gpu-profile-btn:focus,
+.overlay-source:focus, .browse-chip:focus, .browse-close:focus, .browse-rail-letter:focus {
+  outline: none; box-shadow: 0 0 0 3px #fff; }
+.overlay-source { border: none; cursor: pointer; font: inherit; }
+.browse-open-store { margin-left: auto; margin-right: .8rem; }
+@media (prefers-reduced-motion: reduce) { .launch-art { transition: none; } }

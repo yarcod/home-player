@@ -1,0 +1,18 @@
+# Games that just work: spike results
+
+Measured on the gaming VM, 2026-11-02, Sunshine 2026.914.233613, Moonlight 6.2.0.
+Each result decides part of the build. Plan: "Gaming support that just works".
+
+| # | Result | Decision |
+|---|--------|----------|
+| S1 | A new `apps.json` entry does not reach a client until Sunshine restarts. | Keep restart-when-idle. |
+| S7 | UDP 47998-48000 are bound exactly while a client streams, close on disconnect even with the app still running, and TCP shows nothing. | "Stream live" means those ports are bound. |
+| S2 | Native (Portal) and Proton (FlatOut 2) games both launched and exited through a blocking `cmd` with `auto-detach: false`. Stream ended 3s after exit, Moonlight exited 0, hooks fired, session stayed healthy. The July exit freeze did not reproduce. | Blocking supervisor. |
+| S2 | Under Proton, a short-lived `AppId=` helper appears ~35s before the game, so a reaper match misreads the launch. Signalling the reaper does not stop a Proton game. Every game process carries `SteamAppId=<id>` in its environment; SIGTERM to the game's `.exe` unwinds Proton in 1s. | Started: Steam `content_log.txt` state gains `App Running`. Running: any process with that env. Stop: SIGTERM the `.exe`, or the native game process. |
+| S4 | `steam://install/<id>` opens a confirmation dialog, and a blind key press is unsafe if the dialog is late. A manifest with `StateFlags 1026` is ignored by a running Steam but taken at startup with no dialog: `systemctl --user restart gamescope-session` started the download in 19s, with Sunshine and sway untouched. First installs show `StateFlags 2`, and progress is in the manifest. | Steam driver: manifest + session restart, only while nobody streams or plays. No steamcmd or Guard token. |
+| S6 | Moonlight 6.2.0 hangs silently when asked to stream a different app while one runs; a clean end exits 0. `GET :47989/serverinfo` needs no pairing and reports `currentgame` and `SUNSHINE_SERVER_BUSY`. The `moonlight` binary is absent where only the Flatpak exists. | Check `serverinfo` before starting Moonlight; shell must resolve the Flatpak. |
+
+Also learned:
+- After a session ends, gpu-manager stops the VM after 300s and starts `ai-vm`. A cold wake to Sunshine took 87s, and Steam's UI needs roughly 40s more, so launches right after a wake must wait for Steam.
+- Reading `steam.pipe` blocks and can consume Steam's commands. Never read it.
+- Pending: S3 (Epic under gamescope) and S5 (Heroic) need `legendary auth`.
