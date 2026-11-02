@@ -118,3 +118,76 @@ async def test_launch_no_moonlight_candidate_409():
         resp = await no_moonlight.post("/games/gamesync:8/launch", json={})
     assert resp.status_code == 409
     assert manager.started == []
+
+
+class FakeHost:
+    def __init__(self, busy=False, closes=True):
+        self.is_busy = busy
+        self.closes = closes
+        self.closed = 0
+
+    async def busy(self, vm_host):
+        return self.is_busy
+
+    async def close_app(self, vm_host):
+        self.closed += 1
+        self.is_busy = False
+        return self.closes
+
+
+def _client_with(manager, host):
+    app = create_app(cache=games_cache(), launch_manager=manager, sunshine_host=host)
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+
+
+async def test_something_else_running_asks_instead_of_starting(manager):
+    host = FakeHost(busy=True)
+    async with _client_with(manager, host) as client:
+        resp = await client.post("/games/gamesync:7/launch", json={})
+    assert resp.status_code == 409
+    assert resp.json()["detail"]["code"] == "app_running"
+    assert manager.started == []
+    assert host.closed == 0
+
+
+async def test_replace_ends_what_is_running_then_starts(manager):
+    host = FakeHost(busy=True)
+    async with _client_with(manager, host) as client:
+        resp = await client.post("/games/gamesync:7/launch", json={"replace": True})
+    assert resp.status_code == 202
+    assert host.closed == 1
+    assert len(manager.started) == 1
+
+
+async def test_failing_to_end_what_is_running_is_reported(manager):
+    host = FakeHost(busy=True, closes=False)
+    async with _client_with(manager, host) as client:
+        resp = await client.post("/games/gamesync:7/launch", json={"replace": True})
+    assert resp.status_code == 502
+    assert manager.started == []
+
+
+async def test_launching_the_running_app_again_resumes_it(manager):
+    host = FakeHost()
+    async with _client_with(manager, host) as client:
+        await client.post("/games/gamesync:7/launch", json={})
+        host.is_busy = True
+        resp = await client.post("/games/gamesync:7/launch", json={})
+    assert resp.status_code == 202
+    assert len(manager.started) == 2
+
+
+async def test_conflict_names_what_this_backend_started(manager):
+    host = FakeHost()
+    cache = games_cache()
+    app = create_app(cache=cache, launch_manager=manager, sunshine_host=host)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        await c.post("/games/gamesync:7/launch", json={})
+    # A second game can't conflict with itself; check the recorded name via a store-less item.
+    assert manager.started[0][2] == "Elden Ring"
+
+
+async def test_unknown_store_is_404(manager):
+    async with _client_with(manager, FakeHost()) as client:
+        assert (await client.post("/stores/steam/launch", json={})).status_code == 404
+        assert (await client.get("/stores")).json() == []

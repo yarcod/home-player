@@ -1,4 +1,5 @@
 import pytest
+import httpx
 from unittest.mock import AsyncMock, patch
 
 from home_player.models import CardStyle
@@ -326,3 +327,49 @@ class TestCatalogueSplit:
             rows = await provider.poll()
         assert rows == []
         assert [i.title for i in provider.catalogue()] == ["Only Owned"]
+
+
+class TestSnapshot:
+    async def _provider(self):
+        provider = GameSyncProvider()
+        await provider.setup({"url": "http://game-sync:9766"})
+        return provider
+
+    async def test_library_survives_the_vm_being_off(self, tmp_path):
+        provider = await self._provider()
+        provider.use_snapshot(tmp_path / "gamesync.json")
+        with patch.object(provider, "_get", AsyncMock(return_value=GAMES_RESPONSE)):
+            await provider.poll()
+
+        restarted = await self._provider()
+        restarted.use_snapshot(tmp_path / "gamesync.json")
+        with patch.object(restarted, "_get", AsyncMock(side_effect=httpx.ConnectError("off"))):
+            rows = await restarted.poll()
+
+        assert [i.title for i in rows[0].items] == ["Elden Ring"]
+
+    async def test_a_saved_install_is_not_shown_as_still_running(self, tmp_path):
+        provider = await self._provider()
+        provider.use_snapshot(tmp_path / "gamesync.json")
+        data = {"games": [{"id": "steam-1", "name": "A", "source": "steam", "state": "installed",
+                           "sunshine_app_name": "A", "install": {"state": "downloading"}}]}
+        with patch.object(provider, "_get", AsyncMock(return_value=data)):
+            await provider.poll()
+        with patch.object(provider, "_get", AsyncMock(side_effect=httpx.ConnectError("off"))):
+            rows = await provider.poll()
+        assert "install" not in rows[0].items[0].metadata
+
+    async def test_with_no_snapshot_the_failure_is_still_reported(self):
+        provider = await self._provider()
+        with patch.object(provider, "_get", AsyncMock(side_effect=httpx.ConnectError("off"))):
+            with pytest.raises(httpx.ConnectError):
+                await provider.poll()
+
+    async def test_store_apps_and_host_come_from_the_response(self):
+        provider = await self._provider()
+        data = {"vm_hostname": "gaming", "games": [],
+                "store_apps": [{"source": "steam", "sunshine_app_name": "Steam Big Picture"}]}
+        with patch.object(provider, "_get", AsyncMock(return_value=data)):
+            await provider.poll()
+        assert provider.vm_host == "gaming"
+        assert provider.store_apps()[0]["source"] == "steam"

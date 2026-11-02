@@ -20,9 +20,12 @@ _RUNNING = ("queued", "downloading", "verifying")
 
 
 class InstallRelay:
-    def __init__(self, provider, broadcast, interval: float = 2.0):
+    def __init__(self, provider, broadcast, interval: float = 2.0, on_lifecycle=None):
         self._provider = provider
         self._broadcast = broadcast
+        # Called when a job appears or ends: that changes which games are in the
+        # row and whether they can be played, which shouldn't wait for a poll.
+        self._on_lifecycle = on_lifecycle
         self._interval = interval
         # Last payload broadcast per job, so an unchanged poll stays silent.
         self._seen: dict[str, dict] = {}
@@ -57,6 +60,7 @@ class InstallRelay:
 
             if self._seen.get(job_id) == job:
                 continue
+            lifecycle = job_id not in self._seen or state not in _RUNNING
             self._seen[job_id] = job
 
             await self._broadcast({
@@ -64,6 +68,8 @@ class InstallRelay:
                 "item_id": f"gamesync:{job.get('game_id')}",
                 **job,
             })
+            if lifecycle and self._on_lifecycle is not None:
+                await self._on_lifecycle()
 
         # Forget finished jobs once announced, so the map cannot grow without
         # bound over a long-running session.

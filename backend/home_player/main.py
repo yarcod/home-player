@@ -29,7 +29,7 @@ from home_player.installs import InstallRelay
 from home_player.launch import LaunchManager
 from home_player.models import ActionType
 from home_player.resolve import resolve_item, resolve_rows
-from home_player.sunshine import PinRejected, SunshinePairer, generate_pin
+from home_player.sunshine import PinRejected, SunshineHost, SunshinePairer, generate_pin
 from home_player.upcoming import compose_upcoming, requested_only
 
 if TYPE_CHECKING:
@@ -59,6 +59,8 @@ class CelebratedBody(BaseModel):
 
 class LaunchBody(BaseModel):
     profile: Literal["Q-8C", "Q-12C", "Q-24C"] | None = None
+    # End whatever is running first, once the user has said to.
+    replace: bool = False
 
 
 class PlaybackReport(BaseModel):
@@ -163,6 +165,7 @@ def create_app(
     arrival_store: ArrivalStore | None = None,
     gpu_client: GpuManagerClient | None = None,
     launch_manager: LaunchManager | None = None,
+    sunshine_host: SunshineHost | None = None,
 ) -> FastAPI:
     _cache = cache or RowCache()
     _config = config or AppConfig()
@@ -173,6 +176,10 @@ def create_app(
         Path.home() / ".config" / "home-player" / "arrivals.json"
     )
     _ws_manager = ConnectionManager()
+    _sunshine_host = sunshine_host or SunshineHost(_config.sunshine)
+    # What this backend last streamed, to tell a resume from a conflict and to
+    # name it in the prompt. Empty after a restart, which only loses the name.
+    _stream: dict[str, str | None] = {"item_id": None, "title": None, "app": None}
     _poll_tasks: list[asyncio.Task] = []
     gm_cfg = _config.gpu_manager
     _launch_manager = launch_manager or LaunchManager(
@@ -213,6 +220,9 @@ def create_app(
         # Start provider poll loops
         if registry is not None:
             await registry.setup_all(_config.providers)
+            gamesync = registry.get("gamesync")
+            if gamesync is not None and hasattr(gamesync, "use_snapshot"):
+                gamesync.use_snapshot(Path.home() / ".config" / "home-player" / "gamesync.json")
             for provider in registry.all():
                 task = asyncio.create_task(
                     poll_provider(provider, _cache, broadcast_rows)
@@ -229,8 +239,16 @@ def create_app(
         # Relay install progress only when there is a game-sync to ask.
         gamesync = registry.get("gamesync") if registry else None
         if gamesync is not None and hasattr(gamesync, "list_jobs"):
+            async def refresh_games() -> None:
+                _cache.update(gamesync.id, await gamesync.poll())
+                await broadcast_rows()
+
             _poll_tasks.append(
-                asyncio.create_task(InstallRelay(gamesync, _ws_manager.broadcast).run())
+                asyncio.create_task(
+                    InstallRelay(
+                        gamesync, _ws_manager.broadcast, on_lifecycle=refresh_games
+                    ).run()
+                )
             )
 
         yield
@@ -354,12 +372,80 @@ def create_app(
         if moonlight is None:
             raise HTTPException(status_code=409, detail="game is not launchable")
         vm_host, sunshine_app = moonlight.value.split("\t", 1)
-        profile = (
-            (body.profile if body else None)
-            or _gpu_profiles.get(item_id)
-            or (item.metadata.get("gpu_profile") if isinstance(item.metadata, dict) else None)
+        chosen = (body.profile if body else None) or _gpu_profiles.get(item_id)
+        if chosen and await _installing():
+            # A different profile restarts the VM, which would end the download.
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "install_running",
+                    "message": "A game is downloading. Changing the GPU profile would stop it.",
+                },
+            )
+        profile = chosen or (
+            item.metadata.get("gpu_profile") if isinstance(item.metadata, dict) else None
         )
-        await _launch_manager.start(item_id, vm_host, sunshine_app, profile)
+        await _start_stream(
+            item_id, item.title, vm_host, sunshine_app, profile, bool(body and body.replace)
+        )
+        return {"status": "started"}
+
+    async def _installing() -> bool:
+        gamesync = registry.get("gamesync") if registry else None
+        if gamesync is None or not hasattr(gamesync, "list_jobs"):
+            return False
+        try:
+            jobs = await gamesync.list_jobs()
+        except httpx.HTTPError:
+            return False
+        return any(j.get("state") in ("queued", "downloading", "verifying") for j in jobs)
+
+    async def _start_stream(
+        item_id: str, title: str, vm_host: str, app: str, profile: str | None, replace: bool
+    ) -> None:
+        """Start a launch, unless something else already holds the stream.
+
+        The same app is fine: Moonlight resumes it. Anything else has to be asked
+        about, because Moonlight would hang rather than say so.
+        """
+        if _stream["app"] != app and await _sunshine_host.busy(vm_host):
+            if not replace:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "app_running",
+                        "running_item_id": _stream["item_id"],
+                        "running_title": _stream["title"],
+                    },
+                )
+            if not await _sunshine_host.close_app(vm_host):
+                raise HTTPException(
+                    status_code=502,
+                    detail={"code": "close_failed", "message": "Couldn't stop what's running."},
+                )
+        _stream.update(item_id=item_id, title=title, app=app)
+        await _launch_manager.start(item_id, vm_host, app, profile)
+
+    @app.get("/stores")
+    async def list_stores() -> list[dict]:
+        gamesync = registry.get("gamesync") if registry else None
+        if gamesync is None or not hasattr(gamesync, "store_apps"):
+            return []
+        return [
+            {"source": a["source"], "title": a["sunshine_app_name"]}
+            for a in gamesync.store_apps()
+        ]
+
+    @app.post("/stores/{source}/launch", status_code=202)
+    async def launch_store(source: str, body: LaunchBody | None = None) -> dict:
+        gamesync = registry.get("gamesync") if registry else None
+        apps = gamesync.store_apps() if gamesync is not None and hasattr(gamesync, "store_apps") else []
+        app_name = next((a["sunshine_app_name"] for a in apps if a["source"] == source), None)
+        if app_name is None:
+            raise HTTPException(status_code=404, detail="no such store")
+        await _start_stream(
+            f"store:{source}", app_name, gamesync.vm_host, app_name, None, bool(body and body.replace)
+        )
         return {"status": "started"}
 
     @app.post("/games/{item_id}/launch/confirm-preempt", status_code=204)
@@ -413,7 +499,8 @@ def create_app(
             ) from exc
         except httpx.HTTPError as exc:
             raise HTTPException(
-                status_code=503, detail=f"install worker unreachable: {exc}"
+                status_code=503,
+                detail="The gaming VM is off. Start a game or open Steam to wake it, then try again.",
             ) from exc
 
     @app.post("/games/{item_id}/install", status_code=202)

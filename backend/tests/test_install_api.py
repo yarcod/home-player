@@ -96,7 +96,7 @@ def test_unreachable_worker_is_503_not_500():
     client = _client(StubProvider(start=lambda gid: err))
     resp = client.post("/games/gamesync:steam-400/install")
     assert resp.status_code == 503
-    assert "unreachable" in resp.json()["detail"].lower()
+    assert "gaming vm is off" in resp.json()["detail"].lower()
 
 
 def test_no_gamesync_provider_is_503():

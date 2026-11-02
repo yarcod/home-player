@@ -30,6 +30,50 @@ class SunshineConfig(BaseModel):
         return bool(self.host and self.username and self.password)
 
 
+class SunshineHost:
+    """What Sunshine is doing, for launches to check before starting Moonlight.
+
+    Moonlight hangs silently if asked to stream one app while another runs, which
+    would read as a frozen loading screen, so this has to be known up front.
+    """
+
+    def __init__(self, config: SunshineConfig | None, client: httpx.AsyncClient | None = None):
+        self._config = config
+        self._client = client or httpx.AsyncClient(
+            verify=bool(config and config.verify_tls), timeout=5
+        )
+
+    async def busy(self, vm_host: str) -> bool:
+        """Whether an app is running. A VM that is off isn't running anything."""
+        host = self._config.host if self._config else vm_host
+        try:
+            # Plain HTTP and needs no pairing, unlike the rest of the protocol.
+            resp = await self._client.get(f"http://{host}:47989/serverinfo")
+        except httpx.HTTPError:
+            return False
+        return "SUNSHINE_SERVER_BUSY" in resp.text
+
+    async def close_app(self, vm_host: str, wait_seconds: float = 30.0, poll: float = 1.0) -> bool:
+        """End the running app, and wait until Sunshine is free for the next."""
+        if not (self._config and self._config.is_usable()):
+            return False
+        try:
+            resp = await self._client.post(
+                f"{self._config.base_url}/api/apps/close",
+                auth=(self._config.username, self._config.password),
+            )
+            resp.raise_for_status()
+        except httpx.HTTPError as exc:
+            logger.warning("could not close the running app: %s", exc)
+            return False
+        deadline = asyncio.get_running_loop().time() + wait_seconds
+        while await self.busy(vm_host):
+            if asyncio.get_running_loop().time() > deadline:
+                return False
+            await asyncio.sleep(poll)
+        return True
+
+
 def generate_pin() -> str:
     """A 4-digit PIN, the only format Moonlight accepts."""
     return f"{secrets.randbelow(10_000):04d}"

@@ -150,3 +150,19 @@ async def test_run_polls_repeatedly():
     except asyncio.CancelledError:
         pass
     assert provider.polls > 1
+
+
+async def test_lifecycle_callback_fires_when_a_job_appears_and_ends_not_on_progress():
+    calls = []
+
+    async def changed():
+        calls.append(1)
+
+    provider = StubProvider([[_job(percent=10.0)], [_job(percent=20.0)], [_job(state="done")]])
+    relay = InstallRelay(provider, Recorder(), on_lifecycle=changed)
+    await relay.tick()
+    assert len(calls) == 1  # appeared
+    await relay.tick()
+    assert len(calls) == 1  # just progress
+    await relay.tick()
+    assert len(calls) == 2  # finished

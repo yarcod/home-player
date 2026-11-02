@@ -1,9 +1,16 @@
 from __future__ import annotations
 
+import json
+import logging
+from pathlib import Path
+
 import httpx
 
 from home_player.models import Action, ActionCandidate, ActionType, Capability, CardStyle, Item, ItemType, Row
 from home_player.providers import Provider
+
+
+logger = logging.getLogger(__name__)
 
 
 def _proxy_url(path: str | None) -> str | None:
@@ -31,6 +38,48 @@ class GameSyncProvider(Provider):
         self._url = config["url"]
         self._client = httpx.AsyncClient(base_url=self._url, timeout=10)
         self._catalogue = []
+        self._store_apps: list[dict] = []
+        self._vm_host = "gaming"
+        self._snapshot_path: Path | None = None
+
+    def use_snapshot(self, path: Path) -> None:
+        """Remember the library on disk.
+
+        game-sync runs on the gaming VM, and that being off is normal: Play wakes
+        it. Without this the Games row would vanish on a backend restart, taking
+        the Play button that would have woken it.
+        """
+        self._snapshot_path = path
+
+    def _save_snapshot(self, data: dict) -> None:
+        if self._snapshot_path is None:
+            return
+        tmp = self._snapshot_path.with_suffix(".tmp")
+        try:
+            self._snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps(data))
+            tmp.replace(self._snapshot_path)
+        except OSError as exc:
+            logger.warning("could not save the game library: %s", exc)
+
+    def _load_snapshot(self) -> dict | None:
+        if self._snapshot_path is None:
+            return None
+        try:
+            data = json.loads(self._snapshot_path.read_text())
+        except (OSError, ValueError):
+            return None
+        # Whatever was installing stopped with the VM.
+        for game in data.get("games", []):
+            game["install"] = None
+        return data
+
+    def store_apps(self) -> list[dict]:
+        return list(self._store_apps)
+
+    @property
+    def vm_host(self) -> str:
+        return self._vm_host
 
     def catalogue(self) -> list[Item]:
         """The full owned catalogue, for the browse screen."""
@@ -59,9 +108,18 @@ class GameSyncProvider(Provider):
         return resp.json().get("jobs", [])
 
     async def poll(self) -> list[Row]:
-        data = await self._get()
+        try:
+            data = await self._get()
+        except httpx.HTTPError:
+            data = self._load_snapshot()
+            if data is None:
+                raise
+        else:
+            self._save_snapshot(data)
         vm_host = data.get("vm_hostname", "gaming")
         games = data.get("games", [])
+        self._vm_host = vm_host
+        self._store_apps = data.get("store_apps", [])
 
         self._catalogue = [self._item_for(g, vm_host) for g in games]
 
