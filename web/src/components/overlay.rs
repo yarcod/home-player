@@ -205,11 +205,11 @@ pub fn DetailOverlay(
                     {install_status}
                     <div class="overlay-actions">
                         {show_play.then(|| view! {
-                            <button class="hero-btn primary" data-testid="overlay-play" data-nav="play"
+                            <button class="hero-btn primary" data-testid="overlay-play" data-nav="play" data-primary="true"
                                 on:click=move |_| on_play.call(())>"Play"</button>
                         })}
                         {installable.then(|| view! {
-                            <button class="hero-btn primary" data-testid="overlay-install" data-nav="install"
+                            <button class="hero-btn primary" data-testid="overlay-install" data-nav="install" data-primary="true"
                                 on:click=move |_| on_install.call(())>"Install"</button>
                         })}
                         {cancel_button}

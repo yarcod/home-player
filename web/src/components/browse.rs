@@ -83,6 +83,16 @@ pub fn available_letters(items: &[Item]) -> Vec<char> {
 pub const HEADER_SCOPE: &str = ".browse-nav";
 pub const RAIL_SCOPE: &str = ".browse-rail";
 
+/// A store's page is named for the store, as that's how you got there.
+pub fn heading(is_requests: bool, source: &str) -> &'static str {
+    match (is_requests, source) {
+        (true, _) => "Requests",
+        (_, "steam") => "Steam library",
+        (_, "epic") => "Epic library",
+        _ => "Your library",
+    }
+}
+
 /// "Steam Big Picture" is what Sunshine calls it; the button only needs "Steam".
 fn store_client_name(title: &str) -> &str {
     title.strip_suffix(" Big Picture").unwrap_or(title)
@@ -119,7 +129,6 @@ pub fn BrowseScreen(
 ) -> impl IntoView {
     let is_requests = requests_media.is_some();
     let base_for_grid = base.clone();
-    let heading = if is_requests { "Requests" } else { "Your library" };
     let source = create_rw_signal(initial_source);
     let error = create_rw_signal(None::<String>);
     let loading = create_rw_signal(false);
@@ -193,7 +202,7 @@ pub fn BrowseScreen(
     view! {
         <div class="browse-screen" data-testid="browse-screen">
             <div class="browse-header browse-nav">
-                <h1 class="browse-title">{heading}</h1>
+                <h1 class="browse-title">{move || heading(is_requests, &source.get())}</h1>
                 <span class="browse-count">
                     {move || format!("{} of {}", items.get().len(), total.get())}
                 </span>

@@ -62,3 +62,12 @@ fn jobs_are_cancellable_unless_they_say_otherwise() {
         serde_json::from_str(r#"{"job_id":"j","game_id":"steam-1","state":"downloading","cancellable":false}"#).unwrap();
     assert!(!steam.cancellable);
 }
+
+#[wasm_bindgen_test]
+fn a_store_page_is_named_for_the_store() {
+    use home_player_web::components::browse::heading;
+    assert_eq!(heading(false, "steam"), "Steam library");
+    assert_eq!(heading(false, "epic"), "Epic library");
+    assert_eq!(heading(false, ""), "Your library");
+    assert_eq!(heading(true, "steam"), "Requests");
+}

@@ -58,7 +58,7 @@ fn focus(el: &HtmlElement) {
 }
 
 /// Focus the screen identified by `key`: its last control if it was already open,
-/// otherwise the first, which is the primary action.
+/// otherwise the one marked `data-primary`, otherwise the first.
 pub fn enter(scope: &str, key: &str) {
     let items = controls(scope);
     let remembered = POSITION.with(|p| {
@@ -71,6 +71,7 @@ pub fn enter(scope: &str, key: &str) {
     let target = items
         .iter()
         .find(|el| el.get_attribute("data-nav").as_deref() == Some(remembered.as_str()))
+        .or_else(|| items.iter().find(|el| el.has_attribute("data-primary")))
         .or_else(|| items.first());
     if let Some(el) = target {
         focus(el);
