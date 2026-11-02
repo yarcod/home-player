@@ -113,6 +113,23 @@ async def test_provider_error_does_not_end_the_relay():
     assert len(recorder.messages) == 1
 
 
+async def test_repeated_failure_is_logged_once(caplog):
+    # This polls every two seconds: a worker that stays broken must not bury
+    # the rest of the log.
+    error = httpx.ConnectError("down")
+    provider = StubProvider([error, error, error, [], error])
+    relay = InstallRelay(provider, Recorder())
+
+    for _ in range(3):
+        await relay.tick()
+    assert len(caplog.records) == 1
+
+    # Recovering re-arms it, so a later outage is still reported.
+    await relay.tick()
+    await relay.tick()
+    assert len(caplog.records) == 2
+
+
 async def test_run_stops_cleanly_when_cancelled():
     relay = InstallRelay(StubProvider([[_job()]]), Recorder(), interval=0.001)
     task = asyncio.create_task(relay.run())

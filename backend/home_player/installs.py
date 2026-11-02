@@ -26,6 +26,9 @@ class InstallRelay:
         self._interval = interval
         # Last payload broadcast per job, so an unchanged poll stays silent.
         self._seen: dict[str, dict] = {}
+        # Polling every couple of seconds, so an outage is logged when it
+        # starts rather than on every tick.
+        self._failing = False
 
     async def tick(self) -> None:
         try:
@@ -33,8 +36,11 @@ class InstallRelay:
         except Exception as exc:
             # The worker being down is expected — keep polling rather than
             # ending the relay and losing progress for the rest of the session.
-            logger.warning("install poll failed: %s", exc)
+            if not self._failing:
+                logger.warning("install poll failed: %s", exc)
+            self._failing = True
             return
+        self._failing = False
 
         live_ids = set()
         for job in jobs:
