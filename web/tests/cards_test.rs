@@ -272,6 +272,43 @@ fn card_renders_the_install_badge_and_bar() {
     assert!(doc.query_selector(".progress-fill").unwrap().is_some());
 }
 
+// A positioned element paints over earlier positioned siblings, and the caption
+// is a near-opaque gradient: a bar ahead of it in the card is darkened to almost
+// nothing, which is what the focus ring beside it then drowned out entirely.
+fn assert_bar_follows(doc: &web_sys::Document, cover: &str) {
+    assert!(
+        doc.query_selector(&format!("{cover} ~ .progress")).unwrap().is_some(),
+        "the bar must come after {cover} so it paints on top"
+    );
+    assert!(doc.query_selector(&format!(".progress ~ {cover}")).unwrap().is_none());
+}
+
+#[wasm_bindgen_test]
+fn resume_bar_paints_over_the_caption() {
+    mount_to_body(|| {
+        view! { <LandscapeInsetCard item=item_with_progress(0.5) base="".to_string() focused=Signal::derive(|| false)
+                                    on_click=Callback::new(|_| {}) on_hover=Callback::new(|_| {}) /> }
+    });
+    assert_bar_follows(&leptos::document(), ".card-caption");
+}
+
+#[wasm_bindgen_test]
+fn install_bar_paints_over_the_caption_and_poster_title() {
+    let job = r#"{"job_id":"j1","game_id":"g","state":"downloading","percent":50.0}"#;
+    let (inset, poster) = (game_with_install(job), game_with_install(job));
+    mount_to_body(move || {
+        view! {
+            <LandscapeInsetCard item=inset base="".to_string() focused=Signal::derive(|| false)
+                                on_click=Callback::new(|_| {}) on_hover=Callback::new(|_| {}) />
+            <PosterCard item=poster base="".to_string() focused=Signal::derive(|| false)
+                        on_click=Callback::new(|_| {}) on_hover=Callback::new(|_| {}) />
+        }
+    });
+    let doc = leptos::document();
+    assert_bar_follows(&doc, ".card-caption");
+    assert_bar_follows(&doc, ".poster-title");
+}
+
 // --- hover moves selection --------------------------------------------------
 
 #[wasm_bindgen_test]

@@ -23,6 +23,20 @@ NoDisplay=true
 """
 
 
+class TestRegistration:
+    def _registered(self, tmp_path: Path, config_yaml: str) -> set[str]:
+        from home_player.main import build_app
+        config_file = tmp_path / "config.yaml"
+        config_file.write_text(config_yaml)
+        return {p.id for p in build_app(config_file).state.registry.all()}
+
+    def test_desktop_not_registered_unless_configured(self, tmp_path: Path):
+        assert self._registered(tmp_path, "providers: {}\n") == set()
+
+    def test_waydroid_still_registers_from_config(self, tmp_path: Path):
+        assert self._registered(tmp_path, "providers:\n  waydroid: {}\n") == {"waydroid"}
+
+
 class TestDesktopProvider:
     @pytest.fixture
     async def provider(self, tmp_path: Path):
@@ -31,8 +45,30 @@ class TestDesktopProvider:
         (apps_dir / "firefox.desktop").write_text(FIREFOX_DESKTOP)
         (apps_dir / "plasmashell.desktop").write_text(HIDDEN_DESKTOP)
         p = DesktopProvider()
-        await p.setup({"hidden_apps": [], "_scan_dirs": [str(apps_dir)]})
+        await p.setup({"apps": ["firefox", "plasmashell"], "_scan_dirs": [str(apps_dir)]})
         return p
+
+    async def test_shows_nothing_without_an_allowlist(self, tmp_path: Path):
+        (tmp_path / "firefox.desktop").write_text(FIREFOX_DESKTOP)
+        p = DesktopProvider()
+        await p.setup({"_scan_dirs": [str(tmp_path)]})
+        assert await p.poll() == []
+
+    async def test_shows_only_allowlisted_apps(self, tmp_path: Path):
+        (tmp_path / "firefox.desktop").write_text(FIREFOX_DESKTOP)
+        (tmp_path / "other.desktop").write_text(FIREFOX_DESKTOP.replace("Firefox", "Other"))
+        p = DesktopProvider()
+        await p.setup({"apps": ["firefox"], "_scan_dirs": [str(tmp_path)]})
+        rows = await p.poll()
+        assert [i.title for i in rows[0].items] == ["Firefox"]
+
+    async def test_waydroid_entries_stay_with_their_own_provider(self, tmp_path: Path):
+        (tmp_path / "netflix.desktop").write_text(
+            FIREFOX_DESKTOP.replace("Network;WebBrowser;", "X-WayDroid-App;")
+        )
+        p = DesktopProvider()
+        await p.setup({"apps": ["netflix"], "_scan_dirs": [str(tmp_path)]})
+        assert await p.poll() == []
 
     async def test_finds_visible_apps(self, provider):
         rows = await provider.poll()

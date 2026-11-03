@@ -25,7 +25,9 @@ class DesktopProvider(Provider):
     poll_interval = 60
 
     async def setup(self, config: dict) -> None:
-        self._hidden = set(config.get("hidden_apps", []))
+        # An allowlist: a machine's .desktop entries are mostly tools nobody wants
+        # on a TV, so an entry shows only when named here, by file name sans suffix.
+        self._apps = set(config.get("apps", []))
         self._scan_dirs = config.get("_scan_dirs", _DEFAULT_DIRS)
 
     async def poll(self) -> list[Row]:
@@ -36,7 +38,7 @@ class DesktopProvider(Provider):
             if not d.is_dir():
                 continue
             for f in sorted(d.glob("*.desktop")):
-                if f.stem in seen:
+                if f.stem in seen or f.stem not in self._apps:
                     continue
                 seen.add(f.stem)
                 item = self._parse_desktop(f)
@@ -71,8 +73,6 @@ class DesktopProvider(Provider):
         icon = entry.get("Icon")
 
         app_id = path.stem
-        if app_id in self._hidden:
-            return None
 
         categories = entry.get("Categories", "")
         if "X-WayDroid-App" in categories:

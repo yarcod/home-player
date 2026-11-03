@@ -1,7 +1,7 @@
 # Home Player
 
 A TV homescreen: a Python FastAPI backend aggregating Jellyfin, Sonarr,
-Radarr, desktop apps, Waydroid, and GameSync behind one API, a Leptos/WASM
+Radarr, Waydroid, and GameSync behind one API, a Leptos/WASM
 web UI, and a Tauri kiosk shell that renders it fullscreen on the TV box.
 
 ## Nix

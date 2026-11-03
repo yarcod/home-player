@@ -39,7 +39,7 @@ python313Packages.buildPythonApplication {
   pythonImportsCheck = [ "home_player.main" ];
 
   meta = {
-    description = "Home Player backend: aggregates Jellyfin, Sonarr, Radarr, games and desktop apps";
+    description = "Home Player backend: aggregates Jellyfin, Sonarr, Radarr, games and apps";
     mainProgram = "home-player-backend";
     platforms = lib.platforms.linux;
   };

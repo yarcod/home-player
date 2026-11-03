@@ -169,15 +169,17 @@ pub fn LandscapeInsetCard(
              }
              on:click=move |_| on_click.call(())>
             {src.map(|s| view! { <img class="card-art" src=s /> })}
+            <div class="card-caption">
+                <span class="card-title">{item.title.clone()}</span>
+                {item.subtitle.clone().map(|s| view! { <span class="card-subtitle">{s}</span> })}
+            </div>
+            // After the caption: it is a near-opaque gradient, and paints over
+            // anything positioned ahead of it.
             {install}
             {progress.map(|p| {
                 let pct = format!("{}%", (p * 100.0).round());
                 view! { <div class="progress"><div class="progress-fill" style=format!("width:{pct}") /></div> }
             })}
-            <div class="card-caption">
-                <span class="card-title">{item.title.clone()}</span>
-                {item.subtitle.clone().map(|s| view! { <span class="card-subtitle">{s}</span> })}
-            </div>
         </div>
     }
 }
@@ -246,8 +248,8 @@ pub fn PosterCard(
              on:click=move |_| on_click.call(())>
             {src.map(|s| view! { <img class="card-art" src=s /> })}
             {badge.map(|b| view! { <span class="badge">{b}</span> })}
-            {install}
             <span class="card-title poster-title">{item.title.clone()}</span>
+            {install}
         </div>
     }
 }

@@ -813,14 +813,13 @@ def build_app(config_path: Path = DEFAULT_CONFIG_PATH) -> FastAPI:
     cache = RowCache()
     registry = ProviderRegistry()
 
-    # Register providers that have config or are always-on
-    always_on = {"desktop"}
+    # Register only the providers the config names
     for ProviderClass in [
         JellyfinProvider, SonarrProvider, RadarrProvider,
         DesktopProvider, WaydroidProvider, GameSyncProvider,
         JellyseerrProvider,
     ]:
-        if ProviderClass.id in config.providers or ProviderClass.id in always_on:
+        if ProviderClass.id in config.providers:
             registry.register(ProviderClass())
 
     # Favorites needs the cache reference — inject via constructor
