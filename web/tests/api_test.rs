@@ -183,6 +183,22 @@ fn catalogue_response_deserializes() {
 }
 
 #[wasm_bindgen_test]
+fn catalogue_carries_where_each_letter_starts() {
+    let raw = r##"{"total":30,"items":[],"letters":{"#":0,"A":3,"B":21}}"##;
+    let page: home_player_web::api::Catalogue = serde_json::from_str(raw).expect("parse");
+    assert_eq!(page.letters.get("#"), Some(&0));
+    assert_eq!(page.letters.get("B"), Some(&21));
+}
+
+#[wasm_bindgen_test]
+fn a_list_without_letters_still_parses() {
+    // /requests, and /catalogue when empty, don't send them.
+    let page: home_player_web::api::Catalogue =
+        serde_json::from_str(r#"{"total":0,"items":[]}"#).expect("parse");
+    assert!(page.letters.is_empty());
+}
+
+#[wasm_bindgen_test]
 fn celebrated_url_is_built_off_the_backend_base() {
     use home_player_web::api::celebrated_url;
     assert_eq!(celebrated_url("http://host:9600"), "http://host:9600/upcoming/celebrated");

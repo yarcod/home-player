@@ -133,3 +133,64 @@ def test_provider_without_catalogue_support_is_empty():
 
     app = create_app(registry=StubRegistry(Old()))
     assert TestClient(app).get("/catalogue").json()["total"] == 0
+
+
+# --- where each letter starts, for the A-Z rail ------------------------------
+
+
+def _titled(*titles, source="steam"):
+    return [_item(n, t, source=source) for n, t in enumerate(titles)]
+
+
+def _client_for(items):
+    return TestClient(create_app(registry=StubRegistry(StubProvider(items))))
+
+
+def test_letters_give_each_letters_first_position(client):
+    # Sorted: Alan Wake, doom eternal, Elden Ring, Portal, Witcher 3.
+    assert client.get("/catalogue").json()["letters"] == {
+        "A": 0, "D": 1, "E": 2, "P": 3, "W": 4,
+    }
+
+
+def test_letters_cover_the_whole_list_not_just_the_page(client):
+    # The rail has to know about letters whose titles are not loaded yet.
+    body = client.get("/catalogue?limit=1").json()
+    assert len(body["items"]) == 1
+    assert body["letters"]["W"] == 4
+
+
+def test_letters_follow_the_filters(client):
+    assert client.get("/catalogue?source=epic").json()["letters"] == {"A": 0}
+    assert client.get("/catalogue?q=ELDEN").json()["letters"] == {"E": 0}
+
+
+def test_a_catalogue_with_nothing_in_it_has_no_letters_key():
+    # Additive: an empty response keeps its existing shape exactly.
+    assert "letters" not in _client_for([]).get("/catalogue").json()
+
+
+def test_titles_without_a_leading_letter_share_a_bucket():
+    body = _client_for(_titled("Portal", "7 Days to Die", "'83", "Alan Wake")).get(
+        "/catalogue"
+    ).json()
+    assert body["letters"] == {"#": 0, "A": 2, "P": 3}
+
+
+def test_every_bucket_is_one_unbroken_run():
+    """A letter's start only means something if its titles sit together.
+
+    Plain casefold sorting scatters these: "~" and "É" sort after "z", so the
+    "#" and "E" buckets would each have titles at both ends of the list.
+    """
+    items = _titled("Zelda", "~Tilde", "Émile", "Elden Ring", "7 Days", "Fable", "東方")
+    body = _client_for(items).get("/catalogue").json()
+    titles = [i["title"] for i in body["items"]]
+    assert titles == ["7 Days", "~Tilde", "東方", "Elden Ring", "Émile", "Fable", "Zelda"]
+    assert body["letters"] == {"#": 0, "E": 3, "F": 5, "Z": 6}
+
+
+def test_a_blank_title_lands_in_the_symbol_bucket():
+    assert _client_for(_titled("", "Portal")).get("/catalogue").json()["letters"] == {
+        "#": 0, "P": 1,
+    }

@@ -176,19 +176,32 @@ body { background: var(--bg); color: var(--text); font-family: system-ui, sans-s
 // cancels it visually so a resting card still lines up with the heading.
 .browse-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: .5rem;
                padding: 1.5rem 2rem; margin-left: -2rem; overflow-y: auto;
-               flex: 1; align-content: start; scrollbar-width: none; }
+               scroll-padding-block: 1.5rem; flex: 1; align-content: start; scrollbar-width: none; }
 // The slack lives on a wrapper, not on the card: padding on .card would eat
 // into the artwork instead of reserving room around it. A card fills 90% of
 // its cell, so scaling to 1.1 lands it exactly on the cell bounds.
 .browse-cell { padding: 5%; }
 .browse-grid::-webkit-scrollbar { display: none; }
 .browse-grid .card.poster { width: 100%; }
-.browse-rail { display: flex; flex-direction: column; gap: .1rem; overflow-y: auto;
-               scrollbar-width: none; }
-.browse-rail::-webkit-scrollbar { display: none; }
-.browse-rail-letter { background: none; border: none; cursor: pointer; padding: .1rem .4rem;
-                      color: var(--text); font-size: .8rem; }
-.browse-rail-letter[disabled] { color: rgba(255,255,255,.25); cursor: default; }
+// Sized for 1080p from across a room and for the wobble of an air mouse: each
+// letter is a full 2rem tall and the rail's whole width, and they share out any
+// spare height. 27 of them fit the space under the heading at 1080p; on a shorter
+// screen they stop shrinking and the rail scrolls, following the current letter.
+.alpha-rail { flex: 0 0 4rem; display: flex; flex-direction: column; gap: .1rem;
+              overflow-y: auto; scrollbar-width: none; }
+.alpha-rail::-webkit-scrollbar { display: none; }
+.alpha-rail-letter { flex: 1 0 2rem; max-height: 3rem; padding: 0; background: none;
+                     border: none; border-radius: 8px; cursor: pointer; outline: none;
+                     color: var(--text); font-size: 1.3rem; font-weight: 600;
+                     transition: background 120ms, color 120ms; }
+.alpha-rail-letter.absent { display: none; }
+.alpha-rail-letter[disabled] { color: rgba(255,255,255,.25); cursor: default; }
+// Where the view is now, as opposed to where the remote or the pointer is.
+.alpha-rail-letter.current { color: var(--accent); font-weight: 800;
+                             box-shadow: inset 3px 0 0 var(--accent); }
+// One look for both, so an air mouse and a remote read the same.
+.alpha-rail-letter:not([disabled]):hover,
+.alpha-rail-letter:not([disabled]):focus { background: var(--accent); color: #000; }
 .browse-card { display: flex; align-items: flex-end;
                background: linear-gradient(135deg, rgba(61,174,233,.35), rgba(0,0,0,.6)); }
 

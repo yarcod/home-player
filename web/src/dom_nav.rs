@@ -86,6 +86,19 @@ pub fn step(scope: &str, dir: Direction) {
     }
 }
 
+/// Focus the control in `scope` matching `selector`, or its first if none does.
+/// For arriving somewhere meaningful rather than always at the top.
+pub fn enter_at(scope: &str, selector: &str) {
+    let items = controls(scope);
+    let target = items
+        .iter()
+        .find(|el| el.matches(selector).unwrap_or(false))
+        .or_else(|| items.first());
+    if let Some(el) = target {
+        focus(el);
+    }
+}
+
 /// Whether focus is on one of `scope`'s controls.
 pub fn has_focus(scope: &str) -> bool {
     active_index(&controls(scope)).is_some()

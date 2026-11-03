@@ -1,3 +1,4 @@
+pub mod alpha_rail;
 pub mod browse;
 pub mod cards;
 pub mod row;

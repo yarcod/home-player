@@ -5,11 +5,17 @@
 //! bury the fast path.
 
 use crate::api;
+use crate::components::alpha_rail::{self, AlphaRail, Letters};
 use crate::components::cards::PosterCard;
 use crate::config::Capability;
+use crate::dom_nav;
 use crate::model::Item;
 use crate::nav::{move_focus, Direction, Focus, Grid};
+use crate::scroll;
 use leptos::*;
+use std::cell::Cell;
+use std::rc::Rc;
+use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 
 /// Cards per grid row. Fixed rather than measured: the TV is the target and a
@@ -57,31 +63,84 @@ pub fn should_fetch_more(focus: Focus, loaded: usize, total: usize) -> bool {
     focus.row + 2 >= rows_loaded
 }
 
-/// First index whose title starts with `letter`, for the A–Z rail.
-pub fn first_index_for_letter(items: &[Item], letter: char) -> Option<usize> {
-    items.iter().position(|i| {
-        i.title
-            .chars()
-            .next()
-            .map(|c| c.to_ascii_uppercase() == letter)
-            .unwrap_or(false)
-    })
+/// The grid position of flat catalogue index `index`.
+pub fn focus_at(index: usize) -> Focus {
+    Focus { row: index / COLUMNS, col: index % COLUMNS, on_hero: false }
 }
 
-/// The letters the loaded catalogue actually has titles for. Letters without
-/// titles are still rendered, but disabled — a rail that reflowed as filters
-/// changed would move under the user's thumb.
-pub fn available_letters(items: &[Item]) -> Vec<char> {
-    let mut letters: Vec<char> = ('A'..='Z')
-        .filter(|l| first_index_for_letter(items, *l).is_some())
-        .collect();
-    letters.dedup();
-    letters
+/// How much of a list of `total` has to be loaded to jump to `index`: that far,
+/// plus a page so the view fills and paging has somewhere to pick up from.
+pub fn load_target(index: usize, total: usize) -> usize {
+    (index + PAGE).min(total)
+}
+
+/// Whether Right leaves the grid: from the last card in a row, which on the
+/// short final row comes before the last column.
+pub fn enters_rail(focus: Focus, loaded: usize) -> bool {
+    let in_row = loaded.saturating_sub(focus.row * COLUMNS).min(COLUMNS);
+    focus.col + 1 >= in_row
+}
+
+/// The flat indices of the rows on screen, counting a row once its middle is.
+///
+/// `first_top` is where row 0 starts and `pitch` the distance between rows, both
+/// in the grid's scroll coordinates. `None` if there is nothing to measure.
+pub fn visible_range(
+    scroll_top: f64,
+    view_height: f64,
+    first_top: f64,
+    pitch: f64,
+    loaded: usize,
+) -> Option<(usize, usize)> {
+    if loaded == 0 || pitch <= 0.0 {
+        return None;
+    }
+    let last_row_loaded = (loaded - 1) / COLUMNS;
+    let row_at = |y: f64| (y - first_top) / pitch - 0.5;
+    let first_row = (row_at(scroll_top).ceil().max(0.0) as usize).min(last_row_loaded);
+    let last_row = (row_at(scroll_top + view_height).floor().max(0.0) as usize)
+        .clamp(first_row, last_row_loaded);
+    Some((first_row * COLUMNS, (last_row * COLUMNS + COLUMNS - 1).min(loaded - 1)))
+}
+
+/// The list position the rail should show: the focused card's while it's on
+/// screen, else the top of what is. `visible` is `None` until a scroll has
+/// happened that focus didn't cause.
+pub fn rail_position(focused: usize, visible: Option<(usize, usize)>) -> usize {
+    match visible {
+        Some((first, last)) if focused < first || focused > last => first,
+        _ => focused,
+    }
 }
 
 /// The filters and buttons above the grid, and the A–Z rail, for remote navigation.
 pub const HEADER_SCOPE: &str = ".browse-nav";
-pub const RAIL_SCOPE: &str = ".browse-rail";
+pub const RAIL_SCOPE: &str = alpha_rail::SCOPE;
+
+/// The backend refuses to serve more than this in one request.
+const MAX_REQUEST: usize = 200;
+
+/// How long after focus moves its smooth scroll is assumed to be still running.
+/// Those scroll events are focus's own doing, and tell the rail nothing.
+const FOCUS_SCROLL_MS: f64 = 600.0;
+
+/// What part of the list is on screen in `grid`, if it can be measured.
+fn measure_visible(grid: &web_sys::Element, loaded: usize) -> Option<(usize, usize)> {
+    let cells = grid.children();
+    let first = cells.item(0)?.get_bounding_client_rect();
+    let grid_rect = grid.get_bounding_client_rect();
+    let scroll_top = grid.scroll_top() as f64;
+    // With a single row there is no second one to measure from, and nothing to
+    // scroll either.
+    let pitch = cells.item(COLUMNS as u32)?.get_bounding_client_rect().top() - first.top();
+    visible_range(
+        scroll_top,
+        grid.client_height() as f64,
+        first.top() - grid_rect.top() + scroll_top,
+        pitch,
+        loaded,
+    )
+}
 
 /// A store's page is named for the store, as that's how you got there.
 pub fn heading(is_requests: bool, source: &str) -> &'static str {
@@ -132,41 +191,80 @@ pub fn BrowseScreen(
     let source = create_rw_signal(initial_source);
     let error = create_rw_signal(None::<String>);
     let loading = create_rw_signal(false);
+    let resetting = create_rw_signal(false);
+    let letters = create_rw_signal(Letters::new());
+    // Bumped by each reset. Cards are keyed by it so a page arriving only adds
+    // cards, which keeps the scroll position and doesn't refetch every image,
+    // while a reset still redraws them with whatever has changed.
+    let listing = create_rw_signal(0u32);
+    // What's on screen, once a scroll has happened that focus didn't cause.
+    let visible = create_rw_signal(None::<(usize, usize)>);
+    let focus_moved_at = store_value(f64::NEG_INFINITY);
+    // A request is only wanted while this is unchanged. A newer one supersedes
+    // it, and closing the screen supersedes everything: `items` outlives this
+    // component and must not gain a page from a list no longer on screen.
+    let generation = Rc::new(Cell::new(0u32));
+    {
+        let generation = generation.clone();
+        on_cleanup(move || generation.set(generation.get().wrapping_add(1)));
+    }
+
+    let fetch_page = {
+        let base = base.clone();
+        let caps = caps.clone();
+        move |limit: usize, offset: usize| {
+            let base = base.clone();
+            let caps = caps.clone();
+            let media = requests_media.clone();
+            let src = source.get_untracked();
+            async move {
+                let filter = if src.is_empty() { None } else { Some(src.as_str()) };
+                match &media {
+                    Some(m) => api::fetch_requests(&base, &caps, m, limit, offset).await,
+                    None => api::fetch_catalogue(&base, &caps, filter, None, limit, offset).await,
+                }
+            }
+        }
+    };
 
     // Fetch one page, appending unless `reset` (a filter change starts over).
     let load = {
-        let base = base.clone();
-        let caps = caps.clone();
+        let fetch_page = fetch_page.clone();
+        let generation = generation.clone();
         move |reset: bool| {
-            if loading.get_untracked() {
+            if !reset && loading.get_untracked() {
                 return;
             }
+            let this = generation.get().wrapping_add(1);
+            generation.set(this);
             loading.set(true);
-            let base = base.clone();
-            let caps = caps.clone();
-            let src = source.get_untracked();
+            resetting.set(reset);
             let offset = if reset { 0 } else { items.get_untracked().len() };
-            let media = requests_media.clone();
+            let page = fetch_page(PAGE, offset);
+            let generation = generation.clone();
             spawn_local(async move {
-                let filter = if src.is_empty() { None } else { Some(src.as_str()) };
-                let fetched = match &media {
-                    Some(m) => api::fetch_requests(&base, &caps, m, PAGE, offset).await,
-                    None => api::fetch_catalogue(&base, &caps, filter, None, PAGE, offset).await,
-                };
+                let fetched = page.await;
+                if generation.get() != this {
+                    return;
+                }
                 match fetched {
-                    Ok(page) => {
+                    Ok(page) => batch(|| {
                         total.set(page.total);
+                        letters.set(page.letters);
                         if reset {
+                            listing.update(|n| *n = n.wrapping_add(1));
                             items.set(page.items);
+                            scroll::note_jump_focus();
                             focus.set(Focus { row: 0, col: 0, on_hero: false });
                         } else {
                             items.update(|v| v.extend(page.items));
                         }
                         error.set(None);
-                    }
+                    }),
                     Err(e) => error.set(Some(e)),
                 }
                 loading.set(false);
+                resetting.set(false);
             });
         }
     };
@@ -179,6 +277,8 @@ pub fn BrowseScreen(
         let load = load.clone();
         create_effect(move |_| {
             let f = focus.get();
+            focus_moved_at.set_value(js_sys::Date::now());
+            visible.set(None);
             if should_fetch_more(f, items.get_untracked().len(), total.get_untracked()) {
                 load(false);
             }
@@ -193,9 +293,85 @@ pub fn BrowseScreen(
         }
     };
 
-    let jump_to_letter = move |letter: char| {
-        if let Some(idx) = first_index_for_letter(&items.get_untracked(), letter) {
-            focus.set(Focus { row: idx / COLUMNS, col: idx % COLUMNS, on_hero: false });
+    // Take the view to a list position, loading as far as that needs. Everything
+    // before it is loaded too, so the grid never has a gap to explain.
+    let jump_to = {
+        let generation = generation.clone();
+        Callback::new(move |index: usize| {
+            // Its letters belong to the list being replaced.
+            if resetting.get_untracked() {
+                return;
+            }
+            let arrive = move || {
+                let last = items.get_untracked().len().saturating_sub(1);
+                scroll::note_jump_focus();
+                focus.set(focus_at(index.min(last)));
+            };
+            let need = load_target(index, total.get_untracked());
+            if items.get_untracked().len() >= need {
+                arrive();
+                return;
+            }
+            // A page already on its way would land at an offset this is about
+            // to fill, so it's dropped and this carries on from what's loaded.
+            let this = generation.get().wrapping_add(1);
+            generation.set(this);
+            loading.set(true);
+            let generation = generation.clone();
+            let fetch_page = fetch_page.clone();
+            spawn_local(async move {
+                loop {
+                    let have = items.get_untracked().len();
+                    if have >= need {
+                        break;
+                    }
+                    let fetched = fetch_page((need - have).min(MAX_REQUEST), have).await;
+                    if generation.get() != this {
+                        return;
+                    }
+                    match fetched {
+                        // The list came up shorter than promised.
+                        Ok(page) if page.items.is_empty() => break,
+                        Ok(page) => batch(|| {
+                            total.set(page.total);
+                            letters.set(page.letters);
+                            items.update(|v| v.extend(page.items));
+                            error.set(None);
+                        }),
+                        Err(e) => {
+                            error.set(Some(e));
+                            loading.set(false);
+                            return;
+                        }
+                    }
+                }
+                arrive();
+                loading.set(false);
+            });
+        })
+    };
+
+    let position = Signal::derive(move || rail_position(flat_index(focus.get()), visible.get()));
+
+    let on_grid_scroll = {
+        let load = load.clone();
+        move |ev: web_sys::Event| {
+            let Some(grid) = ev.current_target().and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+            else {
+                return;
+            };
+            let loaded = items.get_untracked().len();
+            let Some(range) = measure_visible(&grid, loaded) else {
+                return;
+            };
+            // A pointer that isn't over a card can scroll the list with no
+            // focus change to trigger paging.
+            if should_fetch_more(focus_at(range.1), loaded, total.get_untracked()) {
+                load(false);
+            }
+            if js_sys::Date::now() - focus_moved_at.get_value() > FOCUS_SCROLL_MS {
+                visible.set(Some(range));
+            }
         }
     };
 
@@ -242,22 +418,33 @@ pub fn BrowseScreen(
             })}
 
             <div class="browse-body">
-                <div class="browse-grid" data-testid="browse-grid">
-                    {move || {
+                <div class="browse-grid" data-testid="browse-grid" on:scroll=on_grid_scroll>
+                    <For
                         // Reads `items`, never `focus`: a focus change must
                         // update classes in place rather than rebuild the grid,
                         // or the scroll position jumps back to the top.
-                        items.get().into_iter().enumerate().map(|(idx, item)| {
+                        each=move || {
+                            let listed = listing.get();
+                            items.get().into_iter().enumerate()
+                                .map(|(idx, item)| (listed, idx, item))
+                                .collect::<Vec<_>>()
+                        }
+                        key=|(listed, idx, item)| (*listed, *idx, item.id.clone())
+                        children=move |(_, idx, item)| {
                             let focused = Signal::derive(move || flat_index(focus.get()) == idx);
-                            let at = Focus {
-                                row: idx / COLUMNS,
-                                col: idx % COLUMNS,
-                                on_hero: false,
-                            };
+                            let at = focus_at(idx);
                             view! {
                                 <div class="browse-cell">
                                 <PosterCard item base=base_for_grid.clone() focused
-                                            on_hover=Callback::new(move |_| focus.set(at))
+                                            on_hover=Callback::new(move |_| {
+                                                if !scroll::hover_is_genuine() {
+                                                    return;
+                                                }
+                                                // Otherwise the remote's next press
+                                                // goes to the rail, not this card.
+                                                dom_nav::release(RAIL_SCOPE);
+                                                focus.set(at);
+                                            })
                                             on_click=Callback::new(move |_| {
                                                 focus.set(at);
                                                 if let Some(it) =
@@ -268,24 +455,11 @@ pub fn BrowseScreen(
                                             }) />
                                 </div>
                             }
-                        }).collect_view()
-                    }}
+                        }
+                    />
                 </div>
 
-                <div class="browse-rail" data-testid="browse-rail">
-                    {move || {
-                        let loaded = items.get();
-                        ('A'..='Z').map(|letter| {
-                            let enabled = first_index_for_letter(&loaded, letter).is_some();
-                            view! {
-                                <button class="browse-rail-letter" disabled=!enabled data-nav=letter.to_string()
-                                        on:click=move |_| jump_to_letter(letter)>
-                                    {letter.to_string()}
-                                </button>
-                            }
-                        }).collect_view()
-                    }}
-                </div>
+                <AlphaRail letters=letters position=position on_jump=jump_to />
             </div>
         </div>
     }

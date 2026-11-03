@@ -271,3 +271,63 @@ fn key_focus_always_scrolls_and_hover_never_does() {
     note_pointer_focus(500);
     assert!(!should_scroll_for_focus());
 }
+
+// --- finding what to scroll, with a library open over the homescreen ---------
+
+fn add_to_body(html: &str) -> web_sys::Element {
+    let doc = web_sys::window().unwrap().document().unwrap();
+    let host = doc.create_element("div").unwrap();
+    host.set_inner_html(html);
+    doc.body().unwrap().append_child(&host).unwrap();
+    host
+}
+
+#[wasm_bindgen_test]
+fn an_open_library_owns_the_focused_card() {
+    // The homescreen keeps its own focused card underneath the library, and it
+    // comes first in the page: scrolling "the focused card" moved that one.
+    let host = add_to_body(
+        r#"<div class="card focused" id="home-card"></div>
+           <div class="browse-grid"><div class="card focused" id="library-card"></div></div>"#,
+    );
+    assert_eq!(home_player_web::scroll::focused_card().unwrap().id(), "library-card");
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+fn without_a_library_the_homescreen_card_is_the_focused_one() {
+    let host = add_to_body(r#"<div class="card focused" id="home-card"></div>"#);
+    assert_eq!(home_player_web::scroll::focused_card().unwrap().id(), "home-card");
+    host.remove();
+}
+
+#[wasm_bindgen_test]
+fn a_jump_scrolls_even_after_the_pointer_last_moved_focus() {
+    use home_player_web::scroll::note_jump_focus;
+    note_pointer_focus(500);
+    note_jump_focus();
+    assert!(should_scroll_for_focus());
+    note_key_focus();
+}
+
+#[wasm_bindgen_test]
+fn a_hover_right_after_a_jump_does_not_count() {
+    // The list moving under a parked pointer fires a hover nobody made.
+    use home_player_web::scroll::{hover_is_genuine, note_jump_focus};
+    note_jump_focus();
+    assert!(!hover_is_genuine());
+}
+
+#[wasm_bindgen_test]
+fn edge_scrolling_leaves_a_pointer_on_an_opted_out_control_alone() {
+    use home_player_web::scroll::track_at;
+    let host = add_to_body(
+        r#"<div class="browse-grid" style="position:fixed;inset:0;z-index:100"></div>
+           <div data-no-edge-scroll style="position:fixed;top:0;right:0;width:100px;height:100%;z-index:101"></div>"#,
+    );
+    let win = web_sys::window().unwrap();
+    let width = win.inner_width().unwrap().as_f64().unwrap();
+    assert!(track_at(width - 10.0, 50.0).is_none(), "pointer is on the rail");
+    assert!(track_at(10.0, 50.0).is_some(), "pointer is elsewhere at an edge");
+    host.remove();
+}
