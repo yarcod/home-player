@@ -17,6 +17,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 from typing import Literal
 
+from home_player.art_cache import MAX_PROXY_SIZE, ArtCache
 from home_player.cache import RowCache
 from home_player.capabilities import parse_client_capabilities
 from home_player.config import AppConfig, load_config
@@ -42,7 +43,6 @@ DEFAULT_CONFIG_PATH = Path.home() / ".config" / "home-player" / "config.yaml"
 # Holds strong references to fire-and-forget tasks; without this the event loop
 # is free to garbage-collect them mid-flight.
 _background_tasks: set[asyncio.Task] = set()
-MAX_PROXY_SIZE = 20 * 1024 * 1024  # 20MB
 # Shortest gap between honoured /refresh calls. A device waking, a tab
 # regaining focus and a first keypress can all land at once; upstreams
 # should see one poll, not three.
@@ -166,6 +166,7 @@ def create_app(
     gpu_client: GpuManagerClient | None = None,
     launch_manager: LaunchManager | None = None,
     sunshine_host: SunshineHost | None = None,
+    art_cache_dir: Path | None = None,
 ) -> FastAPI:
     _cache = cache or RowCache()
     _config = config or AppConfig()
@@ -191,6 +192,16 @@ def create_app(
 
     # Shared httpx client for proxy requests (connection pooling)
     _proxy_client: httpx.AsyncClient | None = proxy_client
+
+    # game-sync's art lives on a VM that is usually off, so unlike every other
+    # provider's it needs a copy here to be there at all.
+    _gamesync_config = _config.providers.get("gamesync", {})
+    _art_cache = ArtCache(
+        art_cache_dir or Path.home() / ".cache" / "home-player" / "gamesync-art",
+        _gamesync_config["url"],
+        _upstream_auth(_gamesync_config),
+        lambda: _proxy_client,
+    ) if _gamesync_config.get("url") else None
 
     # Mutable container to avoid nonlocal scoping issues across closures.
     _last_broadcast_hash = {"value": ""}
@@ -223,6 +234,8 @@ def create_app(
             gamesync = registry.get("gamesync")
             if gamesync is not None and hasattr(gamesync, "use_snapshot"):
                 gamesync.use_snapshot(Path.home() / ".config" / "home-player" / "gamesync.json")
+                if _art_cache is not None:
+                    gamesync.use_art_cache(_art_cache)
             for provider in registry.all():
                 task = asyncio.create_task(
                     poll_provider(provider, _cache, broadcast_rows)
@@ -257,6 +270,8 @@ def create_app(
         for task in _poll_tasks:
             task.cancel()
         await asyncio.gather(*_poll_tasks, return_exceptions=True)
+        if _art_cache is not None:
+            await _art_cache.aclose()
         if registry is not None:
             await registry.teardown_all()
         # Close live launch sessions before the GPU client so a `_run` task
@@ -281,6 +296,7 @@ def create_app(
         allow_headers=["*"],
     )
     app.state.cache = _cache
+    app.state.art_cache = _art_cache
     app.state.config = _config
     app.state.ws_manager = _ws_manager
     app.state.registry = registry
@@ -717,6 +733,16 @@ def create_app(
         base_url = provider_config.get("url")
         if not base_url:
             raise HTTPException(status_code=404, detail=f"No URL for provider {provider_id}")
+
+        if provider_id == "gamesync":
+            art = await _art_cache.get(path)
+            if art.status != 200:
+                return Response(status_code=art.status, content=art.content)
+            return Response(
+                content=art.content,
+                media_type=art.media_type,
+                headers={"Cache-Control": "public, max-age=86400"},
+            )
 
         target = f"{base_url}/{path}"
         headers = _upstream_auth(provider_config)

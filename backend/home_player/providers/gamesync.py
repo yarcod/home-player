@@ -13,12 +13,16 @@ from home_player.providers import Provider
 logger = logging.getLogger(__name__)
 
 
+def _is_absolute(path: str) -> bool:
+    return path.startswith(("http://", "https://"))
+
+
 def _proxy_url(path: str | None) -> str | None:
     """Game-sync serves art relative to its own host; clients resolve images
     against the backend base, so route through the backend image proxy."""
     if not path:
         return None
-    if path.startswith(("http://", "https://")):
+    if _is_absolute(path):
         return path
     return f"/proxy/gamesync{path}"
 
@@ -41,6 +45,7 @@ class GameSyncProvider(Provider):
         self._store_apps: list[dict] = []
         self._vm_host = "gaming"
         self._snapshot_path: Path | None = None
+        self._art_cache = None
 
     def use_snapshot(self, path: Path) -> None:
         """Remember the library on disk.
@@ -50,6 +55,24 @@ class GameSyncProvider(Provider):
         the Play button that would have woken it.
         """
         self._snapshot_path = path
+
+    def use_art_cache(self, art_cache) -> None:
+        """Copy art off the VM whenever a poll shows it's up, so that the art is
+        already here by the time the VM goes off."""
+        self._art_cache = art_cache
+
+    def _mirror_art(self, games: list[dict]) -> None:
+        if self._art_cache is None:
+            return
+        # The games on the homescreen come first: the catalogue runs to hundreds,
+        # and the VM may not stay up long enough for all of them.
+        ranked = sorted(games, key=lambda g: not (g.get("state") == "installed" or g.get("install")))
+        self._art_cache.mirror(
+            url.lstrip("/")
+            for g in ranked
+            for url in (g.get("cover_url"), g.get("backdrop_url"), g.get("logo_url"))
+            if url and not _is_absolute(url)
+        )
 
     def _save_snapshot(self, data: dict) -> None:
         if self._snapshot_path is None:
@@ -116,6 +139,7 @@ class GameSyncProvider(Provider):
                 raise
         else:
             self._save_snapshot(data)
+            self._mirror_art(data.get("games", []))
         vm_host = data.get("vm_hostname", "gaming")
         games = data.get("games", [])
         self._vm_host = vm_host
