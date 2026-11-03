@@ -28,14 +28,21 @@ pub fn HeroBanner(
     let details_focused = Signal::derive(move || {
         focused.get() && (focused_button.get() >= 1 || !show_play)
     });
+    let art_failed = create_rw_signal(false);
+    let logo_failed = create_rw_signal(false);
+    let title = item.title.clone();
     view! {
         <header class="hero" class:focused=move || focused.get() data-testid="hero">
-            {backdrop.map(|s| view! { <img class="hero-art" src=s /> })}
+            {move || backdrop.clone().filter(|_| !art_failed.get()).map(|s| view! {
+                <img class="hero-art" src=s on:error=move |_| art_failed.set(true) />
+            })}
             <div class="hero-fade"></div>
             <div class="hero-content">
-                {match logo {
-                    Some(l) => view! { <img class="hero-logo" src=l /> }.into_view(),
-                    None => view! { <h1 class="hero-title">{item.title.clone()}</h1> }.into_view(),
+                {move || match logo.clone().filter(|_| !logo_failed.get()) {
+                    Some(l) => view! {
+                        <img class="hero-logo" src=l on:error=move |_| logo_failed.set(true) />
+                    }.into_view(),
+                    None => view! { <h1 class="hero-title">{title.clone()}</h1> }.into_view(),
                 }}
                 {item.subtitle.clone().map(|s| view! { <p class="hero-subtitle">{s}</p> })}
                 {progress.filter(|p| *p > 0.0).map(|p| {

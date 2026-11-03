@@ -183,10 +183,13 @@ pub fn DetailOverlay(
             }
         });
 
+    let art_failed = create_rw_signal(false);
     view! {
         <div class="overlay-scrim" data-testid="detail-overlay">
             <div class="overlay-panel">
-                {backdrop.map(|s| view! { <img class="overlay-art" src=s /> })}
+                {move || backdrop.clone().filter(|_| !art_failed.get()).map(|s| view! {
+                    <img class="overlay-art" src=s on:error=move |_| art_failed.set(true) />
+                })}
                 <div class="overlay-body">
                     <h1 class="overlay-title">{item.title.clone()}</h1>
                     {source_badge.map(|b| match (on_source, source.clone()) {
