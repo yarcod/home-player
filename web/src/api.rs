@@ -269,6 +269,10 @@ pub struct Catalogue {
     /// needs it to know whether another page exists.
     pub total: usize,
     pub items: Vec<crate::model::Item>,
+    /// Where each letter starts in the whole filtered set. Absent from lists
+    /// that aren't alphabetical, which then simply get no A–Z rail.
+    #[serde(default)]
+    pub letters: crate::components::alpha_rail::Letters,
 }
 
 /// Percent-encode a query value. Only the characters that would actually

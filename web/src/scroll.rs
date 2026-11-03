@@ -61,7 +61,14 @@ thread_local! {
     /// Where the pointer was when it last moved focus; `None` when focus was
     /// last moved by a key.
     static POINTER_X: Cell<Option<i32>> = const { Cell::new(None) };
+    /// The next focus scroll goes straight to the top of the view.
+    static JUMP_PENDING: Cell<bool> = const { Cell::new(false) };
+    /// When the view last jumped, in ms since the epoch.
+    static JUMPED_AT: Cell<f64> = const { Cell::new(f64::NEG_INFINITY) };
 }
+
+/// How long after a jump the pointer's hovers are distrusted.
+const JUMP_SETTLE_MS: f64 = 400.0;
 
 /// Focus moved because the pointer entered a card, at this x position.
 pub fn note_pointer_focus(x: i32) {
@@ -71,6 +78,27 @@ pub fn note_pointer_focus(x: i32) {
 /// Focus moved because of a key or remote press.
 pub fn note_key_focus() {
     POINTER_X.with(|p| p.set(None));
+}
+
+/// Focus is about to jump to a far-off card.
+///
+/// Whoever chose the destination, it has to come into view, and it goes to the
+/// top rather than the nearest edge: going down, "nearest" would leave the
+/// letter just chosen on the bottom row with everything after it off screen. It
+/// also goes at once, because animating past hundreds of cards shows nothing
+/// and would hover every card that crossed a parked pointer.
+pub fn note_jump_focus() {
+    note_key_focus();
+    JUMP_PENDING.with(|j| j.set(true));
+    JUMPED_AT.with(|t| t.set(js_sys::Date::now()));
+}
+
+/// False while a hover is more likely the view moving under a parked pointer
+/// than anyone moving it. Browsers report both alike. Without this, jumping by
+/// remote with an air mouse resting on the list took focus straight back off
+/// the letter chosen.
+pub fn hover_is_genuine() -> bool {
+    js_sys::Date::now() - JUMPED_AT.with(|t| t.get()) > JUMP_SETTLE_MS
 }
 
 /// Is `x` inside the scroll zone at either edge of a viewport `width` wide?
@@ -101,21 +129,36 @@ pub fn should_scroll_for_focus() -> bool {
 /// `inline: center` keeps the focused card mid-track horizontally, which is
 /// what makes the next card along already visible before you reach it.
 pub fn scroll_focused_into_view() {
-    let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
-        return;
-    };
-    let Ok(Some(el)) = doc.query_selector(".card.focused") else {
-        return;
-    };
-    let Ok(el) = el.dyn_into::<web_sys::Element>() else {
+    let jump = JUMP_PENDING.with(|j| j.replace(false));
+    let Some(el) = focused_card() else {
         return;
     };
 
     let opts = ScrollIntoViewOptions::new();
-    opts.set_behavior(ScrollBehavior::Smooth);
-    opts.set_block(ScrollLogicalPosition::Nearest);
-    opts.set_inline(ScrollLogicalPosition::Center);
+    if jump {
+        // The settling starts now, not when the jump was asked for: rendering a
+        // whole page of cards can take up the entire allowance by itself.
+        JUMPED_AT.with(|t| t.set(js_sys::Date::now()));
+        opts.set_behavior(ScrollBehavior::Instant);
+        opts.set_block(ScrollLogicalPosition::Start);
+        opts.set_inline(ScrollLogicalPosition::Nearest);
+    } else {
+        opts.set_behavior(ScrollBehavior::Smooth);
+        opts.set_block(ScrollLogicalPosition::Nearest);
+        opts.set_inline(ScrollLogicalPosition::Center);
+    }
     el.scroll_into_view_with_scroll_into_view_options(&opts);
+}
+
+/// The card focus is on. The library opens over the homescreen, which keeps its
+/// own focused card and comes first in the page, so the library's is looked for
+/// first: otherwise the library never scrolled, and the homescreen behind did.
+pub fn focused_card() -> Option<web_sys::Element> {
+    let doc = web_sys::window()?.document()?;
+    doc.query_selector(".browse-grid .card.focused")
+        .ok()
+        .flatten()
+        .or_else(|| doc.query_selector(".card.focused").ok().flatten())
 }
 
 /// Put the hero back in view.
@@ -154,8 +197,18 @@ thread_local! {
 /// Probing is nudged inwards from the true pointer x: at the very edge of the
 /// window the point can land outside any row, so the innermost — and fastest
 /// — part of the zone would find nothing to scroll and silently stop.
-fn track_at(x: f64, y: f64) -> Option<web_sys::Element> {
+///
+/// A control marked `data-no-edge-scroll` sits in the zone but is there to be
+/// pointed at, so a pointer on it scrolls nothing. It is checked at the true
+/// pointer position, as the nudged probe lands on whatever is beside it.
+pub fn track_at(x: f64, y: f64) -> Option<web_sys::Element> {
     let doc = web_sys::window()?.document()?;
+    let under_pointer = doc.element_from_point(x as f32, y as f32);
+    if under_pointer.is_some_and(|el| {
+        el.closest("[data-no-edge-scroll]").ok().flatten().is_some()
+    }) {
+        return None;
+    }
     let width = web_sys::window()
         .and_then(|w| w.inner_width().ok())
         .and_then(|v| v.as_f64())

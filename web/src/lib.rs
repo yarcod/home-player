@@ -567,7 +567,15 @@ pub fn App() -> impl IntoView {
                         Direction::Select => {
                             dom_nav::activate(scope);
                         }
-                        _ if leaves => dom_nav::release(scope),
+                        _ if leaves => {
+                            dom_nav::release(scope);
+                            // The list may have been scrolled away from its
+                            // focused card in the meantime; bring it back.
+                            browse_focus.update(|_| {});
+                        }
+                        // The rail is one column, so Right has nowhere to go
+                        // and must not step along it as if it were Down.
+                        Direction::Right if in_rail => {}
                         d => dom_nav::step(scope, d),
                     }
                     return;
@@ -577,11 +585,12 @@ pub fn App() -> impl IntoView {
                     dom_nav::step(browse::HEADER_SCOPE, dir);
                     return;
                 }
-                if matches!(dir, Direction::Right) && f.col == browse::COLUMNS - 1 {
-                    dom_nav::step(browse::RAIL_SCOPE, dir);
+                let items = browse_items.get_untracked();
+                if matches!(dir, Direction::Right) && browse::enters_rail(f, items.len()) {
+                    // At the letter you're looking at, not back at the top.
+                    dom_nav::enter_at(browse::RAIL_SCOPE, "[aria-current]");
                     return;
                 }
-                let items = browse_items.get_untracked();
                 match dir {
                     Direction::Select | Direction::Info => {
                         let idx = browse::flat_index(browse_focus.get_untracked());

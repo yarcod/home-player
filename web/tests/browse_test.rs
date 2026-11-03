@@ -1,6 +1,6 @@
 use home_player_web::components::browse::{
-    available_letters, browse_nav, first_index_for_letter, flat_index, grid_for,
-    should_fetch_more, COLUMNS, PAGE, SOURCES,
+    browse_nav, enters_rail, flat_index, focus_at, grid_for, load_target, rail_position,
+    should_fetch_more, visible_range, COLUMNS, PAGE, SOURCES,
 };
 use home_player_web::model::{Action, ActionType, CardStyle, Item, ItemType, Row};
 use home_player_web::nav::{move_focus, Direction, Focus};
@@ -22,10 +22,6 @@ fn game(title: &str) -> Item {
         metadata: serde_json::json!({"state": "not_installed", "source": "steam"}),
         action: Action { action_type: ActionType::Details, value: "x".into() },
     }
-}
-
-fn games(titles: &[&str]) -> Vec<Item> {
-    titles.iter().map(|t| game(t)).collect()
 }
 
 fn row(id: &str, n: usize) -> Row {
@@ -125,39 +121,68 @@ fn navigating_in_a_fully_loaded_catalogue_never_fetches() {
 // --- the A to Z rail --------------------------------------------------------
 
 #[wasm_bindgen_test]
-fn rail_finds_the_first_title_for_a_letter() {
-    let items = games(&["Alan Wake", "Doom", "Dishonored", "Portal"]);
-    assert_eq!(first_index_for_letter(&items, 'D'), Some(1));
-    assert_eq!(first_index_for_letter(&items, 'P'), Some(3));
+fn focus_at_is_the_inverse_of_flat_index() {
+    let at = focus_at(COLUMNS * 3 + 2);
+    assert_eq!((at.row, at.col, at.on_hero), (3, 2, false));
+    assert_eq!(flat_index(at), COLUMNS * 3 + 2);
 }
 
 #[wasm_bindgen_test]
-fn rail_is_case_insensitive() {
-    let items = games(&["doom eternal"]);
-    assert_eq!(first_index_for_letter(&items, 'D'), Some(0));
+fn a_jump_loads_past_its_target_so_the_view_fills() {
+    assert_eq!(load_target(100, 500), 100 + PAGE);
 }
 
 #[wasm_bindgen_test]
-fn rail_returns_none_for_a_letter_with_no_titles() {
-    assert_eq!(first_index_for_letter(&games(&["Portal"]), 'Z'), None);
+fn a_jump_never_asks_for_more_than_exists() {
+    assert_eq!(load_target(490, 500), 500);
 }
 
 #[wasm_bindgen_test]
-fn rail_handles_titles_starting_with_a_digit() {
-    // "7 Days to Die" must not match any letter, and must not panic.
-    let items = games(&["7 Days to Die", "Portal"]);
-    assert_eq!(first_index_for_letter(&items, 'P'), Some(1));
+fn right_enters_the_rail_from_the_last_column() {
+    assert!(enters_rail(focus(0, COLUMNS - 1), COLUMNS * 3));
+    assert!(!enters_rail(focus(0, COLUMNS - 2), COLUMNS * 3));
 }
 
 #[wasm_bindgen_test]
-fn available_letters_reflects_the_loaded_titles() {
-    let items = games(&["Alan Wake", "Portal", "Portal 2"]);
-    assert_eq!(available_letters(&items), vec!['A', 'P']);
+fn right_enters_the_rail_from_the_end_of_a_short_final_row() {
+    // The last row is often short, and there is nothing else for Right to do.
+    assert!(enters_rail(focus(1, 1), COLUMNS + 2));
+    assert!(!enters_rail(focus(1, 0), COLUMNS + 2));
 }
 
 #[wasm_bindgen_test]
-fn available_letters_is_empty_for_an_empty_catalogue() {
-    assert!(available_letters(&[]).is_empty());
+fn the_focused_card_decides_the_letter_while_it_is_in_view() {
+    assert_eq!(rail_position(50, Some((48, 71))), 50);
+}
+
+#[wasm_bindgen_test]
+fn scrolling_the_focused_card_away_hands_the_letter_to_what_is_on_screen() {
+    assert_eq!(rail_position(5, Some((120, 143))), 120);
+    assert_eq!(rail_position(300, Some((120, 143))), 120);
+}
+
+#[wasm_bindgen_test]
+fn without_a_scroll_to_go_on_the_focused_card_decides() {
+    assert_eq!(rail_position(50, None), 50);
+}
+
+#[wasm_bindgen_test]
+fn visible_range_counts_rows_mostly_on_screen() {
+    // Rows 300px apart starting at 24px, 900px of view.
+    assert_eq!(visible_range(0.0, 900.0, 24.0, 300.0, 300), Some((0, COLUMNS * 3 - 1)));
+    // Row 0's middle (174) has gone by 200, and row 3's (1074) has arrived by 1100.
+    assert_eq!(visible_range(200.0, 900.0, 24.0, 300.0, 300), Some((COLUMNS, COLUMNS * 4 - 1)));
+}
+
+#[wasm_bindgen_test]
+fn visible_range_stops_at_what_is_loaded() {
+    assert_eq!(visible_range(0.0, 900.0, 24.0, 300.0, 8), Some((0, 7)));
+}
+
+#[wasm_bindgen_test]
+fn visible_range_of_nothing_is_nothing() {
+    assert_eq!(visible_range(0.0, 900.0, 24.0, 300.0, 0), None);
+    assert_eq!(visible_range(0.0, 900.0, 24.0, 0.0, 8), None);
 }
 
 // --- filters ----------------------------------------------------------------
