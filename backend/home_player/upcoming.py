@@ -33,6 +33,11 @@ _EMPTY = (None, "", [], {})
 
 DEFAULT_CAP = 10
 
+# Set by a calendar source on a series card: how many of its episodes have yet
+# to arrive. Present at all means the record speaks for the schedule.
+_CALENDAR_KEY = "episodes_to_come"
+_SCHEDULE_KEYS = (_CALENDAR_KEY, "expected_at", "air_date", "status")
+
 # Prefix of the sentinel card that opens the requests overflow. Mirrors
 # `browse:library` so the web needs no parallel code path for focus,
 # navigation, hover, click or Select.
@@ -120,6 +125,20 @@ def _merge_into(base: Item, other: Item) -> None:
             other_value = getattr(other, field, None)
             if other_value not in _EMPTY:
                 setattr(base, field, other_value)
+
+    # A calendar is the one source that knows a series' schedule. Seerr's date
+    # for a series is when it first aired, so first-come-first-kept would let
+    # merge order decide between "next Thursday" and five years ago.
+    if _CALENDAR_KEY in (other.metadata or {}):
+        for key in _SCHEDULE_KEYS:
+            if key in other.metadata:
+                base.metadata[key] = other.metadata[key]
+        base.subtitle = other.subtitle
+
+    # Seerr calls a partly available series "available", which is true of the
+    # part already out and false of the card, which is about what is ahead.
+    if base.metadata.get(_CALENDAR_KEY) and _state(base) == "available":
+        del base.metadata["request_state"]
 
 
 def _is_available(item: Item) -> bool:

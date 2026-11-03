@@ -1,5 +1,7 @@
-import pytest
 from unittest.mock import AsyncMock, patch
+
+import httpx
+import pytest
 
 from home_player.models import CardStyle
 from home_player.providers.sonarr import SonarrProvider
@@ -116,3 +118,114 @@ class TestSonarrIdentity:
         }])
         assert "tvdb_id" not in items[0].metadata
         assert "tmdb_id" not in items[0].metadata
+
+
+def _episode(ep_id, season, number, *, title="TBA", air="2026-11-05T09:00:00Z", has_file=False,
+             series_id=5, series_title="Black Doves", tvdb=441315):
+    return {
+        "id": ep_id, "seriesId": series_id, "seasonNumber": season, "episodeNumber": number,
+        "title": title, "airDateUtc": air, "hasFile": has_file,
+        "series": {"title": series_title, "tvdbId": tvdb, "images": [
+            {"coverType": "poster"}, {"coverType": "fanart"},
+        ]},
+    }
+
+
+class TestSonarrCalendarRequest:
+    async def test_asks_for_the_series_alongside_each_episode(self):
+        """Without it the calendar has no title, art or ids to show."""
+        seen = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return httpx.Response(200, json=[_episode(1, 2, 1)])
+
+        p = SonarrProvider()
+        await p.setup({"url": "http://sonarr:8989", "api_token": "test"})
+        await p._client.aclose()
+        p._client = httpx.AsyncClient(base_url="http://sonarr:8989",
+                                      transport=httpx.MockTransport(handler))
+        rows = await p.poll()
+        await p.teardown()
+
+        assert seen[0].url.path == "/api/v3/calendar"
+        assert seen[0].url.params["includeSeries"] == "true"
+        assert rows[0].items[0].title == "Black Doves"
+
+
+class TestSonarrSeriesCards:
+    """One card per series, saying in plain words what it stands for."""
+
+    @pytest.fixture
+    async def provider(self):
+        p = SonarrProvider()
+        await p.setup({"url": "http://sonarr:8989", "api_token": "test"})
+        return p
+
+    async def _items(self, provider, payload):
+        with patch.object(provider, "_get", new_callable=AsyncMock, return_value=payload):
+            rows = await provider.poll()
+        return rows[0].items if rows else []
+
+    async def test_a_season_dropping_at_once_is_one_card(self, provider):
+        items = await self._items(provider, [_episode(n, 2, n) for n in range(1, 7)])
+        assert len(items) == 1
+        assert items[0].title == "Black Doves"
+        assert items[0].subtitle == "Season 2, 6 episodes"
+        assert items[0].metadata["expected_at"] == "2026-11-05"
+        assert items[0].metadata["tvdb_id"] == 441315
+
+    async def test_a_lone_episode_with_a_real_title_names_it(self, provider):
+        items = await self._items(provider, [_episode(1, 22, 10, title="The Final")])
+        assert items[0].subtitle == "S22 E10 · The Final"
+
+    @pytest.mark.parametrize("placeholder", ["TBA", "tba", " TBA ", "TBD", "", None, "Episode 4"])
+    async def test_a_placeholder_title_is_never_shown(self, provider, placeholder):
+        items = await self._items(provider, [_episode(1, 13, 4, title=placeholder)])
+        assert items[0].subtitle == "S13 E4"
+
+    async def test_the_date_is_the_soonest_episode_on_a_weekly_show(self, provider):
+        items = await self._items(provider, [
+            _episode(2, 13, 5, air="2026-11-12T23:00:00Z"),
+            _episode(1, 13, 4, air="2026-11-05T23:00:00Z"),
+        ])
+        assert items[0].subtitle == "Season 13, 2 episodes"
+        assert items[0].metadata["expected_at"] == "2026-11-05"
+        assert items[0].metadata["air_date"] == "2026-11-05"
+
+    async def test_episodes_spanning_seasons_are_counted_as_such(self, provider):
+        items = await self._items(provider, [_episode(1, 2, 8), _episode(2, 3, 1)])
+        assert items[0].subtitle == "2 seasons, 2 episodes"
+
+    async def test_each_series_gets_its_own_card(self, provider):
+        items = await self._items(provider, [
+            _episode(1, 2, 1),
+            _episode(2, 13, 4, series_id=6, series_title="Taskmaster (SE)", tvdb=325248),
+        ])
+        assert [i.title for i in items] == ["Black Doves", "Taskmaster (SE)"]
+        assert len({i.id for i in items}) == 2
+
+    async def test_one_file_does_not_make_the_series_arrived(self, provider):
+        items = await self._items(provider, [
+            _episode(1, 13, 4, air="2026-11-05T23:00:00Z", has_file=True),
+            _episode(2, 13, 5, air="2026-11-12T23:00:00Z", title="Real Title"),
+        ])
+        metadata = items[0].metadata
+        assert metadata["status"] == "pending"
+        assert metadata["episodes_to_come"] == 1
+        # Describes what is still coming, not the episode that is already here.
+        assert items[0].subtitle == "S13 E5 · Real Title"
+        assert metadata["expected_at"] == "2026-11-12"
+
+    async def test_every_file_present_is_an_arrival(self, provider):
+        items = await self._items(provider, [
+            _episode(1, 2, 1, has_file=True), _episode(2, 2, 2, has_file=True),
+        ])
+        assert items[0].metadata["status"] == "downloaded"
+        assert items[0].metadata["episodes_to_come"] == 0
+        assert items[0].subtitle == "Season 2, 2 episodes"
+
+    async def test_an_entry_with_no_series_is_dropped_not_shown_as_unknown(self, provider):
+        bare = _episode(1, 2, 1)
+        del bare["series"]
+        assert await self._items(provider, [bare]) == []

@@ -318,3 +318,69 @@ def test_an_unidentifiable_arrival_is_not_celebrated():
     rows = [row("upcoming-movies", [item("a", state="available")])]
     kept = items_of(compose_upcoming(rows, watched=set(), celebrated=set()))
     assert kept[0].metadata.get("arrival") is None
+
+
+# --- a series with episodes still to come -----------------------------------
+
+def _calendar(to_come, *, status="pending", expected="2026-11-05", subtitle="Season 2, 6 episodes"):
+    card = item("sonarr:series:5", tvdb=7, expected=expected)
+    card.subtitle = subtitle
+    card.metadata.update(status=status, air_date=expected, episodes_to_come=to_come)
+    return card
+
+
+def _seerr(state="available"):
+    # Seerr's date is the series' first air date, years ago, and it uses that
+    # as its subtitle too. Status 4, partially available, reads as "available".
+    card = item("jellyseerr:tv:1", tvdb=7, state=state, expected="2021-03-01")
+    card.subtitle = "2021-03-01"
+    card.metadata["status"] = "pending"
+    return card
+
+
+def _both_orders(*cards):
+    return [row("upcoming-episodes", list(cards)), row("upcoming-episodes", list(reversed(cards)))]
+
+
+def test_a_partly_available_series_with_episodes_coming_stays_upcoming():
+    for r in _both_orders(_calendar(6), _seerr()):
+        card = items_of(compose_upcoming([r], set()), "upcoming-episodes")[0]
+        assert "request_state" not in card.metadata
+        assert "arrival" not in card.metadata
+        assert card.metadata["status"] == "pending"
+
+
+def test_the_calendar_speaks_for_the_schedule_in_either_merge_order():
+    for r in _both_orders(_calendar(6), _seerr()):
+        card = items_of(compose_upcoming([r], set()), "upcoming-episodes")[0]
+        assert card.subtitle == "Season 2, 6 episodes"
+        assert card.metadata["expected_at"] == "2026-11-05"
+        assert card.metadata["air_date"] == "2026-11-05"
+
+
+def test_a_series_already_watched_or_celebrated_keeps_its_coming_episodes():
+    # Having seen every aired episode says nothing about next week's.
+    for r in _both_orders(_calendar(6), _seerr()):
+        assert len(items_of(compose_upcoming([r], {"tvdb:7"}), "upcoming-episodes")) == 1
+        assert len(items_of(compose_upcoming([r], set(), {"tvdb:7"}), "upcoming-episodes")) == 1
+
+
+def test_a_series_with_everything_here_is_still_an_arrival():
+    for r in _both_orders(_calendar(0, status="downloaded"), _seerr()):
+        card = items_of(compose_upcoming([r], set()), "upcoming-episodes")[0]
+        assert card.metadata["arrival"] == "celebrate"
+        assert card.metadata["status"] == "downloaded"
+        assert card.subtitle == "Season 2, 6 episodes"
+        assert items_of(compose_upcoming([r], {"tvdb:7"}), "upcoming-episodes") == []
+
+
+def test_an_in_progress_seerr_state_survives_alongside_the_calendar():
+    for r in _both_orders(_calendar(6), _seerr("downloading")):
+        card = items_of(compose_upcoming([r], set()), "upcoming-episodes")[0]
+        assert card.metadata["request_state"] == "downloading"
+
+
+def test_a_seerr_series_with_no_calendar_entry_can_still_arrive():
+    rows = [row("upcoming-episodes", [_seerr()])]
+    card = items_of(compose_upcoming(rows, set()), "upcoming-episodes")[0]
+    assert card.metadata["arrival"] == "celebrate"
