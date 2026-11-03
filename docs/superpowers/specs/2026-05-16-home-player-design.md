@@ -102,10 +102,10 @@ class Provider:
 | `radarr` | `/api/v3/calendar` (30 days) | Upcoming Movies | 15min |
 | `gamesync` | terranse game-sync API | Games | 1min |
 | `waydroid` | D-Bus session + `.desktop` scan | Apps (Android) | 30s |
-| `desktop` | XDG `.desktop` file scan | Apps (native) | 60s |
+| `desktop` | XDG `.desktop` file scan, allowlisted entries only | Apps (PWAs) | 60s |
 | `favorites` | Internal — resolves item IDs from other providers | Favorites / Pinned | on-demand |
 
-The `waydroid` and `desktop` providers merge into a single "Apps" row, sorted by recency/frequency. Android apps are indistinguishable from native ones.
+The `waydroid` and `desktop` providers merge into a single "Apps" row, sorted by recency/frequency. `desktop` shows only the entries named in its `apps` allowlist, and is off unless configured: the row is for PWAs and Android apps, not every `.desktop` entry on the machine.
 
 ### API
 
@@ -138,8 +138,7 @@ providers:
   waydroid:
     enabled: true
   desktop:
-    enabled: true
-    hidden_apps: [org.kde.plasmashell]
+    apps: []  # .desktop file names to show (PWAs, say); none by default
 
 rows:
   order:
@@ -297,7 +296,7 @@ Action chain: Enter → Moonlight launch with Sunshine app ID → terranse GPU m
 
 ## Waydroid Transparent Integration
 
-Android apps appear in the Apps row alongside native desktop apps. No Android homescreen ever.
+Android apps appear in the Apps row, alongside any allowlisted PWAs. No Android homescreen ever.
 
 ### Requirements
 - Waydroid with multi-window mode (`persist.waydroid.multi_windows true`).
@@ -309,7 +308,7 @@ Android apps appear in the Apps row alongside native desktop apps. No Android ho
 1. **Discovery:** Provider scans `.desktop` files with `X-WayDroid-App` category.
 2. **Launching:** `exec: waydroid app launch <package_name>`. Multi-window mode opens it as a normal Wayland window.
 3. **Session lifecycle:** Backend monitors Waydroid session via D-Bus. If session isn't running, Android apps appear dimmed; selecting one auto-starts the session first.
-4. **Unified presentation:** Android and native apps merge in one "Apps" row, sorted by frequency. The QML has no idea which is which.
+4. **Unified presentation:** Android apps and allowlisted PWAs merge in one "Apps" row, sorted by frequency. The QML has no idea which is which.
 
 ### Not in v1
 - No Android app internal state integration (e.g., Netflix "continue watching" via accessibility APIs) — future aspiration.
