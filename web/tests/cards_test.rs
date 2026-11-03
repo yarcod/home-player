@@ -487,3 +487,69 @@ fn only_the_collapse_ends_the_send_off() {
     assert!(!ends_the_send_off("arrival-halo"));
     assert!(!ends_the_send_off(""));
 }
+
+// ── art that won't load ──────────────────────────────────────────────────────
+
+fn mount_card(style: CardStyle, item: Item, base: &str) -> web_sys::HtmlElement {
+    let container = mount_container();
+    let base = base.to_string();
+    mount_to(container.clone(), move || {
+        let focused = Signal::derive(|| false);
+        let on_click = Callback::new(|_| ());
+        let on_hover = Callback::new(|_| ());
+        match style {
+            CardStyle::Landscape => view! { <LandscapeCard item base focused on_click on_hover /> }.into_view(),
+            CardStyle::LandscapeInset => view! { <LandscapeInsetCard item base focused on_click on_hover /> }.into_view(),
+            CardStyle::Poster => view! { <PosterCard item base focused on_click on_hover /> }.into_view(),
+        }
+    });
+    container
+}
+
+fn assert_title_tile(container: &web_sys::HtmlElement) {
+    assert!(
+        container.query_selector("img").unwrap().is_none(),
+        "an image that can't load must leave the page, or it paints a broken-image icon"
+    );
+    assert!(container.query_selector("[data-testid=card-art-tile]").unwrap().is_some());
+    let title = container.query_selector(".card-title").unwrap().unwrap();
+    assert_eq!(title.text_content().unwrap(), "T");
+}
+
+#[wasm_bindgen_test]
+fn every_card_style_falls_back_to_a_title_tile() {
+    for style in [CardStyle::Landscape, CardStyle::LandscapeInset, CardStyle::Poster] {
+        let container = mount_card(style, item(), "http://b");
+        assert!(
+            container.query_selector("[data-testid=card-art-tile]").unwrap().is_none(),
+            "no tile while the art may still load"
+        );
+        let img = container.query_selector("img.card-art").unwrap().unwrap();
+        img.dispatch_event(&web_sys::Event::new("error").unwrap()).unwrap();
+        assert_title_tile(&container);
+        remove_container(&container);
+    }
+}
+
+/// The browse grid is made of PosterCards, so this is its failure too.
+#[wasm_bindgen_test]
+async fn an_image_the_backend_cannot_serve_becomes_a_title_tile() {
+    // Nothing listens here: a real load failure rather than a synthetic event.
+    let container = mount_card(CardStyle::Poster, item(), "http://127.0.0.1:1");
+    for _ in 0..50 {
+        if container.query_selector("img").unwrap().is_none() {
+            break;
+        }
+        gloo_timers::future::TimeoutFuture::new(100).await;
+    }
+    assert_title_tile(&container);
+    remove_container(&container);
+}
+
+#[wasm_bindgen_test]
+fn a_card_with_no_art_at_all_looks_the_same() {
+    let bare = Item { image_url: None, poster_url: None, ..item() };
+    let container = mount_card(CardStyle::Poster, bare, "http://b");
+    assert_title_tile(&container);
+    remove_container(&container);
+}

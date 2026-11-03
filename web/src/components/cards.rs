@@ -121,6 +121,18 @@ fn badge_text(item: &Item) -> Option<String> {
         .map(str::to_string)
 }
 
+/// A card's art, or a plain tile where there is none to show. The card's title
+/// sits on top either way, so a game whose art can't be reached still reads as
+/// that game, and an image that failed is gone rather than a broken-image icon.
+#[component]
+fn CardArt(src: Option<String>) -> impl IntoView {
+    let failed = create_rw_signal(false);
+    move || match src.clone().filter(|_| !failed.get()) {
+        Some(s) => view! { <img class="card-art" src=s on:error=move |_| failed.set(true) /> }.into_view(),
+        None => view! { <div class="card-art card-art-tile" data-testid="card-art-tile"></div> }.into_view(),
+    }
+}
+
 #[component]
 pub fn LandscapeCard(
     item: Item,
@@ -139,7 +151,7 @@ pub fn LandscapeCard(
                  on_hover.call(())
              }
              on:click=move |_| on_click.call(())>
-            {src.map(|s| view! { <img class="card-art" src=s /> })}
+            <CardArt src />
             {badge.map(|b| view! { <span class="badge">{b}</span> })}
             <div class="card-caption">
                 <span class="card-title">{item.title.clone()}</span>
@@ -168,7 +180,7 @@ pub fn LandscapeInsetCard(
                  on_hover.call(())
              }
              on:click=move |_| on_click.call(())>
-            {src.map(|s| view! { <img class="card-art" src=s /> })}
+            <CardArt src />
             {install}
             {progress.map(|p| {
                 let pct = format!("{}%", (p * 100.0).round());
@@ -244,7 +256,7 @@ pub fn PosterCard(
                  on_hover.call(())
              }
              on:click=move |_| on_click.call(())>
-            {src.map(|s| view! { <img class="card-art" src=s /> })}
+            <CardArt src />
             {badge.map(|b| view! { <span class="badge">{b}</span> })}
             {install}
             <span class="card-title poster-title">{item.title.clone()}</span>
