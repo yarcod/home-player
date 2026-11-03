@@ -15,6 +15,16 @@ logger = logging.getLogger(__name__)
 # reports "TBA" verbatim, and a bare "Episode 4" only repeats the numbering.
 _PLACEHOLDER_TITLE = re.compile(r"(tba|tbd|to be announced|episode\s*\d+)?", re.IGNORECASE)
 
+# A series joins the row when something of it is this close...
+_SHOW_WITHIN_DAYS = 14
+# ...but its card counts further ahead, or a weekly show would claim to have
+# only the two episodes that happen to fall inside the row's window.
+_COUNT_WITHIN_DAYS = 90
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
 
 def _air_date(episode: dict) -> str:
     return (episode.get("airDateUtc") or "")[:10]
@@ -118,9 +128,10 @@ class SonarrProvider(Provider):
         await self._client.aclose()
 
     async def poll(self) -> list[Row]:
-        now = datetime.now(timezone.utc)
+        now = _now()
         start = now.strftime("%Y-%m-%d")
-        end = (now + timedelta(days=14)).strftime("%Y-%m-%d")
+        end = (now + timedelta(days=_COUNT_WITHIN_DAYS)).strftime("%Y-%m-%d")
+        show_until = (now + timedelta(days=_SHOW_WITHIN_DAYS)).strftime("%Y-%m-%d")
         # The series is opt-in here, and carries the title, art and ids.
         data = await self._get("/api/v3/calendar", start=start, end=end, includeSeries="true")
 
@@ -133,7 +144,11 @@ class SonarrProvider(Provider):
                 continue
             by_series.setdefault(series_id, []).append(episode)
 
-        items = [_series_item(series_id, episodes) for series_id, episodes in by_series.items()]
+        items = [
+            _series_item(series_id, episodes)
+            for series_id, episodes in by_series.items()
+            if any(_air_date(episode) <= show_until for episode in episodes)
+        ]
 
         if not items:
             return []

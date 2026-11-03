@@ -1,5 +1,7 @@
 from unittest.mock import AsyncMock, patch
 
+from datetime import datetime, timezone
+
 import httpx
 import pytest
 
@@ -131,6 +133,15 @@ def _episode(ep_id, season, number, *, title="TBA", air="2026-11-05T09:00:00Z", 
     }
 
 
+@pytest.fixture(autouse=True)
+def _fixed_clock(monkeypatch):
+    """The row's window is relative to today; the fixtures' air dates are not."""
+    monkeypatch.setattr(
+        "home_player.providers.sonarr._now",
+        lambda: datetime(2026, 11, 3, tzinfo=timezone.utc),
+    )
+
+
 class TestSonarrCalendarRequest:
     async def test_asks_for_the_series_alongside_each_episode(self):
         """Without it the calendar has no title, art or ids to show."""
@@ -151,6 +162,35 @@ class TestSonarrCalendarRequest:
         assert seen[0].url.path == "/api/v3/calendar"
         assert seen[0].url.params["includeSeries"] == "true"
         assert rows[0].items[0].title == "Black Doves"
+
+
+class TestSonarrWindow:
+    """Near episodes decide who is shown; the whole season decides what it says."""
+
+    @pytest.fixture
+    async def provider(self):
+        p = SonarrProvider()
+        await p.setup({"url": "http://sonarr:8989", "api_token": "test"})
+        return p
+
+    async def _items(self, provider, payload):
+        with patch.object(provider, "_get", new_callable=AsyncMock, return_value=payload):
+            rows = await provider.poll()
+        return rows[0].items if rows else []
+
+    async def test_counts_episodes_beyond_the_rows_window(self, provider):
+        weekly = [
+            _episode(n, 3, n, air=f"2026-11-{day}T08:00:00Z")
+            for n, day in enumerate((11, 11, 18, 25), start=1)
+        ]
+        items = await self._items(provider, weekly)
+        assert items[0].subtitle == "Season 3, 4 episodes"
+        assert items[0].metadata["expected_at"] == "2026-11-11"
+
+    async def test_a_series_with_nothing_near_stays_off_the_row(self, provider):
+        assert await self._items(
+            provider, [_episode(1, 3, 1, air="2026-12-20T08:00:00Z")]
+        ) == []
 
 
 class TestSonarrSeriesCards:
