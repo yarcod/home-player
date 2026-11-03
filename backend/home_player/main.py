@@ -27,6 +27,7 @@ from home_player.icons import MEDIA_TYPES, find_icon
 from home_player.identity import read_caller_identity
 from home_player.installs import InstallRelay
 from home_player.launch import LaunchManager
+from home_player.letters import letter_starts, sort_key
 from home_player.models import ActionType
 from home_player.resolve import resolve_item, resolve_rows
 from home_player.sunshine import PinRejected, SunshineHost, SunshinePairer, generate_pin
@@ -595,17 +596,23 @@ def create_app(
             items = [i for i in items if needle in i.title.casefold()]
 
         # Sorted before slicing so paging is stable across requests.
-        items.sort(key=lambda i: i.title.casefold())
+        items.sort(key=lambda i: sort_key(i.title))
         total = len(items)
+        # Of the whole filtered list, not this page: the rail has to offer
+        # letters whose titles haven't been loaded yet.
+        letters = letter_starts([i.title for i in items])
 
         caps = parse_client_capabilities(x_client_capabilities)
         page = [resolve_item(i, caps) for i in items[offset:offset + limit]]
-        return {
+        body = {
             "total": total,
             "items": [
                 i.model_dump(exclude={"actions"}) for i in page if i is not None
             ],
         }
+        if letters:
+            body["letters"] = letters
+        return body
 
     @app.post("/upcoming/celebrated", status_code=204)
     async def mark_celebrated(body: CelebratedBody) -> None:
