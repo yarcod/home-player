@@ -123,3 +123,15 @@ fn directional_and_info_input_is_always_swallowed() {
         );
     }
 }
+
+#[wasm_bindgen_test]
+fn home_cancels_regardless_of_phase() {
+    // Going home abandons the launch, exactly as Back does.
+    for phase in ["allocating", "pending_confirmation", "starting_stream", "failed"] {
+        assert_eq!(
+            launch_input_action(phase, Direction::Home),
+            LaunchInputAction::Cancel,
+            "phase={phase}"
+        );
+    }
+}

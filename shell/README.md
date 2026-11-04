@@ -25,6 +25,26 @@ systemctl --user enable --now home-player-shell.service
 
 The TV host advertises the full set: `play_video`, `exec`, `dbus`, `moonlight`.
 
+## Remote buttons
+
+An air mouse remote (2.4 GHz dongle, seen as a USB keyboard + mouse) needs no
+setup: while the kiosk has focus its keys reach the web UI directly.
+
+| Button | Sends | Does |
+| --- | --- | --- |
+| D-pad | arrow keys | move focus |
+| OK | Enter (or left click) | select |
+| Back | AC Back, or a right click | back one layer |
+| Home | AC Home | straight to the homescreen |
+| Menu (≡) | Menu key | details for the focused item |
+| Play/pause | media key | play/pause in the player |
+| Volume, power | — | left to the OS |
+
+Home is also read straight from evdev, so it brings the kiosk back after
+**Desktop** has minimised it. That needs read access to `/dev/input/event*`
+(the `input` group), as the gamepad reader already does. Gamepad Guide and CEC
+Root Menu are Home too.
+
 ## CEC support
 
 Build with `--features cec` (requires libcec dev headers) to enable HDMI-CEC

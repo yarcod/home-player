@@ -703,6 +703,11 @@ pub fn App() -> impl IntoView {
         let base_for_input = base.clone();
         let idle_for_input = idle.clone();
         let active_launch_for_input = active_launch.clone();
+        // Every layer shut and the Home section at its start, from anywhere.
+        let go_home = move || {
+            playing.set(None);
+            choose_section(Section::Home);
+        };
         input::register_input(move |dir| {
             // A key press should always bring the focused card to you; only a
             // hover is position-sensitive (see scroll::should_scroll_for_focus).
@@ -730,7 +735,10 @@ pub fn App() -> impl IntoView {
                 match launch_input_action(&session.phase, dir) {
                     LaunchInputAction::Confirm => confirm_launch(&base_for_input, launch),
                     LaunchInputAction::Cancel => {
-                        cancel_launch(&base_for_input, launch, active_launch_for_input.clone())
+                        cancel_launch(&base_for_input, launch, active_launch_for_input.clone());
+                        if matches!(dir, Direction::Home) {
+                            go_home();
+                        }
                     }
                     LaunchInputAction::Swallow => {}
                 }
@@ -746,6 +754,11 @@ pub fn App() -> impl IntoView {
                 if playing.get_untracked().is_some() {
                     play_pause.update(|n| *n = n.wrapping_add(1));
                 }
+                return;
+            }
+
+            if matches!(dir, Direction::Home) {
+                go_home();
                 return;
             }
 

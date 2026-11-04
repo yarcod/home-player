@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use bridge::Bridge;
 use commands::AppState;
+use home_player_shell_core::input::Dir;
 use input::{forward::js_call, InputEvent, InputSink};
 use ipid::IpidTransport;
 
@@ -24,6 +25,12 @@ impl InputSink for WebviewSink {
             return;
         }
         if let Some(window) = self.app.get_webview_window("main") {
+            // Home is also the way back after "Desktop" minimised the kiosk.
+            if event.dir == Dir::Home {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
             let _ = window.eval(&js_call(event));
         }
     }
@@ -90,6 +97,9 @@ pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>) {
             // evdev (gamepad) is Linux-only; Android uses its own input stack.
             #[cfg(target_os = "linux")]
             input::gamepad::spawn_gamepad_reader(sink.clone());
+            // A remote's Home key, which must work while the kiosk is minimised.
+            #[cfg(target_os = "linux")]
+            input::remote::spawn_remote_reader(sink.clone());
             input::cec::spawn_cec_reader(sink);
 
             Ok(())

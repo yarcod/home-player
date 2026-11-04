@@ -1,4 +1,4 @@
-use home_player_web::input::{key_to_direction, parse_input_event};
+use home_player_web::input::{key_to_direction, mouse_button_to_direction, parse_input_event};
 use home_player_web::nav::{move_focus, Direction, Focus, Grid};
 use wasm_bindgen::JsValue;
 use wasm_bindgen_test::*;
@@ -75,4 +75,62 @@ fn shell_can_forward_play_pause_over_the_input_channel() {
     // The shell speaks the same vocabulary, so a remote's transport key can
     // arrive the same way its d-pad does.
     assert_eq!(Direction::from_str("play_pause"), Some(Direction::PlayPause));
+}
+
+// --- air mouse remote ---------------------------------------------------------
+
+#[wasm_bindgen_test]
+fn remote_back_key_is_back() {
+    // AC Back, under its current and its older WebKit name.
+    assert_eq!(key_to_direction("BrowserBack"), Some(Direction::Back));
+    assert_eq!(key_to_direction("GoBack"), Some(Direction::Back));
+}
+
+#[wasm_bindgen_test]
+fn remote_home_key_is_home() {
+    assert_eq!(key_to_direction("BrowserHome"), Some(Direction::Home));
+    assert_eq!(key_to_direction("GoHome"), Some(Direction::Home));
+}
+
+#[wasm_bindgen_test]
+fn keyboard_home_key_is_not_the_homescreen() {
+    // "Home" is the keyboard's start-of-line key, not the remote's house key.
+    assert_eq!(key_to_direction("Home"), None);
+}
+
+#[wasm_bindgen_test]
+fn remote_menu_key_is_info() {
+    assert_eq!(key_to_direction("ContextMenu"), Some(Direction::Info));
+}
+
+#[wasm_bindgen_test]
+fn separate_play_and_pause_keys_toggle() {
+    assert_eq!(key_to_direction("MediaPlay"), Some(Direction::PlayPause));
+    assert_eq!(key_to_direction("MediaPause"), Some(Direction::PlayPause));
+}
+
+#[wasm_bindgen_test]
+fn right_click_is_back() {
+    // An air mouse's Back key is usually the right mouse button.
+    assert_eq!(mouse_button_to_direction(2), Some(Direction::Back));
+}
+
+#[wasm_bindgen_test]
+fn left_and_middle_click_are_left_to_the_pointer() {
+    assert_eq!(mouse_button_to_direction(0), None);
+    assert_eq!(mouse_button_to_direction(1), None);
+    // The side Back button goes through session history instead.
+    assert_eq!(mouse_button_to_direction(3), None);
+}
+
+#[wasm_bindgen_test]
+fn shell_can_forward_home() {
+    assert_eq!(Direction::from_str("home"), Some(Direction::Home));
+}
+
+#[wasm_bindgen_test]
+fn home_never_moves_focus() {
+    let grid = Grid::new(vec![3, 3]);
+    let f = Focus { row: 1, col: 2, on_hero: false };
+    assert_eq!(move_focus(&grid, f, Direction::Home), f);
 }
