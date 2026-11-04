@@ -5,7 +5,7 @@
   home-player-web,
   lib,
   libsoup_3,
-  moonlight-qt,
+  home-player-moonlight,
   openssl,
   pkg-config,
   rustPlatform,
@@ -121,7 +121,10 @@ rustPlatform.buildRustPackage {
       --set-default GDK_BACKEND "wayland,x11"
       --set-default WEBKIT_DISABLE_COMPOSITING_MODE "1"
       --prefix GIO_EXTRA_MODULES : "${glib-networking}/lib/gio/modules"
-      --prefix PATH : "${lib.makeBinPath [ moonlight-qt ]}"
+      # The shell runs `moonlight` from PATH (falling back to the Flatpak), so
+      # this is what decides which Moonlight streams, and with which
+      # preferences. Swap it with .override { home-player-moonlight = …; }.
+      --prefix PATH : "${lib.makeBinPath [ home-player-moonlight ]}"
     )
   '';
 

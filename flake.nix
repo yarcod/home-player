@@ -22,6 +22,7 @@
       overlays.default = final: _prev: {
         home-player-backend = final.callPackage ./nix/backend.nix { };
         home-player-web = final.callPackage ./nix/web.nix { };
+        home-player-moonlight = final.callPackage ./nix/moonlight.nix { };
         home-player-shell = final.callPackage ./nix/shell.nix { };
       };
 
@@ -29,6 +30,7 @@
         backend = pkgs.home-player-backend;
         web = pkgs.home-player-web;
         shell = pkgs.home-player-shell;
+        moonlight = pkgs.home-player-moonlight;
         default = pkgs.home-player-backend;
       });
 
