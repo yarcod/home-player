@@ -14,13 +14,12 @@ mod tests {
     }
 
     #[test]
-    fn exposes_exactly_the_three_methods() {
-        assert!(BRIDGE_JS.contains("capabilities"));
-        assert!(BRIDGE_JS.contains("launch"));
-        assert!(BRIDGE_JS.contains("showDesktop"));
-        // The bridge object defines exactly three `name: function` entries
-        // (capabilities, launch, showDesktop) — no fourth method hangs off it.
-        assert_eq!(BRIDGE_JS.matches(": function").count(), 3);
+    fn exposes_exactly_the_six_methods() {
+        for name in ["capabilities", "launch", "showDesktop", "hideOverlay", "goHome", "power"] {
+            assert!(BRIDGE_JS.contains(&format!("{name}: function")), "{name}");
+        }
+        // No other method hangs off it.
+        assert_eq!(BRIDGE_JS.matches(": function").count(), 6);
     }
 
     #[test]
@@ -36,7 +35,10 @@ mod tests {
     fn delegates_to_the_named_tauri_commands() {
         assert!(BRIDGE_JS.contains("bridge_launch"));
         assert!(BRIDGE_JS.contains("bridge_show_desktop"));
-        // Those two are the ONLY invoke targets in the script.
-        assert_eq!(BRIDGE_JS.matches("getInvoke()(").count(), 2);
+        assert!(BRIDGE_JS.contains("bridge_hide_overlay"));
+        assert!(BRIDGE_JS.contains("bridge_go_home"));
+        assert!(BRIDGE_JS.contains("bridge_power"));
+        // Those are the ONLY invoke targets in the script.
+        assert_eq!(BRIDGE_JS.matches("getInvoke()(").count(), 5);
     }
 }

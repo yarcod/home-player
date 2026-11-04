@@ -45,7 +45,7 @@ trunk build --release   # outputs dist/, consumed by ../shell (Tauri)
 - `live.rs` — WebSocket `/ws` refetch signal + polling fallback.
 - `player.rs` — HLS-vs-direct decision + hls.js attach (degrades gracefully if the hls.js global is absent).
 - `dispatch.rs` — routes a resolved action: `url`→play, `details`→overlay, `exec`/`dbus`/`moonlight`→bridge launch.
-- `input.rs` — registers `window.__HOMEPLAYER_INPUT__` + a keyboard fallback.
+- `input.rs` — registers `window.__HOMEPLAYER_INPUT__` + keyboard and mouse-button fallbacks (an air mouse remote's Back, Home and Menu keys, and right-click as Back).
 - `components/` — `Card` (landscape/landscape-inset/poster), `ContentRow`, `HeroBanner`, `DetailOverlay`, `PlayerView`.
 - `lib.rs` — the `App` shell wiring rows, hero, focus, input, dispatch, overlays, player, and live updates.
 

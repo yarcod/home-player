@@ -9,6 +9,8 @@ pub enum Dir {
     Select,
     Back,
     Info,
+    /// Straight to the homescreen, from anywhere.
+    Home,
 }
 
 impl Dir {
@@ -21,6 +23,7 @@ impl Dir {
             Dir::Select => "select",
             Dir::Back => "back",
             Dir::Info => "info",
+            Dir::Home => "home",
         }
     }
 }
@@ -63,6 +66,7 @@ impl InputEvent {
 pub const BTN_SOUTH: u16 = 0x130; // A / cross -> select
 pub const BTN_EAST: u16 = 0x131; // B / circle -> back
 pub const BTN_NORTH: u16 = 0x133; // Y / triangle -> info (open detail overlay)
+pub const BTN_MODE: u16 = 0x13c; // Guide / PS / Home -> home
 pub const KEY_UP: u16 = 103;
 pub const KEY_DOWN: u16 = 108;
 pub const KEY_LEFT: u16 = 105;
@@ -90,6 +94,7 @@ pub fn map_gamepad(code: u16, dpad_x: i32, dpad_y: i32) -> Option<Dir> {
         BTN_SOUTH | KEY_ENTER => Some(Dir::Select),
         BTN_EAST | KEY_ESC => Some(Dir::Back),
         BTN_NORTH => Some(Dir::Info),
+        BTN_MODE => Some(Dir::Home),
         KEY_UP => Some(Dir::Up),
         KEY_DOWN => Some(Dir::Down),
         KEY_LEFT => Some(Dir::Left),
@@ -106,6 +111,7 @@ pub const CEC_RIGHT: u8 = 0x04;
 pub const CEC_SELECT: u8 = 0x00;
 pub const CEC_EXIT: u8 = 0x0D;
 pub const CEC_DISPLAY_INFORMATION: u8 = 0x35; // -> info (open detail overlay)
+pub const CEC_ROOT_MENU: u8 = 0x09; // a TV remote's Home / Menu -> home
 
 /// Map a libcec user-control keycode to a Dir.
 pub fn map_cec(keycode: u8) -> Option<Dir> {
@@ -117,6 +123,57 @@ pub fn map_cec(keycode: u8) -> Option<Dir> {
         CEC_SELECT => Some(Dir::Select),
         CEC_EXIT => Some(Dir::Back),
         CEC_DISPLAY_INFORMATION => Some(Dir::Info),
+        CEC_ROOT_MENU => Some(Dir::Home),
+        _ => None,
+    }
+}
+
+// --- remote keys (linux/input-event-codes.h) ---
+pub const KEY_MUTE: u16 = 113;
+pub const KEY_VOLUMEDOWN: u16 = 114;
+pub const KEY_VOLUMEUP: u16 = 115;
+pub const KEY_POWER: u16 = 116;
+/// The keyboard Menu key, which is what the remote's ≡ key sends.
+pub const KEY_COMPOSE: u16 = 127;
+pub const KEY_MENU: u16 = 139;
+/// AC Home, the house key on an air mouse / TV-box remote.
+pub const KEY_HOMEPAGE: u16 = 172;
+
+/// The keys of a keyboard-like remote the shell reads straight from evdev.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteKey {
+    /// Back to the homescreen, bringing the kiosk forward if it was not.
+    Home,
+    /// The power menu.
+    Power,
+    /// The game overlay, when something other than the kiosk is in front.
+    Menu,
+    /// The receiver's volume, over the network.
+    VolumeUp,
+    VolumeDown,
+    Mute,
+}
+
+impl RemoteKey {
+    /// Whether holding the key down should keep acting. Only volume does:
+    /// opening a menu repeatedly, or going home repeatedly, is never wanted.
+    pub fn repeats(self) -> bool {
+        matches!(self, RemoteKey::VolumeUp | RemoteKey::VolumeDown)
+    }
+}
+
+/// Only these keys: everything else such a remote sends reaches the web UI
+/// as ordinary key and mouse events while the kiosk has focus, and reading it
+/// here too would deliver it twice. These are the ones that must work while
+/// the kiosk is not in front, or that must not reach the desktop at all.
+pub fn map_remote_key(code: u16) -> Option<RemoteKey> {
+    match code {
+        KEY_HOMEPAGE => Some(RemoteKey::Home),
+        KEY_POWER => Some(RemoteKey::Power),
+        KEY_COMPOSE | KEY_MENU => Some(RemoteKey::Menu),
+        KEY_VOLUMEUP => Some(RemoteKey::VolumeUp),
+        KEY_VOLUMEDOWN => Some(RemoteKey::VolumeDown),
+        KEY_MUTE => Some(RemoteKey::Mute),
         _ => None,
     }
 }
@@ -134,6 +191,7 @@ mod tests {
         assert_eq!(Dir::Select.as_str(), "select");
         assert_eq!(Dir::Back.as_str(), "back");
         assert_eq!(Dir::Info.as_str(), "info");
+        assert_eq!(Dir::Home.as_str(), "home");
     }
 
     #[test]
@@ -193,5 +251,44 @@ mod tests {
     #[test]
     fn cec_unknown_code_is_none() {
         assert_eq!(map_cec(0xFF), None);
+    }
+
+    #[test]
+    fn gamepad_guide_button_is_home() {
+        assert_eq!(map_gamepad(BTN_MODE, 0, 0), Some(Dir::Home));
+    }
+
+    #[test]
+    fn cec_root_menu_is_home() {
+        assert_eq!(map_cec(CEC_ROOT_MENU), Some(Dir::Home));
+    }
+
+    #[test]
+    fn remote_keys() {
+        assert_eq!(map_remote_key(KEY_HOMEPAGE), Some(RemoteKey::Home));
+        assert_eq!(map_remote_key(KEY_POWER), Some(RemoteKey::Power));
+        assert_eq!(map_remote_key(KEY_COMPOSE), Some(RemoteKey::Menu));
+        assert_eq!(map_remote_key(KEY_MENU), Some(RemoteKey::Menu));
+        assert_eq!(map_remote_key(KEY_VOLUMEUP), Some(RemoteKey::VolumeUp));
+        assert_eq!(map_remote_key(KEY_VOLUMEDOWN), Some(RemoteKey::VolumeDown));
+        assert_eq!(map_remote_key(KEY_MUTE), Some(RemoteKey::Mute));
+    }
+
+    #[test]
+    fn only_volume_repeats() {
+        assert!(RemoteKey::VolumeUp.repeats());
+        assert!(RemoteKey::VolumeDown.repeats());
+        assert!(!RemoteKey::Mute.repeats());
+        assert!(!RemoteKey::Power.repeats());
+        assert!(!RemoteKey::Menu.repeats());
+        assert!(!RemoteKey::Home.repeats());
+    }
+
+    #[test]
+    fn remote_reader_leaves_other_keys_to_the_webview() {
+        // Read past the webview, these would arrive twice while it has focus.
+        assert_eq!(map_remote_key(KEY_UP), None);
+        assert_eq!(map_remote_key(KEY_ENTER), None);
+        assert_eq!(map_remote_key(KEY_ESC), None);
     }
 }

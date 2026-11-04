@@ -86,6 +86,42 @@ pub fn step(scope: &str, dir: Direction) {
     }
 }
 
+/// Where to go from `at` in a grid of `count` controls laid out `columns` wide.
+/// None at an edge, so the caller can hand the press on — Left off the first
+/// column opens the rail.
+pub fn grid_index(at: usize, count: usize, columns: usize, dir: Direction) -> Option<usize> {
+    let columns = columns.max(1);
+    match dir {
+        Direction::Left if at % columns > 0 => Some(at - 1),
+        Direction::Right if at % columns < columns - 1 && at + 1 < count => Some(at + 1),
+        Direction::Up if at >= columns => Some(at - columns),
+        // Down from a row above a short last row lands on that row's last tile.
+        Direction::Down if at / columns < (count.saturating_sub(1)) / columns => {
+            Some((at + columns).min(count - 1))
+        }
+        _ => None,
+    }
+}
+
+/// Move focus within a grid of controls. False when the press went off an
+/// edge, or focus was not in `scope` (it is then put on the first control).
+pub fn step_grid(scope: &str, columns: usize, dir: Direction) -> bool {
+    let items = controls(scope);
+    let Some(at) = active_index(&items) else {
+        if let Some(first) = items.first() {
+            focus(first);
+        }
+        return false;
+    };
+    match grid_index(at, items.len(), columns, dir) {
+        Some(next) => {
+            focus(&items[next]);
+            true
+        }
+        None => false,
+    }
+}
+
 /// Focus the control in `scope` matching `selector`, or its first if none does.
 /// For arriving somewhere meaningful rather than always at the top.
 pub fn enter_at(scope: &str, selector: &str) {

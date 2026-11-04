@@ -1,4 +1,4 @@
-use home_player_web::input::{key_to_direction, parse_input_event};
+use home_player_web::input::{key_to_direction, mouse_button_to_direction, parse_input_event};
 use home_player_web::nav::{move_focus, Direction, Focus, Grid};
 use wasm_bindgen::JsValue;
 use wasm_bindgen_test::*;
@@ -34,6 +34,7 @@ fn maps_keyboard_keys() {
     assert_eq!(key_to_direction("Enter"), Some(Direction::Select));
     assert_eq!(key_to_direction("Escape"), Some(Direction::Back));
     assert_eq!(key_to_direction("Backspace"), Some(Direction::Back));
+    assert_eq!(key_to_direction("Delete"), Some(Direction::Back));
     assert_eq!(key_to_direction("i"), Some(Direction::Info));
     assert_eq!(key_to_direction("I"), Some(Direction::Info));
     assert_eq!(key_to_direction("a"), None);
@@ -75,4 +76,64 @@ fn shell_can_forward_play_pause_over_the_input_channel() {
     // The shell speaks the same vocabulary, so a remote's transport key can
     // arrive the same way its d-pad does.
     assert_eq!(Direction::from_str("play_pause"), Some(Direction::PlayPause));
+}
+
+// --- air mouse remote ---------------------------------------------------------
+
+#[wasm_bindgen_test]
+fn remote_shared_back_home_key_is_home() {
+    // The remote has one key marked both; whichever AC code it sends, under
+    // current and older WebKit names, it is Home.
+    for key in ["BrowserBack", "GoBack", "BrowserHome", "GoHome"] {
+        assert_eq!(key_to_direction(key), Some(Direction::Home), "{key}");
+    }
+}
+
+#[wasm_bindgen_test]
+fn remote_del_key_is_back() {
+    assert_eq!(key_to_direction("Delete"), Some(Direction::Back));
+}
+
+#[wasm_bindgen_test]
+fn keyboard_home_key_is_not_the_homescreen() {
+    // "Home" is the keyboard's start-of-line key, not the remote's house key.
+    assert_eq!(key_to_direction("Home"), None);
+}
+
+#[wasm_bindgen_test]
+fn remote_menu_key_is_menu() {
+    assert_eq!(key_to_direction("ContextMenu"), Some(Direction::Menu));
+    assert_eq!(Direction::from_str("menu"), Some(Direction::Menu));
+}
+
+#[wasm_bindgen_test]
+fn separate_play_and_pause_keys_toggle() {
+    assert_eq!(key_to_direction("MediaPlay"), Some(Direction::PlayPause));
+    assert_eq!(key_to_direction("MediaPause"), Some(Direction::PlayPause));
+}
+
+#[wasm_bindgen_test]
+fn right_click_is_home() {
+    // The air mouse's shared Back/Home key arrives as the right mouse button.
+    assert_eq!(mouse_button_to_direction(2), Some(Direction::Home));
+}
+
+#[wasm_bindgen_test]
+fn left_and_middle_click_are_left_to_the_pointer() {
+    assert_eq!(mouse_button_to_direction(0), None);
+    assert_eq!(mouse_button_to_direction(1), None);
+    // The side Back button goes through session history instead.
+    assert_eq!(mouse_button_to_direction(3), None);
+}
+
+#[wasm_bindgen_test]
+fn shell_can_forward_home() {
+    assert_eq!(Direction::from_str("home"), Some(Direction::Home));
+}
+
+#[wasm_bindgen_test]
+fn home_never_moves_focus() {
+    let grid = Grid::new(vec![3, 3]);
+    let f = Focus { row: 1, col: 2, on_hero: false };
+    assert_eq!(move_focus(&grid, f, Direction::Home), f);
 }

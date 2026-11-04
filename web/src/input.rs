@@ -1,7 +1,7 @@
 use crate::nav::Direction;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use web_sys::KeyboardEvent;
+use web_sys::{KeyboardEvent, MouseEvent};
 
 /// Parse a `{dir, source}` event object from window.__HOMEPLAYER_INPUT__.
 pub fn parse_input_event(evt: &JsValue) -> Option<Direction> {
@@ -10,6 +10,16 @@ pub fn parse_input_event(evt: &JsValue) -> Option<Direction> {
 }
 
 /// Map a browser keyboard key to a direction.
+///
+/// Besides a keyboard, this is how a 2.4 GHz air mouse remote reaches the UI:
+/// its dongle is a USB keyboard + mouse, and its keys arrive as the HID
+/// consumer-page codes a TV box expects. Those are named in the browser the
+/// way they are below (the `Go*` spellings are older WebKit's).
+///
+/// The remote this is laid out for (a G60S-style air mouse) has one key marked
+/// both Back and Home, and a DEL key. The shared key is Home — the one place
+/// you always want to reach — so DEL, as the next most backwards-looking key,
+/// is Back.
 pub fn key_to_direction(key: &str) -> Option<Direction> {
     match key {
         "ArrowUp" => Some(Direction::Up),
@@ -17,17 +27,43 @@ pub fn key_to_direction(key: &str) -> Option<Direction> {
         "ArrowLeft" => Some(Direction::Left),
         "ArrowRight" => Some(Direction::Right),
         "Enter" => Some(Direction::Select),
-        "Escape" | "Backspace" => Some(Direction::Back),
+        // DEL on the remote; Escape and Backspace on a keyboard.
+        "Escape" | "Backspace" | "Delete" => Some(Direction::Back),
+        // The remote's shared Back/Home key, under whichever of AC Back and
+        // AC Home it sends. The keyboard's Home key stays out of it: it means
+        // "start of line", not "homescreen".
+        "BrowserBack" | "GoBack" | "BrowserHome" | "GoHome" => Some(Direction::Home),
+        // The remote's ≡ key is the keyboard Menu key.
+        "ContextMenu" => Some(Direction::Menu),
         "i" | "I" => Some(Direction::Info),
         // Space is the near-universal play/pause; k matches every video site
-        // people already have muscle memory for, and MediaPlayPause is what a
-        // remote or headset transport key sends.
-        " " | "Spacebar" | "k" | "K" | "MediaPlayPause" => Some(Direction::PlayPause),
+        // people already have muscle memory for, and the Media* keys are what
+        // a remote or headset transport key sends — some send play and pause
+        // separately, which toggling handles the same.
+        " " | "Spacebar" | "k" | "K" | "MediaPlayPause" | "MediaPlay" | "MediaPause" => {
+            Some(Direction::PlayPause)
+        }
         _ => None,
     }
 }
 
-/// Install the input surface: the global the shell calls, plus a keyboard fallback.
+/// Map a mouse button (`MouseEvent.button`) that means something other than
+/// pointing to a direction.
+///
+/// The air mouse sends its shared Back/Home key as the right mouse button, so
+/// right-click is Home here. It only applies while the homescreen is in front:
+/// over a game it stays a right click. Left (0) is the pointer's own click, and
+/// the side Back button (3) already goes through session history, which
+/// `history.rs` turns into Back.
+pub fn mouse_button_to_direction(button: i16) -> Option<Direction> {
+    match button {
+        2 => Some(Direction::Home),
+        _ => None,
+    }
+}
+
+/// Install the input surface: the global the shell calls, plus keyboard and
+/// mouse-button fallbacks.
 pub fn register_input<F>(on_dir: F)
 where
     F: Fn(Direction) + Clone + 'static,
@@ -48,13 +84,29 @@ where
     input_fn.forget();
 
     // keydown fallback
-    let cb2 = on_dir;
+    let cb2 = on_dir.clone();
     let key_fn = Closure::<dyn Fn(KeyboardEvent)>::new(move |e: KeyboardEvent| {
         if let Some(dir) = key_to_direction(&e.key()) {
+            // Also stops BrowserBack navigating and the Menu key opening a
+            // context menu on top of the one press we act on.
             e.prevent_default();
             cb2(dir);
         }
     });
     let _ = win.add_event_listener_with_callback("keydown", key_fn.as_ref().unchecked_ref());
     key_fn.forget();
+
+    // Right-click. `contextmenu` rather than `mousedown`: it fires once per
+    // click on every platform, and cancelling it is what keeps the browser's
+    // own menu from appearing. The Menu key fires it too, with button 0, but
+    // that press was already taken as Menu above.
+    let cb3 = on_dir;
+    let menu_fn = Closure::<dyn Fn(MouseEvent)>::new(move |e: MouseEvent| {
+        e.prevent_default();
+        if let Some(dir) = mouse_button_to_direction(e.button()) {
+            cb3(dir);
+        }
+    });
+    let _ = win.add_event_listener_with_callback("contextmenu", menu_fn.as_ref().unchecked_ref());
+    menu_fn.forget();
 }

@@ -135,6 +135,17 @@ in
     wakeOnLan = {
       enable = mkEnableOption "re-arming Wake-on-LAN on wired interfaces at boot";
     };
+
+    remote.wakeUsbIds = mkOption {
+      type = types.listOf (types.strMatching "[0-9a-f]{4}:[0-9a-f]{4}");
+      default = [ ];
+      example = [ "1d57:ad02" ];
+      description = ''
+        `vendor:product` ids (as `lsusb` prints them) of USB receivers allowed
+        to wake the box from suspend — the remote's dongle, so its Power key
+        wakes the box. The board's firmware must also allow wake from USB.
+      '';
+    };
   };
 
   config = mkIf cfg.enable (
@@ -201,6 +212,18 @@ in
             locations."/".tryFiles = "$uri $uri/ /index.html";
           };
         };
+      })
+
+      (mkIf (cfg.remote.wakeUsbIds != [ ]) {
+        services.udev.extraRules = lib.concatMapStrings (
+          id:
+          let
+            parts = lib.splitString ":" id;
+          in
+          ''
+            ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="${builtins.elemAt parts 0}", ATTR{idProduct}=="${builtins.elemAt parts 1}", ATTR{power/wakeup}="enabled"
+          ''
+        ) cfg.remote.wakeUsbIds;
       })
 
       (mkIf cfg.wakeOnLan.enable {

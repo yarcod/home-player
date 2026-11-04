@@ -96,7 +96,8 @@ pub fn classify_launch_msg(active: Option<&str>, session: &LaunchSession) -> Lau
 ///   input handler checks first.
 /// - `Back` always cancels, regardless of phase (`Cancel`) — this is also the
 ///   only escape hatch if the WS drops mid-launch and no terminal message ever
-///   arrives.
+///   arrives. `Home` cancels too, as leaving for the homescreen abandons the
+///   launch; the input handler then carries on home.
 /// - Everything else (including `Select` on any other phase) is swallowed so
 ///   focus can't move under the overlay and hidden cards can't be launched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,7 +111,7 @@ pub enum LaunchInputAction {
 /// `LaunchInputAction` for the full behavior contract.
 pub fn launch_input_action(phase: &str, dir: Direction) -> LaunchInputAction {
     match dir {
-        Direction::Back => LaunchInputAction::Cancel,
+        Direction::Back | Direction::Home => LaunchInputAction::Cancel,
         Direction::Select if phase == "pending_confirmation" => LaunchInputAction::Confirm,
         _ => LaunchInputAction::Swallow,
     }

@@ -12,10 +12,11 @@ CEC remote passthrough is replaced by two inputs that already work:
 
 - **Gamepad** — the shell's `evdev` reader (filters by `BTN_SOUTH`) forwards
   D-pad / face-button presses into the UI.
-- **HID remote / keyboard** — any BT or USB remote that enumerates as a keyboard
-  (the cheap "Android TV" / air-mouse type) is handled **directly by the web
-  UI's `keydown` listener** (`web/src/input.rs`): Arrows → move, Enter → select,
-  Esc/Backspace → back, `i` → info. No shell involvement, nothing to configure.
+- **HID remote / keyboard** — an air mouse that enumerates as a USB keyboard +
+  mouse. Navigation keys go **directly to the web UI** (`web/src/input.rs`);
+  Home, ≡, Power and the volume keys are also read by the shell from evdev so
+  they work over games, and need KDE to let go of them. The full button map
+  and setup is in `shell/README.md` → *Remote buttons*.
 
 > If you later want the **TV's own remote** to drive it, add a Pulse-Eight
 > USB-CEC adapter — the shell's `libcec` reader already supports it; build the
@@ -98,6 +99,24 @@ automation:
 The same WoL "wake" can be triggered from a Flic/Zigbee button or the phone HA
 app — anything that flips the `switch.home_player_box`.
 
+### 5. Let the homescreen talk to Home Assistant (optional)
+The backend can drive the TV and receiver through HA too, and show a small
+"Home Assistant" section of tagged entities. Add to the backend's
+`~/.config/home-player/config.yaml`:
+```yaml
+home_assistant:
+  url: http://homeassistant.local:8123
+  token: ${env:HA_TOKEN}            # HA profile → Security → long-lived access token
+  tv: media_player.living_room_tv   # optional: enables POST /home-assistant/tv/{on,off}
+  receiver: media_player.receiver   # optional: enables POST /home-assistant/receiver/volume
+  label: home_player                # entities carrying this HA label are shown (default)
+  entities: []                      # optional explicit list; when non-empty it wins over label
+```
+Leave the key out and the section says Home Assistant isn't connected. To choose what appears, give
+entities the `home_player` label in HA (Settings → Labels) — no backend
+restart needed. Lights, switches, fans, covers, scenes, scripts, buttons, locks,
+media players and automations are pressable; sensors are shown read-only.
+
 ## Suspend / resume behavior
 
 The backend and kiosk are **user systemd services**; suspend does not stop them,
@@ -116,7 +135,9 @@ exit 0
 ```
 
 ## Summary
-- **Input:** gamepad + HID keyboard remote — already work, zero config.
+- **Input:** gamepad + air mouse remote (see `shell/README.md` for its setup).
+- **Remote Power key:** Home Player's power menu → Sleep turns the TV off via
+  HA and suspends; the dongle wakes the box, which turns the TV back on.
 - **Wake:** BIOS WoL → OS WoL-arm → HA `wake_on_lan` switch (TV-on automation).
 - **Sleep:** HA SSH `loginctl suspend` (TV-off automation).
 - **TV power/input:** the TV's own HA integration (paired in the automations).

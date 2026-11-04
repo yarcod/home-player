@@ -23,6 +23,8 @@ pub mod stream_events;
 
 use crate::components::browse;
 use crate::components::browse::BrowseScreen;
+use crate::components::context_menu::{ContextMenu, CONTEXT_SCOPE};
+use crate::components::home_assistant::{HomeAssistantScreen, HA_COLUMNS, HA_SCOPE};
 use crate::components::settings::SettingsScreen;
 use crate::components::hero::{EdgeTurn, HeroBanner, Wall};
 use crate::components::launch_overlay::LaunchOverlay;
@@ -357,6 +359,9 @@ pub fn App() -> impl IntoView {
     // The series whose seasons are open, by Jellyfin id.
     let series = create_rw_signal(None::<String>);
     let settings_open = create_rw_signal(false);
+    let ha_open = create_rw_signal(false);
+    // The card the ≡ key opened a menu on.
+    let context_item = create_rw_signal(None::<crate::model::Item>);
     // Which media list the library screen shows. `None` is the game catalogue.
     let library_kind = create_rw_signal(None::<String>);
     let focus = create_rw_signal(Focus { row: 0, col: 0, on_hero: true });
@@ -511,8 +516,14 @@ pub fn App() -> impl IntoView {
             } else if series.get_untracked().is_some() {
                 series.set(None);
                 true
+            } else if context_item.get_untracked().is_some() {
+                context_item.set(None);
+                true
             } else if settings_open.get_untracked() {
                 settings_open.set(false);
+                true
+            } else if ha_open.get_untracked() {
+                ha_open.set(false);
                 true
             } else if browsing.get_untracked() {
                 browsing.set(false);
@@ -560,6 +571,8 @@ pub fn App() -> impl IntoView {
     let rail_current = create_memo(move |_| {
         if settings_open.get() {
             Section::Settings
+        } else if ha_open.get() {
+            Section::HomeAssistant
         } else if browsing.get() && requests_media.with(|m| m.is_none()) {
             library_kind.with(|k| Section::of_list(k.as_deref()))
         } else {
@@ -587,7 +600,9 @@ pub fn App() -> impl IntoView {
             rail_open.set(false);
             overlay.set(None);
             series.set(None);
+            context_item.set(None);
             settings_open.set(chosen == Section::Settings);
+            ha_open.set(chosen == Section::HomeAssistant);
             requests_media.set(None);
             browse_source.set(String::new());
             match chosen.list_kind() {
@@ -609,6 +624,9 @@ pub fn App() -> impl IntoView {
             }
         });
         if chosen.list_kind().is_some() || chosen == Section::Settings {
+            return;
+        }
+        if chosen == Section::HomeAssistant {
             return;
         }
         let has_slides = slides.with_untracked(|s| !s.is_empty());
@@ -703,6 +721,11 @@ pub fn App() -> impl IntoView {
         let base_for_input = base.clone();
         let idle_for_input = idle.clone();
         let active_launch_for_input = active_launch.clone();
+        // Every layer shut and the Home section at its start, from anywhere.
+        let go_home = move || {
+            playing.set(None);
+            choose_section(Section::Home);
+        };
         input::register_input(move |dir| {
             // A key press should always bring the focused card to you; only a
             // hover is position-sensitive (see scroll::should_scroll_for_focus).
@@ -730,7 +753,10 @@ pub fn App() -> impl IntoView {
                 match launch_input_action(&session.phase, dir) {
                     LaunchInputAction::Confirm => confirm_launch(&base_for_input, launch),
                     LaunchInputAction::Cancel => {
-                        cancel_launch(&base_for_input, launch, active_launch_for_input.clone())
+                        cancel_launch(&base_for_input, launch, active_launch_for_input.clone());
+                        if matches!(dir, Direction::Home) {
+                            go_home();
+                        }
                     }
                     LaunchInputAction::Swallow => {}
                 }
@@ -749,6 +775,26 @@ pub fn App() -> impl IntoView {
                 return;
             }
 
+            if matches!(dir, Direction::Home) {
+                go_home();
+                return;
+            }
+
+            // The context menu owns input while it's up, and ≡ again closes it.
+            if context_item.get_untracked().is_some() {
+                match dir {
+                    Direction::Back | Direction::Menu => context_item.set(None),
+                    Direction::Select => {
+                        dom_nav::activate(CONTEXT_SCOPE);
+                    }
+                    Direction::Up | Direction::Down | Direction::Left | Direction::Right => {
+                        dom_nav::step(CONTEXT_SCOPE, dir)
+                    }
+                    _ => {}
+                }
+                return;
+            }
+
             if matches!(dir, Direction::Back) {
                 if playing.get_untracked().is_some() {
                     playing.set(None);
@@ -760,6 +806,8 @@ pub fn App() -> impl IntoView {
                     series.set(None);
                 } else if settings_open.get_untracked() {
                     settings_open.set(false);
+                } else if ha_open.get_untracked() {
+                    ha_open.set(false);
                 } else if browsing.get_untracked() {
                     browsing.set(false);
                 } else {
@@ -802,6 +850,26 @@ pub fn App() -> impl IntoView {
             if settings_open.get_untracked() {
                 if matches!(dir, Direction::Left) {
                     open_rail();
+                }
+                return;
+            }
+
+            // Home Assistant's tiles are a grid; Left off its first column is the rail.
+            if ha_open.get_untracked() {
+                match dir {
+                    Direction::Select => {
+                        dom_nav::activate(HA_SCOPE);
+                    }
+                    Direction::Up | Direction::Down | Direction::Right => {
+                        dom_nav::step_grid(HA_SCOPE, HA_COLUMNS, dir);
+                    }
+                    Direction::Left => {
+                        if !dom_nav::step_grid(HA_SCOPE, HA_COLUMNS, dir) {
+                            dom_nav::release(HA_SCOPE);
+                            open_rail();
+                        }
+                    }
+                    _ => {}
                 }
                 return;
             }
@@ -873,6 +941,10 @@ pub fn App() -> impl IntoView {
                             open_details(item);
                         }
                     }
+                    Direction::Menu => {
+                        let idx = browse::flat_index(browse_focus.get_untracked());
+                        context_item.set(items.get(idx).cloned());
+                    }
                     d => {
                         let grid = browse::grid_for(items.len());
                         browse_focus.set(move_focus(&grid, browse_focus.get_untracked(), d));
@@ -884,6 +956,10 @@ pub fn App() -> impl IntoView {
             let f = focus.get_untracked();
             let slide = current_slide.get_untracked();
             match dir {
+                Direction::Menu => {
+                    let current = shown_rows.get_untracked();
+                    context_item.set(focused_item(&current, f, slide.as_ref()));
+                }
                 Direction::Info => {
                     // Spec R7: open the detail overlay for the focused item.
                     let current = shown_rows.get_untracked();
@@ -961,6 +1037,9 @@ pub fn App() -> impl IntoView {
     let base_for_series = base.clone();
     let caps_for_series = caps.clone();
     let active_launch_for_overlay = active_launch.clone();
+    let active_launch_for_context = active_launch.clone();
+    let base_for_context = base.clone();
+    let base_for_ha = base.clone();
     view! {
         <main id="home-player-root" data-testid="root">
             // Nothing to show yet: say why, rather than presenting a black
@@ -1151,6 +1230,48 @@ pub fn App() -> impl IntoView {
             {
                 let base = base_for_settings;
                 move || settings_open.get().then(|| view! { <SettingsScreen base=base.clone() /> })
+            }
+            {
+                let base = base_for_ha;
+                move || ha_open.get().then(|| view! { <HomeAssistantScreen base=base.clone() /> })
+            }
+            {
+                let base = base_for_context;
+                let active_launch = active_launch_for_context;
+                move || context_item.get().map(|item| {
+                    let base = base.clone();
+                    let active_launch = active_launch.clone();
+                    let for_primary = item.clone();
+                    let for_info = item.clone();
+                    view! {
+                        <ContextMenu
+                            item
+                            on_primary=Callback::new(move |_| {
+                                context_item.set(None);
+                                let it = for_primary.clone();
+                                // What the hero's Play does: straight in, details skipped.
+                                if try_start_game_launch(&base, &it, launch, active_launch.clone()) {
+                                    return;
+                                }
+                                if it.item_type == ItemType::Game {
+                                    let action = it.action.clone();
+                                    spawn_local(async move {
+                                        if let Err(e) = dispatch(&action).await {
+                                            leptos::logging::error!("dispatch error: {e}");
+                                        }
+                                    });
+                                    return;
+                                }
+                                activate_item(it, playing, overlay, browsing, requests_media, library_kind, series);
+                            })
+                            on_info=Callback::new(move |_| {
+                                context_item.set(None);
+                                open_details(for_info.clone());
+                            })
+                            on_close=Callback::new(move |_| context_item.set(None))
+                        />
+                    }
+                })
             }
             {move || browsing.get().then(|| {
                 let base_for_store = base_for_browse.clone();

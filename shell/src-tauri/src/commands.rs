@@ -25,3 +25,25 @@ pub fn bridge_launch(
 ) -> Result<(), String> {
     state.bridge.launch(action).map_err(|e| e.to_string())
 }
+
+/// Close the overlay, back to whatever was in front of it.
+#[tauri::command]
+pub fn bridge_hide_overlay(app: tauri::AppHandle) {
+    crate::windows::hide_overlay(&app);
+}
+
+/// Bring the homescreen forward and send it home.
+#[tauri::command]
+pub fn bridge_go_home(app: tauri::AppHandle) {
+    crate::windows::go_home(&app);
+}
+
+/// Sleep, restart or shut down. The menu closes first, so the box does not
+/// wake to it.
+#[tauri::command]
+pub fn bridge_power(app: tauri::AppHandle, action: String) -> Result<(), String> {
+    let action = crate::power::PowerAction::parse(&action)
+        .ok_or_else(|| format!("unknown power action: {action}"))?;
+    crate::windows::hide_overlay(&app);
+    crate::power::run(action)
+}

@@ -77,6 +77,28 @@ pub async fn show_desktop() -> Result<(), String> {
     JsFuture::from(promise).await.map(|_| ()).map_err(|e| format!("{:?}", e))
 }
 
+async fn call_async(name: &str, args: &js_sys::Array) -> Result<(), String> {
+    let obj = bridge_obj().ok_or_else(|| "no bridge".to_string())?;
+    let res = call_fn(&obj, name, args).map_err(|e| format!("{:?}", e))?;
+    let promise: js_sys::Promise = res.dyn_into().map_err(|_| format!("{name} did not return a Promise"))?;
+    JsFuture::from(promise).await.map(|_| ()).map_err(|e| format!("{:?}", e))
+}
+
+/// Close the overlay window, back to whatever was in front of it.
+pub async fn hide_overlay() -> Result<(), String> {
+    call_async("hideOverlay", &js_sys::Array::new()).await
+}
+
+/// Bring the homescreen forward from wherever, and send it home.
+pub async fn go_home() -> Result<(), String> {
+    call_async("goHome", &js_sys::Array::new()).await
+}
+
+/// "suspend", "reboot" or "poweroff" the box.
+pub async fn power(action: &str) -> Result<(), String> {
+    call_async("power", &js_sys::Array::of1(&JsValue::from_str(action))).await
+}
+
 /// If no host installed a bridge, install a browser-only stub advertising only play_video.
 pub fn install_browser_stub_if_absent() {
     if bridge_obj().is_some() {

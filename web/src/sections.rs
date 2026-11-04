@@ -14,16 +14,18 @@ pub enum Section {
     Tv,
     Games,
     Apps,
+    HomeAssistant,
     Settings,
     Desktop,
 }
 
-pub const SECTIONS: [Section; 7] = [
+pub const SECTIONS: [Section; 8] = [
     Section::Home,
     Section::Movies,
     Section::Tv,
     Section::Games,
     Section::Apps,
+    Section::HomeAssistant,
     Section::Settings,
     Section::Desktop,
 ];
@@ -36,6 +38,7 @@ impl Section {
             Section::Tv => "TV",
             Section::Games => "Games",
             Section::Apps => "Apps",
+            Section::HomeAssistant => "Home Assistant",
             Section::Settings => "Settings",
             Section::Desktop => "Desktop",
         }
