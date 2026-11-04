@@ -26,5 +26,8 @@
       // action.type is the JSON field (r#type on the Rust Action).
       return getInvoke()("bridge_launch", { action: action });
     },
+    showDesktop: function () {
+      return getInvoke()("bridge_show_desktop");
+    },
   };
 })();

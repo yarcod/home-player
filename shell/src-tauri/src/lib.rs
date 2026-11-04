@@ -37,6 +37,7 @@ pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>) {
         .invoke_handler(tauri::generate_handler![
             commands::bridge_capabilities,
             commands::bridge_launch,
+            commands::bridge_show_desktop,
         ])
         .setup(move |app| {
             use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
