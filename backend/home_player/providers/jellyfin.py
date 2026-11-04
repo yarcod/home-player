@@ -20,6 +20,11 @@ _MAX_STREAMING_BITRATE = 120_000_000
 _MIN_RESUME_TICKS = 3 * 60 * 10_000_000  # 3 minutes
 _PLAYED_FRACTION = 0.9
 
+# What every item request asks for beyond Jellyfin's defaults. CommunityRating,
+# OfficialRating, UserData and the season/episode numbers come back unasked
+# (verified live on 12.4); Genres and Overview don't.
+_ITEM_FIELDS = "Overview,Genres"
+
 
 def _user_data_update(position_ticks: int, runtime_ticks: int) -> dict:
     # LastPlayedDate is required for the item to appear in Jellyfin's Resume
@@ -99,6 +104,23 @@ def _episode_subtitle(raw: dict) -> str | None:
     if name and not _looks_like_filename(name):
         parts.append(name)
     return " · ".join(parts) or None
+
+
+def _episode_metadata(raw: dict) -> dict:
+    # Numbers tested against None: season 0 (specials) and episode 0 are real.
+    metadata = {
+        key: raw[source]
+        for key, source in (
+            ("series_id", "SeriesId"),
+            ("season_number", "ParentIndexNumber"),
+            ("episode_number", "IndexNumber"),
+        )
+        if raw.get(source) is not None
+    }
+    name = raw.get("Name")
+    if name and not _looks_like_filename(name):
+        metadata["episode_title"] = name
+    return metadata
 
 
 class JellyfinProvider(Provider):
@@ -355,7 +377,7 @@ class JellyfinProvider(Provider):
             "/UserItems/Resume",
             userId=self._user_id,
             limit=20,
-            fields="Overview",
+            fields=_ITEM_FIELDS,
             mediaTypes="Video",
         )
         items = [self._map_item(i) for i in data.get("Items", [])]
@@ -374,7 +396,7 @@ class JellyfinProvider(Provider):
             "/Shows/NextUp",
             userId=self._user_id,
             limit=20,
-            fields="Overview",
+            fields=_ITEM_FIELDS,
         )
         items = [self._map_item(i) for i in data.get("Items", [])]
         if not items:
@@ -393,7 +415,7 @@ class JellyfinProvider(Provider):
             f"/Users/{self._user_id}/Items/Latest",
             includeItemTypes="Movie",
             limit=20,
-            fields="Overview,DateCreated",
+            fields=f"{_ITEM_FIELDS},DateCreated",
         )
         if movies:
             rows.append(Row(
@@ -407,7 +429,7 @@ class JellyfinProvider(Provider):
             f"/Users/{self._user_id}/Items/Latest",
             includeItemTypes="Episode",
             limit=20,
-            fields="Overview,DateCreated",
+            fields=f"{_ITEM_FIELDS},DateCreated",
         )
         if episodes:
             rows.append(Row(
@@ -428,7 +450,7 @@ class JellyfinProvider(Provider):
             sortOrder="Descending",
             recursive=True,
             limit=30,
-            fields="Overview",
+            fields=_ITEM_FIELDS,
         )
         items = [self._map_item(i) for i in data.get("Items", [])]
         if not items:
@@ -492,26 +514,45 @@ class JellyfinProvider(Provider):
         overview = raw.get("Overview")
         if overview:
             metadata["description"] = overview
+        # 0-10 upstream; every metadata.rating means 0-100, as game-sync's does.
+        rating = raw.get("CommunityRating")
+        if rating is not None:
+            metadata["rating"] = round(rating * 10, 1)
+        genres = raw.get("Genres")
+        if genres:
+            metadata["genres"] = genres
+        certificate = raw.get("OfficialRating")
+        if certificate:
+            metadata["certificate"] = certificate
+        if item_type == "episode":
+            metadata.update(_episode_metadata(raw))
+        if item_type in ("episode", "movie") and user_data.get("Played"):
+            metadata["played"] = True
 
         full_id = f"jellyfin:{item_type}:{item_id}"
-        # Playback is negotiated at play time via /play (PlaybackInfo + device
-        # profile) so the server stream-copies whatever the client can decode.
-        # A pre-baked transcode URL here would force h264 for every item.
-        stream_url = f"/play/jellyfin/{item_id}"
         actions = [
-            ActionCandidate(type=ActionType.URL, value=stream_url, requires=Capability.PLAY_VIDEO),
             ActionCandidate(type=ActionType.DETAILS, value=full_id, requires=Capability.DETAILS),
         ]
+        # A series has nothing to play itself: it opens its seasons screen.
+        if item_type != "series":
+            # Playback is negotiated at play time via /play (PlaybackInfo + device
+            # profile) so the server stream-copies whatever the client can decode.
+            # A pre-baked transcode URL here would force h264 for every item.
+            actions.insert(0, ActionCandidate(
+                type=ActionType.URL,
+                value=f"/play/jellyfin/{item_id}",
+                requires=Capability.PLAY_VIDEO,
+            ))
         return Item(
             id=full_id,
             title=title,
             subtitle=subtitle,
-            type=ItemType(item_type) if item_type in ("episode", "movie") else ItemType.MOVIE,
+            type=ItemType(item_type) if item_type in ("episode", "movie", "series") else ItemType.MOVIE,
             image_url=image_url,
             poster_url=poster_url,
             logo_url=logo_url,
             progress=progress,
             metadata=metadata,
             actions=actions,
-            action=Action(type=ActionType.URL, value=stream_url),
+            action=Action(type=actions[0].type, value=actions[0].value),
         )

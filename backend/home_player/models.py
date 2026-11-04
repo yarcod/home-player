@@ -17,6 +17,7 @@ class ActionType(StrEnum):
 class ItemType(StrEnum):
     EPISODE = "episode"
     MOVIE = "movie"
+    SERIES = "series"
     GAME = "game"
     APP = "app"
     UPCOMING = "upcoming"
