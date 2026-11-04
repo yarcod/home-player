@@ -128,8 +128,26 @@ fn badge_text(item: &Item) -> Option<String> {
 fn CardArt(src: Option<String>) -> impl IntoView {
     let failed = create_rw_signal(false);
     move || match src.clone().filter(|_| !failed.get()) {
-        Some(s) => view! { <img class="card-art" src=s on:error=move |_| failed.set(true) /> }.into_view(),
+        Some(s) => view! { <img class="card-art" src=s loading="lazy" on:error=move |_| failed.set(true) /> }.into_view(),
         None => view! { <div class="card-art card-art-tile" data-testid="card-art-tile"></div> }.into_view(),
+    }
+}
+
+/// A game's logo over its art, which says more than its name would. The name comes
+/// back if the logo can't be loaded.
+#[component]
+fn GameMark(logo: String, title: String) -> impl IntoView {
+    let failed = create_rw_signal(false);
+    move || {
+        if failed.get() {
+            view! { <div class="card-caption"><span class="card-title">{title.clone()}</span></div> }.into_view()
+        } else {
+            view! {
+                <div class="card-mark">
+                    <img src=logo.clone() loading="lazy" on:error=move |_| failed.set(true) />
+                </div>
+            }.into_view()
+        }
     }
 }
 
@@ -172,6 +190,11 @@ pub fn LandscapeInsetCard(
     let src = card_image_src(&item, &CardStyle::LandscapeInset, &base);
     let progress = item.progress;
     let install = install_view(&item);
+    let logo = (item.item_type == ItemType::Game)
+        .then(|| item.logo_url.as_ref().map(|u| resolve_image_url(&base, u)))
+        .flatten();
+    let title = item.title.clone();
+    let subtitle = item.subtitle.clone();
     view! {
         <div class="card landscape-inset" class:focused=move || focused.get()
              data-testid="card-landscape-inset"
@@ -181,10 +204,15 @@ pub fn LandscapeInsetCard(
              }
              on:click=move |_| on_click.call(())>
             <CardArt src />
-            <div class="card-caption">
-                <span class="card-title">{item.title.clone()}</span>
-                {item.subtitle.clone().map(|s| view! { <span class="card-subtitle">{s}</span> })}
-            </div>
+            {match logo {
+                Some(logo) => view! { <GameMark logo title=title.clone() /> }.into_view(),
+                None => view! {
+                    <div class="card-caption">
+                        <span class="card-title">{title.clone()}</span>
+                        {subtitle.clone().map(|s| view! { <span class="card-subtitle">{s}</span> })}
+                    </div>
+                }.into_view(),
+            }}
             // After the caption: it is a near-opaque gradient, and paints over
             // anything positioned ahead of it.
             {install}
@@ -266,16 +294,22 @@ pub fn PosterCard(
     }
 }
 
-/// The catalogue entry. Rendered from a sentinel Item so it participates in
-/// focus and navigation like any other card; only its appearance is special.
+/// A card that opens a whole list. Rendered from a sentinel Item so it participates
+/// in focus and navigation like any other card; only its appearance is special.
 #[component]
 pub fn BrowseEntryCard(
+    item: Item,
+    style: CardStyle,
     focused: Signal<bool>,
     on_click: Callback<()>,
     on_hover: Callback<()>,
 ) -> impl IntoView {
+    let shape = match style {
+        CardStyle::Poster => "card poster browse-card",
+        _ => "card landscape-inset browse-card",
+    };
     view! {
-        <div class="card landscape-inset browse-card" class:focused=move || focused.get()
+        <div class=shape class:focused=move || focused.get()
              data-testid="browse-entry"
              on:mouseenter=move |ev: web_sys::MouseEvent| {
                  crate::scroll::note_pointer_focus(ev.client_x());
@@ -283,8 +317,8 @@ pub fn BrowseEntryCard(
              }
              on:click=move |_| on_click.call(())>
             <div class="card-caption">
-                <span class="card-title">"Browse library"</span>
-                <span class="card-subtitle">"Everything you own"</span>
+                <span class="card-title">{item.title.clone()}</span>
+                {item.subtitle.clone().map(|s| view! { <span class="card-subtitle">{s}</span> })}
             </div>
         </div>
     }
@@ -300,7 +334,7 @@ pub fn Card(
     on_hover: Callback<()>,
 ) -> impl IntoView {
     if item.is_browse_entry() {
-        return view! { <BrowseEntryCard focused on_click on_hover /> }.into_view();
+        return view! { <BrowseEntryCard item style focused on_click on_hover /> }.into_view();
     }
     if item.is_requests_overflow() {
         let subtitle = item.subtitle.clone().unwrap_or_default();

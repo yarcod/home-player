@@ -273,6 +273,28 @@ pub struct Catalogue {
     /// that aren't alphabetical, which then simply get no A–Z rail.
     #[serde(default)]
     pub letters: crate::components::alpha_rail::Letters,
+    /// Every genre in the whole list, which a filter doesn't narrow. Movies and
+    /// series only.
+    #[serde(default)]
+    pub genres: Vec<String>,
+}
+
+/// One season of a series, in viewing order.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Season {
+    pub number: i32,
+    pub title: String,
+    pub episodes: Vec<crate::model::Item>,
+}
+
+/// A series with all its episodes, for the seasons screen.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct SeriesDetail {
+    pub series: crate::model::Item,
+    pub seasons: Vec<Season>,
+    /// The episode to carry on with, as an item id.
+    #[serde(default)]
+    pub next_up: Option<String>,
 }
 
 /// Percent-encode a query value. Only the characters that would actually
@@ -311,6 +333,24 @@ pub fn catalogue_url(
         url.push_str(&format!("&q={}", encode_query(query)));
     }
     url
+}
+
+pub fn library_url(base: &str, kind: &str, genre: Option<&str>, limit: usize, offset: usize) -> String {
+    let mut url = format!(
+        "{}/library?kind={}&limit={}&offset={}",
+        base.trim_end_matches('/'),
+        encode_query(kind),
+        limit,
+        offset
+    );
+    if let Some(g) = genre.filter(|g| !g.is_empty()) {
+        url.push_str(&format!("&genre={}", encode_query(g)));
+    }
+    url
+}
+
+pub fn series_url(base: &str, series_id: &str) -> String {
+    format!("{}/series/{}", base.trim_end_matches('/'), encode_query(series_id))
 }
 
 pub fn install_url(base: &str, item_id: &str) -> String {
@@ -385,6 +425,43 @@ pub async fn fetch_catalogue(
 
 /// Queue an install. The backend's error detail is surfaced verbatim: it
 /// carries game-sync's own explanation, which is the actionable one.
+pub async fn fetch_library(
+    base: &str,
+    caps: &[Capability],
+    kind: &str,
+    genre: Option<&str>,
+    limit: usize,
+    offset: usize,
+) -> Result<Catalogue, String> {
+    let (name, value) = build_request_headers(caps);
+    let resp = Request::get(&library_url(base, kind, genre, limit, offset))
+        .header(name, &value)
+        .send()
+        .await
+        .map_err(|e| format!("fetch /library failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("/library returned {}", resp.status()));
+    }
+    resp.json::<Catalogue>().await.map_err(|e| format!("decode /library: {e}"))
+}
+
+pub async fn fetch_series(
+    base: &str,
+    caps: &[Capability],
+    series_id: &str,
+) -> Result<SeriesDetail, String> {
+    let (name, value) = build_request_headers(caps);
+    let resp = Request::get(&series_url(base, series_id))
+        .header(name, &value)
+        .send()
+        .await
+        .map_err(|e| format!("fetch /series failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("/series returned {}", resp.status()));
+    }
+    resp.json::<SeriesDetail>().await.map_err(|e| format!("decode /series: {e}"))
+}
+
 pub async fn start_install(base: &str, item_id: &str) -> Result<String, String> {
     let url = install_url(base, item_id);
     let resp = Request::post(&url)

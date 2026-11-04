@@ -26,6 +26,21 @@ pub const MAX_EDGE_SPEED_PX: f64 = 78.0;
 /// Kept for the focus rule below.
 pub const EDGE_FRACTION: f64 = EDGE_OUTER;
 
+/// Where the side rail ends when closed, in rem. The left zone starts here: pointing
+/// at the rail means wanting the rail, not a row sliding along behind it.
+pub const RAIL_RIGHT_REM: f64 = 12.4;
+/// How far from the top and bottom the page starts scrolling, in rem. An air mouse
+/// has no wheel, so without this a pointer has no way down the page.
+pub const VERTICAL_ZONE_REM: f64 = 9.0;
+/// Pixels per frame at full speed. Far below the sideways speed, as this moves whole
+/// rows past the pointer, each of which it may be about to point at.
+pub const MAX_VERTICAL_SPEED_PX: f64 = 16.0;
+
+/// What 1rem is on a screen `width` wide. The whole layout scales with the TV.
+pub fn rem(width: f64) -> f64 {
+    width / 192.0
+}
+
 fn ramp(fraction_from_edge: f64) -> f64 {
     let linear = if fraction_from_edge >= EDGE_OUTER {
         0.0
@@ -57,7 +72,32 @@ pub fn edge_scroll_speed(x: f64, width: f64) -> f64 {
     0.0
 }
 
+/// [`edge_scroll_speed`] for an area starting at `left`. Left of that, nothing moves.
+pub fn edge_scroll_speed_beside(x: f64, width: f64, left: f64) -> f64 {
+    if x < left {
+        return 0.0;
+    }
+    edge_scroll_speed(x - left, width - left)
+}
+
+/// Pixels to scroll the page this frame for a pointer at `y`. Negative is up.
+pub fn vertical_scroll_speed(y: f64, height: f64, width: f64) -> f64 {
+    let zone = VERTICAL_ZONE_REM * rem(width);
+    if zone <= 0.0 {
+        return 0.0;
+    }
+    if y < zone {
+        -((zone - y) / zone).powi(2) * MAX_VERTICAL_SPEED_PX
+    } else if y > height - zone {
+        ((y - height + zone) / zone).powi(2) * MAX_VERTICAL_SPEED_PX
+    } else {
+        0.0
+    }
+}
+
 thread_local! {
+    /// The remote is in charge: the pointer is hidden and ignored until it moves.
+    static KEY_MODE: Cell<bool> = const { Cell::new(false) };
     /// Where the pointer was when it last moved focus; `None` when focus was
     /// last moved by a key.
     static POINTER_X: Cell<Option<i32>> = const { Cell::new(None) };
@@ -69,6 +109,19 @@ thread_local! {
 
 /// How long after a jump the pointer's hovers are distrusted.
 const JUMP_SETTLE_MS: f64 = 400.0;
+
+fn set_key_mode(on: bool) {
+    KEY_MODE.with(|k| k.set(on));
+    if let Some(body) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.body()) {
+        let _ = body.class_list().toggle_with_force("keys", on);
+    }
+}
+
+/// A remote key was pressed: hide the pointer until it next moves, so that a row
+/// sliding under a parked pointer can't take focus off what the remote just chose.
+pub fn enter_key_mode() {
+    set_key_mode(true);
+}
 
 /// Focus moved because the pointer entered a card, at this x position.
 pub fn note_pointer_focus(x: i32) {
@@ -124,10 +177,6 @@ pub fn should_scroll_for_focus() -> bool {
 
 /// Scroll whichever card currently has focus into view.
 ///
-/// `block: nearest` scrolls vertically only when the card is actually out of
-/// view, so simply moving along a row does not jerk the page up and down.
-/// `inline: center` keeps the focused card mid-track horizontally, which is
-/// what makes the next card along already visible before you reach it.
 pub fn scroll_focused_into_view() {
     let jump = JUMP_PENDING.with(|j| j.replace(false));
     let Some(el) = focused_card() else {
@@ -144,7 +193,9 @@ pub fn scroll_focused_into_view() {
         opts.set_inline(ScrollLogicalPosition::Nearest);
     } else {
         opts.set_behavior(ScrollBehavior::Smooth);
-        opts.set_block(ScrollLogicalPosition::Nearest);
+        // Centred both ways: the row being worked on sits mid-screen with the rows
+        // around it in view, and the next card along is already visible.
+        opts.set_block(ScrollLogicalPosition::Center);
         opts.set_inline(ScrollLogicalPosition::Center);
     }
     el.scroll_into_view_with_scroll_into_view_options(&opts);
@@ -172,6 +223,13 @@ pub fn scroll_to_top() {
         opts.set_top(0.0);
         opts.set_behavior(ScrollBehavior::Smooth);
         win.scroll_to_with_scroll_to_options(&opts);
+    }
+}
+
+/// Go straight to the top of a page that has just changed under the viewer.
+pub fn jump_to_top() {
+    if let Some(win) = web_sys::window() {
+        win.scroll_to_with_x_and_y(0.0, 0.0);
     }
 }
 
@@ -215,7 +273,27 @@ pub fn track_at(x: f64, y: f64) -> Option<web_sys::Element> {
         .unwrap_or(0.0);
     let probe_x = x.clamp(width * 0.25, width * 0.75).max(0.0);
     let el = doc.element_from_point(probe_x as f32, y as f32)?;
-    el.closest(".row-track, .browse-grid").ok().flatten()
+    el.closest(".row-track, .browse-chips").ok().flatten()
+}
+
+/// What the page's vertical scroll zones should move for a pointer at this point:
+/// a list with its own scrolling, the page, or `None` where nothing should move.
+enum VerticalTarget {
+    Element(web_sys::Element),
+    Page,
+}
+
+fn vertical_target_at(x: f64, y: f64) -> Option<VerticalTarget> {
+    let doc = web_sys::window()?.document()?;
+    let el = doc.element_from_point(x as f32, y as f32)?;
+    if let Some(list) = el.closest(".browse-grid, .series-episodes").ok().flatten() {
+        return Some(VerticalTarget::Element(list));
+    }
+    let on_a_layer = el
+        .closest("[data-no-edge-scroll], .browse-screen, .series-screen, .overlay-scrim, .player-scrim, .launch-overlay")
+        .ok()
+        .flatten();
+    on_a_layer.is_none().then_some(VerticalTarget::Page)
 }
 
 fn edge_step() {
@@ -223,19 +301,33 @@ fn edge_step() {
         EDGE_LOOP_RUNNING.with(|r| r.set(false));
         return;
     };
-    let width = web_sys::window()
-        .and_then(|w| w.inner_width().ok())
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.0);
+    if KEY_MODE.with(|k| k.get()) {
+        EDGE_LOOP_RUNNING.with(|r| r.set(false));
+        return;
+    }
+    let Some(win) = web_sys::window() else { return };
+    let measure = |v: Result<JsValue, JsValue>| v.ok().and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let (width, height) = (measure(win.inner_width()), measure(win.inner_height()));
 
-    let speed = edge_scroll_speed(x, width);
+    let speed = edge_scroll_speed_beside(x, width, RAIL_RIGHT_REM * rem(width));
     if speed != 0.0 {
         if let Some(track) = track_at(x, y) {
             track.set_scroll_left(track.scroll_left() + speed.round() as i32);
         }
     }
 
-    if speed == 0.0 {
+    let down = vertical_scroll_speed(y, height, width);
+    if down != 0.0 {
+        match vertical_target_at(x, y) {
+            Some(VerticalTarget::Element(list)) => {
+                list.set_scroll_top(list.scroll_top() + down.round() as i32)
+            }
+            Some(VerticalTarget::Page) => win.scroll_by_with_x_and_y(0.0, down.round()),
+            None => {}
+        }
+    }
+
+    if speed == 0.0 && down == 0.0 {
         // Idle out rather than burning a frame callback forever; the next
         // mousemove restarts the loop.
         EDGE_LOOP_RUNNING.with(|r| r.set(false));
@@ -263,7 +355,13 @@ pub fn install_edge_scroll() {
     let Some(win) = web_sys::window() else { return };
 
     let on_move = Closure::<dyn Fn(web_sys::MouseEvent)>::new(move |ev: web_sys::MouseEvent| {
-        POINTER_AT.with(|p| p.set(Some((ev.client_x() as f64, ev.client_y() as f64))));
+        let at = (ev.client_x() as f64, ev.client_y() as f64);
+        // Browsers replay a mousemove at the same spot after a scroll or a layout.
+        // That isn't anyone picking up the pointer, so it can't end key mode.
+        if POINTER_AT.with(|p| p.replace(Some(at))) == Some(at) {
+            return;
+        }
+        set_key_mode(false);
         ensure_edge_loop();
     });
     let _ = win.add_event_listener_with_callback("mousemove", on_move.as_ref().unchecked_ref());

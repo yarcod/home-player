@@ -1,6 +1,7 @@
 use leptos::*;
 
 pub mod api;
+pub mod art;
 pub mod bridge;
 pub mod components;
 pub mod config;
@@ -17,27 +18,32 @@ pub mod nav;
 pub mod player;
 pub mod reporter;
 pub mod scroll;
+pub mod sections;
 pub mod stream_events;
 
 use crate::components::browse;
 use crate::components::browse::BrowseScreen;
-use crate::components::hero::HeroBanner;
+use crate::components::hero::{EdgeTurn, HeroBanner, Wall};
 use crate::components::launch_overlay::LaunchOverlay;
 use crate::components::overlay::{DetailOverlay, OVERLAY_SCOPE};
 use crate::components::player_view::PlayerView;
+use crate::components::rail::Rail;
 use crate::components::row::ContentRow;
+use crate::components::series::{SeriesScreen, EPISODES_SCOPE, SEASONS_SCOPE};
 use crate::config::{backend_base_url, resolve_image_url};
 use crate::dispatch::{dispatch, DispatchOutcome};
-use crate::hero::select_hero;
+use crate::hero::{pointer_edge, select_slides, step_slide};
 use crate::launch_flow::{
     classify_launch_msg, is_connecting, launch_input_action, launch_target, set_launch_target, LaunchInputAction,
     LaunchMsgAction, LaunchTarget,
 };
 use crate::model::{Action, ActionType, InstallJob, InstallJobMsg, Item, ItemType, LaunchSession, Row};
 use crate::nav::{move_focus, Direction, Focus, Grid};
+use crate::sections::{section_rows, Section, SECTIONS};
 use crate::stream_events::StreamEvent;
 use std::cell::RefCell;
 use std::rc::Rc;
+use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 
 /// The item id of the launch currently shown/tracked, shared by
@@ -63,17 +69,22 @@ pub fn focus_grid(rows: &[Row]) -> Grid {
     Grid::new(rows.iter().map(|r| r.items.len()).collect())
 }
 
-/// The currently focused item (hero item when on_hero). Used by Info (spec R7).
-pub fn focused_item(rows: &[Row], focus: Focus) -> Option<Item> {
+/// The currently focused item (`slide` when on_hero). Used by Info (spec R7).
+pub fn focused_item(rows: &[Row], focus: Focus, slide: Option<&Item>) -> Option<Item> {
     if focus.on_hero {
-        return select_hero(rows);
+        return slide.cloned();
     }
     rows.get(focus.row)?.items.get(focus.col).cloned()
 }
 
-/// Resolve the action of the currently focused item (hero item when on_hero).
-pub fn selected_action(rows: &[Row], focus: Focus) -> Option<Action> {
-    focused_item(rows, focus).map(|i| i.action)
+/// Resolve the action of the currently focused item (`slide` when on_hero).
+pub fn selected_action(rows: &[Row], focus: Focus, slide: Option<&Item>) -> Option<Action> {
+    focused_item(rows, focus, slide).map(|i| i.action)
+}
+
+/// Where focus starts in a section: on the hero if it has one.
+pub fn section_start(has_slides: bool) -> Focus {
+    Focus { row: 0, col: 0, on_hero: has_slides }
 }
 
 /// A stream that hasn't started by now isn't going to. Generous, as Moonlight has
@@ -220,17 +231,26 @@ fn activate_item(
     overlay: RwSignal<Option<Item>>,
     browsing: RwSignal<bool>,
     requests_media: RwSignal<Option<String>>,
+    library_kind: RwSignal<Option<String>>,
+    series: RwSignal<Option<String>>,
 ) {
     // Handled here rather than in the Select branch so a mouse click on the
     // card does the same thing as the remote.
     if item.is_browse_entry() {
         requests_media.set(None);
+        library_kind.set(item.library_kind().map(str::to_string));
         browsing.set(true);
         return;
     }
     if item.is_requests_overflow() {
         requests_media.set(Some(item.overflow_media().to_string()));
+        library_kind.set(None);
         browsing.set(true);
+        return;
+    }
+    // A series has no one thing to play, so it opens its seasons.
+    if item.item_type == ItemType::Series {
+        series.set(item.series_id().map(str::to_string));
         return;
     }
     // A game opens its details, with Play focused, so each game has a visible Play
@@ -295,6 +315,32 @@ pub fn App() -> impl IntoView {
     let caps = bridge::host_capabilities();
 
     let rows = create_rw_signal(Vec::<Row>::new());
+    // Which section the side rail has chosen, and everything that follows from it.
+    // Memos, so a poll that changes nothing rebuilds nothing.
+    let section = create_rw_signal(Section::Home);
+    let shown_rows = create_memo(move |_| rows.with(|r| section_rows(r, section.get())));
+    let slides = create_memo(move |_| shown_rows.with(|r| select_slides(r)));
+    // Remembered by id, as positions shift whenever the rows do. This lives out here
+    // because the view below is rebuilt on every change to the rows.
+    let slide_id = create_rw_signal(None::<String>);
+    let slide_index = create_memo(move |_| {
+        let id = slide_id.get();
+        slides.with(|s| s.iter().position(|i| Some(&i.id) == id.as_ref())).unwrap_or(0)
+    });
+    let current_slide = create_memo(move |_| slides.with(|s| s.get(slide_index.get()).cloned()));
+    let rail_open = create_rw_signal(false);
+    let rail_cursor = create_rw_signal(0usize);
+    // The pointer is over the hero, which holds the slide's timer, and whether it's
+    // resting at one of the hero's sides.
+    let hero_hovered = create_rw_signal(false);
+    let edge_dir = create_rw_signal(0i32);
+    let edge_turns = create_rw_signal(0u32);
+    let edge_y = create_rw_signal(0.0f64);
+    let scrolled = create_rw_signal(false);
+    // The series whose seasons are open, by Jellyfin id.
+    let series = create_rw_signal(None::<String>);
+    // Which media list the library screen shows. `None` is the game catalogue.
+    let library_kind = create_rw_signal(None::<String>);
     let focus = create_rw_signal(Focus { row: 0, col: 0, on_hero: true });
     let playing = create_rw_signal(None::<String>);
     let overlay = create_rw_signal(None::<crate::model::Item>);
@@ -444,6 +490,9 @@ pub fn App() -> impl IntoView {
             } else if overlay.get_untracked().is_some() {
                 overlay.set(None);
                 true
+            } else if series.get_untracked().is_some() {
+                series.set(None);
+                true
             } else if browsing.get_untracked() {
                 browsing.set(false);
                 true
@@ -480,6 +529,101 @@ pub fn App() -> impl IntoView {
     scroll::install_edge_scroll();
     let idle = freshness::IdleTracker::new();
 
+    let turn_slide = move |by: i32| {
+        slides.with_untracked(|s| {
+            let next = step_slide(slide_index.get_untracked(), by, s.len());
+            slide_id.set(s.get(next).map(|i| i.id.clone()));
+        });
+    };
+    let open_rail = move || {
+        let at = SECTIONS.iter().position(|s| *s == section.get_untracked()).unwrap_or(0);
+        rail_cursor.set(at);
+        rail_open.set(true);
+    };
+    let choose_section = move |chosen: Section| {
+        batch(|| {
+            rail_open.set(false);
+            overlay.set(None);
+            series.set(None);
+            browsing.set(false);
+            section.set(chosen);
+            slide_id.set(None);
+        });
+        let has_slides = slides.with_untracked(|s| !s.is_empty());
+        focus.set(section_start(has_slides));
+        // An empty section has nothing to focus, so the rail stays as the way on.
+        if shown_rows.with_untracked(|r| r.is_empty()) && !has_slides {
+            open_rail();
+        }
+        scroll::jump_to_top();
+    };
+    // Details for anything: a series' are its seasons.
+    let open_details = move |item: Item| {
+        if item.item_type == ItemType::Series {
+            series.set(item.series_id().map(str::to_string));
+        } else {
+            overlay.set(Some(item));
+        }
+    };
+
+    // A section can turn out to have no slides, leaving focus on nothing. Not before
+    // the rows have arrived, though, or focus would never start on the hero.
+    create_effect(move |_| {
+        let loaded = rows.with(|r| !r.is_empty());
+        if loaded && slides.with(|s| s.is_empty()) && focus.get_untracked().on_hero {
+            focus.set(section_start(false));
+        }
+    });
+
+    // Light the room from what's in focus. Waits a moment on a card, as crossing a
+    // row would otherwise flicker every colour along it.
+    {
+        let base = base.clone();
+        let light_token = store_value(0u32);
+        create_effect(move |_| {
+            let f = focus.get();
+            let target = if f.on_hero {
+                current_slide.get()
+            } else {
+                shown_rows.with(|r| r.get(f.row).and_then(|r| r.items.get(f.col)).cloned())
+            };
+            let Some(item) = target else { return };
+            let art = item
+                .image_url
+                .as_ref()
+                .or(item.poster_url.as_ref())
+                .map(|u| resolve_image_url(&base, u));
+            let token = light_token.get_value().wrapping_add(1);
+            light_token.set_value(token);
+            let wait = if f.on_hero { 0 } else { 160 };
+            set_timeout(
+                move || {
+                    if light_token.get_value() == token {
+                        art::light_by(art, item.title);
+                    }
+                },
+                std::time::Duration::from_millis(wait),
+            );
+        });
+    }
+
+    // The hero's words fade and its art dims as the rows take over.
+    window_event_listener(ev::scroll, move |_| {
+        let Some(win) = web_sys::window() else { return };
+        let y = win.scroll_y().unwrap_or(0.0);
+        scrolled.set(y > 40.0);
+        let width = win.inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let rem = scroll::rem(width).max(1.0);
+        if let Some(root) = gloo_utils::document().document_element() {
+            if let Ok(root) = root.dyn_into::<web_sys::HtmlElement>() {
+                let _ = root.style().set_property(
+                    "--scrolled",
+                    &format!("{:.3}", (y / (40.0 * rem)).clamp(0.0, 1.0)),
+                );
+            }
+        }
+    });
+
     // Input handling.
     {
         let base_for_input = base.clone();
@@ -489,6 +633,7 @@ pub fn App() -> impl IntoView {
             // A key press should always bring the focused card to you; only a
             // hover is position-sensitive (see scroll::should_scroll_for_focus).
             scroll::note_key_focus();
+            scroll::enter_key_mode();
             // Interacting after a long quiet spell means attention has come
             // back to the device; an active session never triggers this.
             if idle_for_input.note_input() {
@@ -533,9 +678,20 @@ pub fn App() -> impl IntoView {
                     playing.set(None);
                 } else if overlay.get_untracked().is_some() {
                     overlay.set(None);
+                } else if rail_open.get_untracked() {
+                    rail_open.set(false);
+                } else if series.get_untracked().is_some() {
+                    series.set(None);
                 } else if browsing.get_untracked() {
                     browsing.set(false);
+                } else {
+                    open_rail();
                 }
+                return;
+            }
+
+            // Nothing behind the player should move while it's up.
+            if playing.get_untracked().is_some() {
                 return;
             }
 
@@ -548,6 +704,35 @@ pub fn App() -> impl IntoView {
                     }
                     Direction::Info => overlay.set(None),
                     d => dom_nav::step(OVERLAY_SCOPE, d),
+                }
+                return;
+            }
+
+            // The rail, when open, sits above everything left to handle here.
+            if rail_open.get_untracked() {
+                match dir {
+                    Direction::Up => rail_cursor.update(|c| *c = c.saturating_sub(1)),
+                    Direction::Down => rail_cursor.update(|c| *c = (*c + 1).min(SECTIONS.len() - 1)),
+                    Direction::Select => choose_section(SECTIONS[rail_cursor.get_untracked()]),
+                    Direction::Right => rail_open.set(false),
+                    _ => {}
+                }
+                return;
+            }
+
+            // The seasons screen moves real focus between its two columns.
+            if series.get_untracked().is_some() {
+                let in_seasons = dom_nav::has_focus(SEASONS_SCOPE);
+                let scope = if in_seasons { SEASONS_SCOPE } else { EPISODES_SCOPE };
+                match dir {
+                    Direction::Select => {
+                        dom_nav::activate(scope);
+                    }
+                    Direction::Up | Direction::Down => dom_nav::step(scope, dir),
+                    Direction::Right if in_seasons => dom_nav::enter_at(EPISODES_SCOPE, "[data-next-up]"),
+                    Direction::Left if in_seasons => open_rail(),
+                    Direction::Left => dom_nav::enter_at(SEASONS_SCOPE, "[aria-current]"),
+                    _ => {}
                 }
                 return;
             }
@@ -586,6 +771,10 @@ pub fn App() -> impl IntoView {
                     return;
                 }
                 let items = browse_items.get_untracked();
+                if matches!(dir, Direction::Left) && f.col == 0 {
+                    open_rail();
+                    return;
+                }
                 if matches!(dir, Direction::Right) && browse::enters_rail(f, items.len()) {
                     // At the letter you're looking at, not back at the top.
                     dom_nav::enter_at(browse::RAIL_SCOPE, "[aria-current]");
@@ -595,7 +784,7 @@ pub fn App() -> impl IntoView {
                     Direction::Select | Direction::Info => {
                         let idx = browse::flat_index(browse_focus.get_untracked());
                         if let Some(item) = items.get(idx).cloned() {
-                            overlay.set(Some(item));
+                            open_details(item);
                         }
                     }
                     d => {
@@ -606,26 +795,27 @@ pub fn App() -> impl IntoView {
                 return;
             }
 
+            let f = focus.get_untracked();
+            let slide = current_slide.get_untracked();
             match dir {
                 Direction::Info => {
                     // Spec R7: open the detail overlay for the focused item.
-                    let current = rows.get_untracked();
-                    if let Some(item) = focused_item(&current, focus.get_untracked()) {
-                        overlay.set(Some(item));
+                    let current = shown_rows.get_untracked();
+                    if let Some(item) = focused_item(&current, f, slide.as_ref()) {
+                        open_details(item);
                     }
                 }
                 Direction::Select => {
-                    let current = rows.get_untracked();
-                    let f = focus.get_untracked();
+                    let current = shown_rows.get_untracked();
                     // On the hero, Select acts on whichever button is focused;
                     // otherwise Details would be unreachable by remote.
                     if f.on_hero && f.col >= 1 {
-                        if let Some(item) = focused_item(&current, f) {
-                            overlay.set(Some(item));
+                        if let Some(item) = slide {
+                            open_details(item);
                         }
                         return;
                     }
-                    if let Some(item) = focused_item(&current, f) {
+                    if let Some(item) = focused_item(&current, f, slide.as_ref()) {
                         // The hero's Play button plays; only cards open details.
                         if f.on_hero
                             && try_start_game_launch(
@@ -643,12 +833,33 @@ pub fn App() -> impl IntoView {
                             overlay,
                             browsing,
                             requests_media,
+                            library_kind,
+                            series,
                         );
                     }
                 }
+                // Left and Right turn the slide, and the first slide's left is the rail.
+                Direction::Left if f.on_hero => {
+                    if slide_index.get_untracked() == 0 {
+                        open_rail();
+                    } else {
+                        turn_slide(-1);
+                    }
+                }
+                Direction::Right if f.on_hero => turn_slide(1),
+                Direction::Left if f.col == 0 => open_rail(),
+                // A slide with no Play has only More info, so Up has nowhere to go.
+                Direction::Up
+                    if f.on_hero
+                        && slide.as_ref().map(|s| s.action.action_type == ActionType::Details)
+                            == Some(true) => {}
                 d => {
-                    let grid = focus_grid(&rows.get_untracked());
-                    focus.set(move_focus(&grid, focus.get_untracked(), d));
+                    let grid = focus_grid(&shown_rows.get_untracked());
+                    let next = move_focus(&grid, f, d);
+                    // A section with no slides has no hero to go up to.
+                    if !next.on_hero || !slides.with_untracked(|s| s.is_empty()) {
+                        focus.set(next);
+                    }
                 }
             }
         });
@@ -660,6 +871,8 @@ pub fn App() -> impl IntoView {
     let active_launch_for_rows = active_launch.clone();
     let base_for_browse = base.clone();
     let caps_for_browse = caps.clone();
+    let base_for_series = base.clone();
+    let caps_for_series = caps.clone();
     let active_launch_for_overlay = active_launch.clone();
     view! {
         <main id="home-player-root" data-testid="root">
@@ -680,17 +893,74 @@ pub fn App() -> impl IntoView {
                     <div class="boot" data-testid="boot-loading">"Loading…"</div>
                 }.into_view(),
             })}
-            {move || {
-                // Deliberately does NOT read `focus`: doing so re-rendered
-                // every card on every keypress, which reset each row's
-                // scrollLeft and made the smooth scroll animate from the far
-                // left of the row. Focus reaches the cards as a signal.
-                let rs = rows.get();
+            <div class="room"></div>
+            <Wall art=Signal::derive({
                 let base = base_for_view.clone();
-                let active_launch = active_launch_for_rows.clone();
-                let hero_item = select_hero(&rs);
-                view! {
-                    {hero_item.map(|hi| {
+                move || current_slide.with(|s| {
+                    s.as_ref().and_then(|i| i.image_url.as_ref()).map(|u| resolve_image_url(&base, u))
+                })
+            }) />
+            <Rail current=section open=rail_open cursor=rail_cursor
+                on_select=Callback::new(choose_section)
+                on_point=Callback::new(move |index: usize| rail_cursor.set(index))
+                on_pointer=Callback::new(move |arrived: bool| {
+                    if arrived {
+                        if !rail_open.get_untracked() {
+                            open_rail();
+                        }
+                    } else {
+                        rail_open.set(false);
+                    }
+                }) />
+            <section class="hero-stage" class:empty=move || slides.with(|s| s.is_empty())
+                 on:mousemove=move |ev: web_sys::MouseEvent| {
+                     hero_hovered.set(true);
+                     let width = web_sys::window()
+                         .and_then(|w| w.inner_width().ok())
+                         .and_then(|v| v.as_f64())
+                         .unwrap_or(0.0);
+                     let rem = scroll::rem(width);
+                     let on_control = ev.target()
+                         .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+                         .and_then(|el| el.closest("button").ok().flatten())
+                         .is_some();
+                     let edge = if on_control || scrolled.get_untracked() || slides.with_untracked(|s| s.len() < 2) {
+                         0
+                     } else {
+                         pointer_edge(ev.client_x() as f64, width, scroll::RAIL_RIGHT_REM * rem)
+                     };
+                     if edge != edge_dir.get_untracked() {
+                         edge_turns.set(0);
+                         edge_dir.set(edge);
+                     }
+                     edge_y.set(ev.client_y() as f64);
+                 }
+                 on:mouseleave=move |_| {
+                     hero_hovered.set(false);
+                     edge_dir.set(0);
+                 }
+                 on:click={
+                     let base = base_for_view.clone();
+                     let active_launch = active_launch_for_rows.clone();
+                     move |_| {
+                         // At a side, a click turns now rather than waiting for the ring.
+                         let edge = edge_dir.get_untracked();
+                         if edge != 0 {
+                             turn_slide(edge);
+                             return;
+                         }
+                         let Some(item) = current_slide.get_untracked() else { return };
+                         if !try_start_game_launch(&base, &item, launch, active_launch.clone()) {
+                             activate_item(item, playing, overlay, browsing, requests_media, library_kind, series);
+                         }
+                     }
+                 }>
+                {
+                    let base = base_for_view.clone();
+                    let active_launch = active_launch_for_rows.clone();
+                    move || current_slide.get().map(|hi| {
+                        let index = slide_index.get_untracked();
+                        let count = slides.with_untracked(|s| s.len());
                         // Spec R7: hero "Details" button opens the detail overlay.
                         let hi_for_details = hi.clone();
                         let hi_for_play = hi.clone();
@@ -700,6 +970,17 @@ pub fn App() -> impl IntoView {
                             <HeroBanner item=hi base=base.clone()
                                 focused=Signal::derive(move || focus.get().on_hero)
                                 focused_button=Signal::derive(move || focus.get().col)
+                                slide_count=count slide_index=index
+                                paused=Signal::derive(move || {
+                                    hero_hovered.get() || scrolled.get() || rail_open.get()
+                                        || !focus.get().on_hero || overlay.get().is_some()
+                                        || playing.get().is_some() || browsing.get()
+                                        || series.get().is_some() || launch.get().is_some()
+                                })
+                                on_slide_end=Callback::new(move |_| turn_slide(1))
+                                on_slide_pick=Callback::new(move |picked: usize| {
+                                    slide_id.set(slides.with_untracked(|s| s.get(picked).map(|i| i.id.clone())));
+                                })
                                 on_hover=Callback::new(move |btn: usize| {
                                     focus.set(Focus { row: 0, col: btn, on_hero: true })
                                 })
@@ -727,15 +1008,43 @@ pub fn App() -> impl IntoView {
                                         });
                                     }
                                 })
-                                on_details=Callback::new(move |_| overlay.set(Some(hi_for_details.clone()))) />
+                                on_details=Callback::new(move |_| open_details(hi_for_details.clone())) />
                         }
+                    })
+                }
+                <EdgeTurn dir=-1 active=edge_dir turns=edge_turns top=edge_y
+                    on_turn=Callback::new(move |by: i32| {
+                        turn_slide(by);
+                        edge_turns.update(|n| *n = n.wrapping_add(1));
+                    }) />
+                <EdgeTurn dir=1 active=edge_dir turns=edge_turns top=edge_y
+                    on_turn=Callback::new(move |by: i32| {
+                        turn_slide(by);
+                        edge_turns.update(|n| *n = n.wrapping_add(1));
+                    }) />
+            </section>
+            <div class="rows" data-testid="rows">
+            {move || {
+                // Deliberately does NOT read `focus`: doing so re-rendered
+                // every card on every keypress, which reset each row's
+                // scrollLeft and made the smooth scroll animate from the far
+                // left of the row. Focus reaches the cards as a signal.
+                let rs = shown_rows.get();
+                let base = base_for_view.clone();
+                let empty = rs.is_empty() && slides.with_untracked(|s| s.is_empty()) && !rows.with_untracked(|r| r.is_empty());
+                view! {
+                    {empty.then(|| view! {
+                        <div class="section-empty" data-testid="section-empty">
+                            <h1>{section.get_untracked().label()}</h1>
+                            <p>{section.get_untracked().empty_message()}</p>
+                        </div>
                     })}
                     {rs.into_iter().enumerate().map(|(idx, row)| {
                         let on_select = Callback::new(move |col: usize| {
                             // A click both moves focus and activates, so the card
                             // the pointer hit is the one that ends up highlighted.
                             focus.set(Focus { row: idx, col, on_hero: false });
-                            let current = rows.get_untracked();
+                            let current = shown_rows.get_untracked();
                             if let Some(item) = current.get(idx).and_then(|r| r.items.get(col)).cloned() {
                                 activate_item(
                                     item,
@@ -743,6 +1052,8 @@ pub fn App() -> impl IntoView {
                                     overlay,
                                     browsing,
                                     requests_media,
+                                    library_kind,
+                                    series,
                                 );
                             }
                         });
@@ -754,6 +1065,7 @@ pub fn App() -> impl IntoView {
                     }).collect_view()}
                 }
             }}
+            </div>
             {move || browsing.get().then(|| {
                 let base_for_store = base_for_browse.clone();
                 let active_launch_for_store = active_launch_for_browse.clone();
@@ -765,6 +1077,7 @@ pub fn App() -> impl IntoView {
                 view! {
                     <BrowseScreen base caps
                         requests_media=requests_media.get()
+                        library_kind=library_kind.get()
                         initial_source=initial_source
                         stores=stores.get()
                         on_open_store=Callback::new({
@@ -779,9 +1092,27 @@ pub fn App() -> impl IntoView {
                         })
                         items=browse_items total=browse_total focus=browse_focus
                         on_close=Callback::new(move |_| browsing.set(false))
-                        on_activate=Callback::new(move |item: Item| overlay.set(Some(item))) />
+                        on_activate=Callback::new(open_details) />
                 }
             })}
+            {
+                let base = base_for_series;
+                let caps = caps_for_series;
+                move || series.get().map(|series_id| view! {
+                    <SeriesScreen base=base.clone() caps=caps.clone() series_id
+                        playing=Signal::derive(move || playing.get().is_some())
+                        on_play=Callback::new(move |item: Item| {
+                            let action = item.action.clone();
+                            spawn_local(async move {
+                                match dispatch(&action).await {
+                                    Ok(DispatchOutcome::Play(url)) => playing.set(Some(url)),
+                                    Ok(_) => {}
+                                    Err(e) => leptos::logging::error!("dispatch error: {e}"),
+                                }
+                            });
+                        }) />
+                })
+            }
             {move || overlay.get().map(|item| {
                 // A job that has finished exists only in the WS-fed map, so
                 // graft it on before rendering — otherwise a failed install
@@ -841,6 +1172,10 @@ pub fn App() -> impl IntoView {
                             });
                         })
                         on_close=Callback::new(move |_| overlay.set(None))
+                        on_series=Callback::new(move |id: String| {
+                            overlay.set(None);
+                            series.set(Some(id));
+                        })
                         on_source=Callback::new(move |source: String| {
                             overlay.set(None);
                             requests_media.set(None);

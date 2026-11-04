@@ -1,4 +1,4 @@
-use home_player_web::components::hero::HeroBanner;
+use home_player_web::components::hero::{HeroBanner, Wall};
 use home_player_web::components::row::ContentRow;
 use home_player_web::nav::Focus;
 use leptos::Signal;
@@ -391,7 +391,7 @@ fn dom_hero_banner_details_button() {
         .unwrap()
         .expect("[data-testid='hero-details'] must be present");
 
-    assert_eq!(btn.text_content().unwrap_or_default(), "Details");
+    assert_eq!(btn.text_content().unwrap_or_default().trim(), "More info");
 
     remove_container(&container);
 }
@@ -494,9 +494,47 @@ fn dom_hero_banner_subtitle_rendered() {
     remove_container(&container);
 }
 
-/// HeroBanner backdrop img src is resolved correctly.
+/// The art hangs on the wall behind the page, so that it outlives each slide's words.
 #[wasm_bindgen_test]
-fn dom_hero_banner_backdrop_src() {
+async fn dom_wall_shows_the_art_it_is_given() {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! { <Wall art=Signal::derive(|| Some("http://base/proxy/j/Backdrop".to_string())) /> }
+    });
+
+    gloo_timers::future::TimeoutFuture::new(0).await;
+    let img = container.query_selector(".wall img").unwrap().expect("the wall must show the art");
+    assert_eq!(img.get_attribute("src").unwrap(), "http://base/proxy/j/Backdrop");
+
+    remove_container(&container);
+}
+
+/// With nothing to show, the wall is bare rather than holding the last slide's art.
+#[wasm_bindgen_test]
+fn dom_wall_is_bare_without_art() {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! { <Wall art=Signal::derive(|| None::<String>) /> }
+    });
+    assert!(container.query_selector(".wall img").unwrap().is_none());
+    remove_container(&container);
+}
+
+/// Art that can't load leaves nothing behind, not the last slide's art under new words.
+#[wasm_bindgen_test]
+async fn dom_wall_goes_bare_when_art_fails() {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! { <Wall art=Signal::derive(|| Some("http://127.0.0.1:1/gone.jpg".to_string())) /> }
+    });
+    gloo_timers::future::TimeoutFuture::new(300).await;
+    assert!(container.query_selector(".wall img").unwrap().is_none());
+    remove_container(&container);
+}
+
+/// One slide has no timer: there is nothing to turn to.
+#[wasm_bindgen_test]
+fn dom_hero_banner_one_slide_has_no_segments() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
@@ -506,15 +544,26 @@ fn dom_hero_banner_backdrop_src() {
                 on_hover=Callback::new(|_: usize| {}) />
         }
     });
+    assert!(container.query_selector("[data-testid=hero-segments]").unwrap().is_none());
+    remove_container(&container);
+}
 
-    let img = container
-        .query_selector("img.hero-art")
-        .unwrap()
-        .expect("img.hero-art must be present when image_url is set");
-
-    let src = img.get_attribute("src").expect("img.hero-art must have src");
-    assert_eq!(src, "http://base/proxy/j/Backdrop");
-
+/// One segment per slide, the earlier ones full and only the current one timing.
+#[wasm_bindgen_test]
+fn dom_hero_banner_marks_the_current_segment() {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <HeroBanner item=hero_item() base="http://base".to_string() focused=Signal::derive(|| false)
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {})
+                focused_button=Signal::derive(|| 0usize)
+                slide_count=3 slide_index=1
+                on_hover=Callback::new(|_: usize| {}) />
+        }
+    });
+    assert_eq!(container.query_selector_all(".hero-segment").unwrap().length(), 3);
+    assert_eq!(container.query_selector_all(".hero-segment.done").unwrap().length(), 1);
+    assert_eq!(container.query_selector_all(".hero-segment.current").unwrap().length(), 1);
     remove_container(&container);
 }
 

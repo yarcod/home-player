@@ -152,6 +152,11 @@ pub fn heading(is_requests: bool, source: &str) -> &'static str {
     }
 }
 
+/// A media list is named for what it lists.
+pub fn library_heading(kind: &str) -> &'static str {
+    if kind == "series" { "All series" } else { "All movies" }
+}
+
 /// "Steam Big Picture" is what Sunshine calls it; the button only needs "Steam".
 fn store_client_name(title: &str) -> &str {
     title.strip_suffix(" Big Picture").unwrap_or(title)
@@ -177,6 +182,9 @@ pub fn BrowseScreen(
     /// Not a leptos `optional` prop: that generates a setter taking the inner
     /// type, so an Option cannot be threaded through it.
     requests_media: Option<String>,
+    /// `Some(kind)` lists all movies or series, with genres for its filters.
+    #[prop(default = None)]
+    library_kind: Option<String>,
     /// The store to open filtered to, when arriving from a game's store flare.
     #[prop(optional)]
     initial_source: String,
@@ -187,6 +195,10 @@ pub fn BrowseScreen(
     on_open_store: Option<Callback<String>>,
 ) -> impl IntoView {
     let is_requests = requests_media.is_some();
+    let library_label = library_kind.as_deref().map(library_heading);
+    let is_library = library_kind.is_some();
+    // From the backend: unlike stores, a library's genres aren't known in advance.
+    let genres = create_rw_signal(Vec::<String>::new());
     let base_for_grid = base.clone();
     let source = create_rw_signal(initial_source);
     let error = create_rw_signal(None::<String>);
@@ -216,12 +228,14 @@ pub fn BrowseScreen(
             let base = base.clone();
             let caps = caps.clone();
             let media = requests_media.clone();
+            let kind = library_kind.clone();
             let src = source.get_untracked();
             async move {
                 let filter = if src.is_empty() { None } else { Some(src.as_str()) };
-                match &media {
-                    Some(m) => api::fetch_requests(&base, &caps, m, limit, offset).await,
-                    None => api::fetch_catalogue(&base, &caps, filter, None, limit, offset).await,
+                match (&media, &kind) {
+                    (Some(m), _) => api::fetch_requests(&base, &caps, m, limit, offset).await,
+                    (_, Some(k)) => api::fetch_library(&base, &caps, k, filter, limit, offset).await,
+                    _ => api::fetch_catalogue(&base, &caps, filter, None, limit, offset).await,
                 }
             }
         }
@@ -251,6 +265,9 @@ pub fn BrowseScreen(
                     Ok(page) => batch(|| {
                         total.set(page.total);
                         letters.set(page.letters);
+                        if is_library {
+                            genres.set(page.genres);
+                        }
                         if reset {
                             listing.update(|n| *n = n.wrapping_add(1));
                             items.set(page.items);
@@ -378,7 +395,9 @@ pub fn BrowseScreen(
     view! {
         <div class="browse-screen" data-testid="browse-screen">
             <div class="browse-header browse-nav">
-                <h1 class="browse-title">{move || heading(is_requests, &source.get())}</h1>
+                <h1 class="browse-title">{move || {
+                    library_label.unwrap_or_else(|| heading(is_requests, &source.get()))
+                }}</h1>
                 <span class="browse-count">
                     {move || format!("{} of {}", items.get().len(), total.get())}
                 </span>
@@ -399,18 +418,27 @@ pub fn BrowseScreen(
 
             <div class="browse-chips browse-nav" data-testid="browse-chips"
                  style=move || if is_requests { "display:none" } else { "" }>
-                {SOURCES.iter().map(|(value, label)| {
-                    let value = value.to_string();
-                    let for_class = value.clone();
-                    let select = select_source.clone();
-                    view! {
-                        <button class="browse-chip" data-nav=format!("chip-{}", *label)
-                                class:active=move || source.get() == for_class
-                                on:click=move |_| select(value.clone())>
-                            {*label}
-                        </button>
-                    }
-                }).collect_view()}
+                {move || {
+                    let chips: Vec<(String, String)> = if is_library {
+                        std::iter::once((String::new(), "All".to_string()))
+                            .chain(genres.get().into_iter().map(|g| (g.clone(), g)))
+                            .collect()
+                    } else {
+                        SOURCES.iter().map(|(v, l)| (v.to_string(), l.to_string())).collect()
+                    };
+                    let select_source = select_source.clone();
+                    chips.into_iter().map(|(value, label)| {
+                        let for_class = value.clone();
+                        let select = select_source.clone();
+                        view! {
+                            <button class="browse-chip" data-nav=format!("chip-{label}")
+                                    class:active=move || source.get() == for_class
+                                    on:click=move |_| select(value.clone())>
+                                {label.clone()}
+                            </button>
+                        }
+                    }).collect_view()
+                }}
             </div>
 
             {move || error.get().map(|e| view! {

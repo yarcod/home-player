@@ -103,36 +103,28 @@ fn zero_length_row_navigation_does_not_panic() {
 // --- the hero's own action row ----------------------------------------------
 
 #[wasm_bindgen_test]
-fn right_on_the_hero_moves_to_the_next_button() {
-    // Previously Left/Right on the hero returned focus unchanged, so Details
-    // could not be reached with a remote at all.
+fn left_and_right_on_the_hero_leave_focus_to_the_carousel() {
+    // They turn the slide, which the app does; focus itself stays put.
     let grid = Grid::new(vec![3]);
     let hero = Focus { row: 0, col: 0, on_hero: true };
-    assert_eq!(move_focus(&grid, hero, Direction::Right).col, 1);
+    assert_eq!(move_focus(&grid, hero, Direction::Right), hero);
+    assert_eq!(move_focus(&grid, hero, Direction::Left), hero);
 }
 
 #[wasm_bindgen_test]
-fn left_on_the_hero_moves_back() {
+fn up_from_play_reaches_more_info_and_down_comes_back() {
     let grid = Grid::new(vec![3]);
-    let on_details = Focus { row: 0, col: 1, on_hero: true };
-    assert_eq!(move_focus(&grid, on_details, Direction::Left).col, 0);
+    let play = Focus { row: 0, col: 0, on_hero: true };
+    let info = move_focus(&grid, play, Direction::Up);
+    assert_eq!((info.on_hero, info.col), (true, 1));
+    assert_eq!(move_focus(&grid, info, Direction::Up), info);
+    assert_eq!(move_focus(&grid, info, Direction::Down), play);
 }
 
 #[wasm_bindgen_test]
-fn hero_buttons_clamp_at_both_ends() {
-    let grid = Grid::new(vec![3]);
-    let first = Focus { row: 0, col: 0, on_hero: true };
-    assert_eq!(move_focus(&grid, first, Direction::Left).col, 0);
-    let last = Focus { row: 0, col: 1, on_hero: true };
-    assert_eq!(move_focus(&grid, last, Direction::Right).col, 1);
-}
-
-#[wasm_bindgen_test]
-fn hero_navigation_never_leaves_the_hero() {
-    let grid = Grid::new(vec![3]);
-    let hero = Focus { row: 0, col: 0, on_hero: true };
-    assert!(move_focus(&grid, hero, Direction::Right).on_hero);
-    assert!(move_focus(&grid, hero, Direction::Left).on_hero);
+fn more_info_comes_back_to_play_even_with_no_rows_below() {
+    let info = Focus { row: 0, col: 1, on_hero: true };
+    assert_eq!(move_focus(&Grid::new(vec![]), info, Direction::Down).col, 0);
 }
 
 #[wasm_bindgen_test]
@@ -147,10 +139,10 @@ fn entering_the_hero_resets_the_column() {
 }
 
 #[wasm_bindgen_test]
-fn leaving_the_hero_resets_the_column() {
+fn down_from_play_enters_the_rows_at_their_start() {
     let grid = Grid::new(vec![8]);
-    let on_details = Focus { row: 0, col: 1, on_hero: true };
-    let row = move_focus(&grid, on_details, Direction::Down);
+    let play = Focus { row: 0, col: 0, on_hero: true };
+    let row = move_focus(&grid, play, Direction::Down);
     assert!(!row.on_hero);
     assert_eq!(row.col, 0);
 }
@@ -322,7 +314,7 @@ fn a_hover_right_after_a_jump_does_not_count() {
 fn edge_scrolling_leaves_a_pointer_on_an_opted_out_control_alone() {
     use home_player_web::scroll::track_at;
     let host = add_to_body(
-        r#"<div class="browse-grid" style="position:fixed;inset:0;z-index:100"></div>
+        r#"<div class="row-track" style="position:fixed;inset:0;z-index:100"></div>
            <div data-no-edge-scroll style="position:fixed;top:0;right:0;width:100px;height:100%;z-index:101"></div>"#,
     );
     let win = web_sys::window().unwrap();
@@ -330,4 +322,30 @@ fn edge_scrolling_leaves_a_pointer_on_an_opted_out_control_alone() {
     assert!(track_at(width - 10.0, 50.0).is_none(), "pointer is on the rail");
     assert!(track_at(10.0, 50.0).is_some(), "pointer is elsewhere at an edge");
     host.remove();
+}
+
+// --- pointer zones beside the rail --------------------------------------------
+
+#[wasm_bindgen_test]
+fn nothing_scrolls_while_pointing_at_the_rail() {
+    use home_player_web::scroll::edge_scroll_speed_beside;
+    assert_eq!(edge_scroll_speed_beside(100.0, 1920.0, 238.0), 0.0);
+}
+
+#[wasm_bindgen_test]
+fn the_left_zone_starts_at_the_rail_and_the_right_zone_is_unchanged() {
+    use home_player_web::scroll::{edge_scroll_speed, edge_scroll_speed_beside, MAX_EDGE_SPEED_PX};
+    assert_eq!(edge_scroll_speed_beside(240.0, 1920.0, 238.0), -MAX_EDGE_SPEED_PX);
+    assert_eq!(edge_scroll_speed_beside(1919.0, 1920.0, 238.0), edge_scroll_speed(1919.0, 1920.0));
+}
+
+#[wasm_bindgen_test]
+fn the_page_scrolls_only_near_the_top_and_bottom() {
+    use home_player_web::scroll::{vertical_scroll_speed, MAX_VERTICAL_SPEED_PX};
+    // 9rem is 90px on a 1920-wide screen.
+    assert_eq!(vertical_scroll_speed(500.0, 1080.0, 1920.0), 0.0);
+    assert_eq!(vertical_scroll_speed(0.0, 1080.0, 1920.0), -MAX_VERTICAL_SPEED_PX);
+    assert_eq!(vertical_scroll_speed(1080.0, 1080.0, 1920.0), MAX_VERTICAL_SPEED_PX);
+    let shallow = vertical_scroll_speed(1000.0, 1080.0, 1920.0);
+    assert!(shallow > 0.0 && shallow < MAX_VERTICAL_SPEED_PX / 2.0);
 }

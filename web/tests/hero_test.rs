@@ -1,178 +1,192 @@
-use home_player_web::hero::select_hero;
-use home_player_web::model::Row;
+use home_player_web::hero::{
+    clock, hero_facts, pointer_edge, rating_label, select_slides, step_slide, Fact, MAX_SLIDES,
+};
+use home_player_web::model::{Item, Row};
 use wasm_bindgen_test::*;
 
 wasm_bindgen_test_configure!(run_in_browser);
 
-fn rows_from(json: &str) -> Vec<Row> {
-    serde_json::from_str(json).unwrap()
+fn item(id: &str, extra: &str) -> String {
+    format!(
+        r#"{{"id":"{id}","title":"{id}","type":"movie","image_url":"/art/{id}.jpg",
+             "action":{{"type":"url","value":"u"}}{extra}}}"#
+    )
 }
 
-const ITEM: &str = r#"{"id":"X","title":"T","type":"episode","action":{"type":"url","value":"u"}}"#;
-
-const GAME_ELIGIBLE: &str = r#"{"id":"gamesync:steam-1","title":"Elden Ring","type":"game",
-  "image_url":"/proxy/gamesync/backdrops/steam-1.jpg","logo_url":"/proxy/gamesync/logos/steam-1.png",
-  "metadata":{"state":"installed","has_backdrop":true},
-  "action":{"type":"details","value":"gamesync:steam-1"}}"#;
-
-#[wasm_bindgen_test]
-fn priority1_binge_wins() {
-    let json = format!(r#"[
-      {{"id":"continue-watching","title":"C","card_style":"landscape-inset","priority":10,
-        "items":[{{"id":"cw","title":"CW","type":"movie","progress":0.5,"action":{{"type":"url","value":"u"}}}}]}},
-      {{"id":"up-next","title":"U","card_style":"landscape-inset","priority":20,
-        "items":[{{"id":"binge","title":"B","type":"episode","metadata":{{"binge":true}},"action":{{"type":"url","value":"u"}}}}]}}
-    ]"#);
-    let rows = rows_from(&json);
-    assert_eq!(select_hero(&rows).unwrap().id, "binge");
+fn row(id: &str, items: &[String]) -> String {
+    format!(
+        r#"{{"id":"{id}","title":"T","card_style":"poster","priority":1,"items":[{}]}}"#,
+        items.join(",")
+    )
 }
 
+fn slides(rows: &[String]) -> Vec<String> {
+    let parsed: Vec<Row> = serde_json::from_str(&format!("[{}]", rows.join(","))).unwrap();
+    select_slides(&parsed).into_iter().map(|i| i.id).collect()
+}
+
+const IN_PROGRESS: &str = r#","progress":0.5"#;
+const BINGE: &str = r#","metadata":{"binge":true}"#;
+const GAME: &str = r#","logo_url":"/l.png","metadata":{"state":"installed","has_backdrop":true}"#;
+
 #[wasm_bindgen_test]
-fn priority2_in_progress_when_no_binge() {
-    let json = format!(r#"[
-      {{"id":"continue-watching","title":"C","card_style":"landscape-inset","priority":10,
-        "items":[{{"id":"cw","title":"CW","type":"movie","progress":0.5,"action":{{"type":"url","value":"u"}}}}]}},
-      {{"id":"up-next","title":"U","card_style":"landscape-inset","priority":20,
-        "items":[{}]}}
-    ]"#, ITEM);
-    let rows = rows_from(&json);
-    assert_eq!(select_hero(&rows).unwrap().id, "cw");
+fn no_rows_means_no_slides() {
+    assert!(slides(&[]).is_empty());
 }
 
 #[wasm_bindgen_test]
-fn priority3_up_next_when_nothing_in_progress() {
-    let json = format!(r#"[
-      {{"id":"up-next","title":"U","card_style":"landscape-inset","priority":20,"items":[{}]}}
-    ]"#, ITEM);
-    let rows = rows_from(&json);
-    assert_eq!(select_hero(&rows).unwrap().id, "X");
+fn a_binge_comes_first() {
+    let found = slides(&[
+        row("continue-watching", &[item("cw", IN_PROGRESS)]),
+        row("up-next", &[item("binge", BINGE)]),
+    ]);
+    assert_eq!(found[0], "binge");
 }
 
 #[wasm_bindgen_test]
-fn priority4_recently_added_fallback() {
-    let json = format!(r#"[
-      {{"id":"recently-added-movies","title":"R","card_style":"poster","priority":30,"items":[{}]}}
-    ]"#, ITEM);
-    let rows = rows_from(&json);
-    assert_eq!(select_hero(&rows).unwrap().id, "X");
+fn carrying_on_comes_before_what_is_new() {
+    let found = slides(&[
+        row("recently-added-movies", &[item("new", "")]),
+        row("continue-watching", &[item("cw", IN_PROGRESS)]),
+    ]);
+    assert_eq!(found, ["cw", "new"]);
 }
 
 #[wasm_bindgen_test]
-fn priority5_favorites_when_empty_library() {
-    let json = format!(r#"[
-      {{"id":"favorites","title":"F","card_style":"landscape-inset","priority":1,"items":[{}]}}
-    ]"#, ITEM);
-    let rows = rows_from(&json);
-    assert_eq!(select_hero(&rows).unwrap().id, "X");
+fn kinds_take_turns_so_one_row_cannot_fill_the_carousel() {
+    let found = slides(&[
+        row("continue-watching", &[item("cw1", IN_PROGRESS), item("cw2", IN_PROGRESS), item("cw3", IN_PROGRESS)]),
+        row("recently-added-movies", &[item("new1", ""), item("new2", "")]),
+        row("games", &[item("game1", GAME)]),
+    ]);
+    assert_eq!(found, ["cw1", "new1", "game1", "cw2", "new2", "cw3"]);
 }
 
 #[wasm_bindgen_test]
-fn none_when_no_candidates() {
-    let rows: Vec<Row> = vec![];
-    assert!(select_hero(&rows).is_none());
+fn recent_titles_with_logos_go_first() {
+    let found = slides(&[row(
+        "recently-added-movies",
+        &[item("plain", ""), item("logo", r#","logo_url":"/l.png""#)],
+    )]);
+    assert_eq!(found, ["logo", "plain"]);
 }
 
 #[wasm_bindgen_test]
-fn tier2_beats_tier3() {
-    // Tier 2: continue-watching item with progress in (0,1)
-    // Tier 3: up-next first item (no binge flag)
-    // Tier 2 should win
-    let json = format!(r#"[
-      {{"id":"continue-watching","title":"C","card_style":"landscape-inset","priority":10,
-        "items":[{{"id":"cw-progress","title":"CW","type":"movie","progress":0.5,"action":{{"type":"url","value":"u"}}}}]}},
-      {{"id":"up-next","title":"U","card_style":"landscape-inset","priority":20,
-        "items":[{{"id":"upnext-no-binge","title":"UN","type":"episode","action":{{"type":"url","value":"u"}}}}]}}
-    ]"#);
-    let rows = rows_from(&json);
-    assert_eq!(select_hero(&rows).unwrap().id, "cw-progress", "Tier 2 (continue-watching) should beat Tier 3 (up-next)");
+fn the_carousel_is_capped() {
+    let many: Vec<String> = (0..20).map(|n| item(&format!("n{n}"), "")).collect();
+    assert_eq!(slides(&[row("recently-added-movies", &many)]).len(), MAX_SLIDES);
 }
 
 #[wasm_bindgen_test]
-fn tier3_beats_tier4() {
-    // Tier 3: up-next first item (no binge flag)
-    // Tier 4: recently-added row first item
-    // Tier 3 should win (no Tier 1/2 candidates)
-    let json = format!(r#"[
-      {{"id":"up-next","title":"U","card_style":"landscape-inset","priority":20,
-        "items":[{{"id":"upnext-first","title":"UN","type":"episode","action":{{"type":"url","value":"u"}}}}]}},
-      {{"id":"recently-added-shows","title":"R","card_style":"poster","priority":30,
-        "items":[{{"id":"recent-first","title":"RF","type":"movie","action":{{"type":"url","value":"u"}}}}]}}
-    ]"#);
-    let rows = rows_from(&json);
-    assert_eq!(select_hero(&rows).unwrap().id, "upnext-first", "Tier 3 (up-next) should beat Tier 4 (recently-added)");
+fn a_series_appears_once() {
+    let episode = |id: &str| {
+        format!(
+            r#"{{"id":"{id}","title":"Severance","type":"episode","image_url":"/a.jpg",
+                 "action":{{"type":"url","value":"u"}}}}"#
+        )
+    };
+    let found = slides(&[row("up-next", &[episode("e1"), episode("e2")])]);
+    assert_eq!(found, ["e1"]);
 }
 
 #[wasm_bindgen_test]
-fn tier4_recently_added_beats_game() {
-    let json = format!(r#"[
-      {{"id":"recently-added-movies","title":"R","card_style":"poster","priority":30,"items":[{}]}},
-      {{"id":"games","title":"G","card_style":"landscape-inset","priority":50,"items":[{}]}}
-    ]"#, ITEM, GAME_ELIGIBLE);
-    let rows = rows_from(&json);
-    assert_eq!(select_hero(&rows).unwrap().id, "X");
+fn a_title_with_no_art_is_never_a_slide() {
+    let bare = r#"{"id":"bare","title":"B","type":"movie","action":{"type":"url","value":"u"}}"#;
+    assert!(slides(&[row("recently-added-movies", &[bare.to_string()])]).is_empty());
 }
 
 #[wasm_bindgen_test]
-fn game_with_backdrop_and_logo_beats_favorites() {
-    let json = format!(r#"[
-      {{"id":"favorites","title":"F","card_style":"landscape-inset","priority":1,"items":[{}]}},
-      {{"id":"games","title":"G","card_style":"landscape-inset","priority":50,"items":[{}]}}
-    ]"#, ITEM, GAME_ELIGIBLE);
-    let rows = rows_from(&json);
-    assert_eq!(select_hero(&rows).unwrap().id, "gamesync:steam-1");
-}
-
-#[wasm_bindgen_test]
-fn game_without_real_backdrop_never_heroes() {
+fn only_installed_games_with_a_real_backdrop_and_a_logo_qualify() {
     // has_backdrop:false means image_url is a letterboxing 600x900 cover fallback.
-    let json = r#"[
-      {"id":"games","title":"G","card_style":"landscape-inset","priority":50,"items":[
-        {"id":"g-cover-only","title":"C","type":"game",
-         "image_url":"/proxy/gamesync/covers/c.jpg","logo_url":"/proxy/gamesync/logos/c.png",
-         "metadata":{"state":"installed","has_backdrop":false},
-         "action":{"type":"details","value":"g-cover-only"}}]}
-    ]"#;
-    let rows = rows_from(json);
-    assert!(select_hero(&rows).is_none());
+    let cover_only = item("cover", r#","logo_url":"/l.png","metadata":{"state":"installed","has_backdrop":false}"#);
+    let no_logo = item("nologo", r#","metadata":{"state":"installed","has_backdrop":true}"#);
+    let uninstalled = item("uninstalled", r#","logo_url":"/l.png","metadata":{"state":"not_installed","has_backdrop":true}"#);
+    let good = item("good", GAME);
+    assert_eq!(slides(&[row("games", &[cover_only, no_logo, uninstalled, good])]), ["good"]);
 }
 
 #[wasm_bindgen_test]
-fn game_without_logo_never_heroes() {
-    let json = r#"[
-      {"id":"games","title":"G","card_style":"landscape-inset","priority":50,"items":[
-        {"id":"g-no-logo","title":"N","type":"game",
-         "image_url":"/proxy/gamesync/backdrops/n.jpg",
-         "metadata":{"state":"installed","has_backdrop":true},
-         "action":{"type":"details","value":"g-no-logo"}}]}
-    ]"#;
-    let rows = rows_from(json);
-    assert!(select_hero(&rows).is_none());
+fn favorites_are_the_last_resort() {
+    assert_eq!(slides(&[row("favorites", &[item("fav", "")])]), ["fav"]);
 }
 
 #[wasm_bindgen_test]
-fn uninstalled_game_never_heroes() {
-    let json = r#"[
-      {"id":"games","title":"G","card_style":"landscape-inset","priority":50,"items":[
-        {"id":"g-uninstalled","title":"U","type":"game",
-         "image_url":"/proxy/gamesync/backdrops/u.jpg","logo_url":"/proxy/gamesync/logos/u.png",
-         "metadata":{"state":"not_installed","has_backdrop":true},
-         "action":{"type":"details","value":"g-uninstalled"}}]}
-    ]"#;
-    let rows = rows_from(json);
-    assert!(select_hero(&rows).is_none());
+fn slides_go_round_at_both_ends() {
+    assert_eq!(step_slide(2, 1, 3), 0);
+    assert_eq!(step_slide(0, -1, 3), 2);
+    assert_eq!(step_slide(0, 1, 0), 0);
 }
 
 #[wasm_bindgen_test]
-fn first_eligible_game_wins_within_row() {
-    // Row order is recently-installed-first from the backend; skip ineligible leaders.
-    let json = format!(r#"[
-      {{"id":"games","title":"G","card_style":"landscape-inset","priority":50,"items":[
-        {{"id":"g-cover-only","title":"C","type":"game",
-         "image_url":"/proxy/gamesync/covers/c.jpg","logo_url":"/proxy/gamesync/logos/c.png",
-         "metadata":{{"state":"installed","has_backdrop":false}},
-         "action":{{"type":"details","value":"g-cover-only"}}}},
-        {}]}}
-    ]"#, GAME_ELIGIBLE);
-    let rows = rows_from(&json);
-    assert_eq!(select_hero(&rows).unwrap().id, "gamesync:steam-1");
+fn a_pointer_turns_the_slide_only_at_the_sides_and_never_on_the_rail() {
+    let (width, rail) = (1920.0, 238.0);
+    assert_eq!(pointer_edge(100.0, width, rail), 0);
+    assert_eq!(pointer_edge(250.0, width, rail), -1);
+    assert_eq!(pointer_edge(1000.0, width, rail), 0);
+    assert_eq!(pointer_edge(1900.0, width, rail), 1);
+}
+
+fn with_metadata(json: &str, progress: Option<f64>) -> Item {
+    let progress = progress.map(|p| format!(r#","progress":{p}"#)).unwrap_or_default();
+    serde_json::from_str(&format!(
+        r#"{{"id":"x","title":"T","type":"movie","action":{{"type":"url","value":"u"}},"metadata":{json}{progress}}}"#
+    ))
+    .unwrap()
+}
+
+#[wasm_bindgen_test]
+fn clock_reads_as_people_say_it() {
+    assert_eq!(clock(45.0), "45 min");
+    assert_eq!(clock(60.0), "1 h");
+    assert_eq!(clock(72.0), "1 h 12 min");
+}
+
+#[wasm_bindgen_test]
+fn ratings_show_out_of_ten_whatever_the_source() {
+    assert_eq!(rating_label(84.0), "8.4");
+    assert_eq!(rating_label(100.0), "10.0");
+}
+
+#[wasm_bindgen_test]
+fn an_unstarted_title_says_what_it_is() {
+    let facts = hero_facts(&with_metadata(
+        r#"{"year":2024,"runtime_minutes":120,"certificate":"PG-13","rating":84,"genres":["Drama","War"]}"#,
+        None,
+    ));
+    assert_eq!(
+        facts,
+        [
+            Fact::Plain("2024".into()),
+            Fact::Plain("2 h".into()),
+            Fact::Certificate("PG-13".into()),
+            Fact::Rating("8.4".into()),
+            Fact::Plain("Drama".into()),
+            Fact::Plain("War".into()),
+        ]
+    );
+}
+
+#[wasm_bindgen_test]
+fn a_title_underway_says_what_is_left_instead() {
+    let facts = hero_facts(&with_metadata(
+        r#"{"year":2024,"runtime_minutes":120,"genres":["Drama"]}"#,
+        Some(0.5),
+    ));
+    assert_eq!(facts, [Fact::Plain("1 h left".into()), Fact::Plain("2024".into())]);
+}
+
+#[wasm_bindgen_test]
+fn a_game_names_its_store() {
+    let facts = hero_facts(&with_metadata(r#"{"source":"steam"}"#, None));
+    assert_eq!(facts, [Fact::Plain("Steam".into())]);
+}
+
+#[wasm_bindgen_test]
+fn a_series_never_says_how_long_is_left() {
+    let series: Item = serde_json::from_str(
+        r#"{"id":"s","title":"S","type":"series","progress":0.29,"metadata":{"runtime_minutes":45,"year":2020},
+            "action":{"type":"details","value":"s"}}"#,
+    )
+    .unwrap();
+    assert_eq!(hero_facts(&series)[0], Fact::Plain("2020".into()));
 }

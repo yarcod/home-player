@@ -1,284 +1,389 @@
+// Paper is the only fixed colour: everything else is lit by the art (see art.rs).
+// 1rem is 10px on a 1920-wide screen, so the whole layout scales with the TV.
+@font-face { font-family: Gothic; src: url(fonts/URWGothic-Book.otf); font-weight: 400; }
+@font-face { font-family: Gothic; src: url(fonts/URWGothic-Demi.otf); font-weight: 600; }
+
+// Registered so that a change of art fades the room rather than snapping it.
+@property --a1 { syntax: '<color>'; inherits: true; initial-value: #3a2a4a; }
+@property --a2 { syntax: '<color>'; inherits: true; initial-value: #5a3a3a; }
+@property --glow { syntax: '<color>'; inherits: true; initial-value: #c9a0ff; }
+
 :root {
-  --bg: #000000;
-  --accent: #3daee9;
-  --text: #ffffff;
-  --text-dim: rgba(255, 255, 255, 0.6);
-  --poster-w: 180px;
-  --row-gap: 1rem;
+  font-size: calc(100vw / 192);
+  --paper: #fff9ec;
+  --ink: color-mix(in oklab, var(--a1) 55%, #000);
+  --glass: color-mix(in oklab, var(--paper) 13%, transparent);
+  --hair: color-mix(in oklab, var(--paper) 24%, transparent);
+  --text: var(--paper);
+  --text-dim: color-mix(in oklab, var(--paper) 72%, transparent);
+  --rail-w: 9.6rem;
+  --rail-x: 2.8rem;
+  --inset: 16.4rem;
+  --poster-w: 25rem;
+  --row-gap: 2.4rem;
+  --scrolled: 0;
+  --cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='44'%3E%3Ccircle cx='22' cy='22' r='15' fill='%23fff9ec55' stroke='%23fff9ec' stroke-width='4'/%3E%3Ccircle cx='22' cy='22' r='18' fill='none' stroke='%2300000055' stroke-width='2'/%3E%3C/svg%3E") 22 22, auto;
+  transition: --a1 1.5s ease, --a2 1.5s ease, --glow 1.5s ease;
 }
-* { box-sizing: border-box; }
-body { background: var(--bg); color: var(--text); font-family: system-ui, sans-serif; }
-.boot { padding: 2rem; }
+* { box-sizing: border-box; cursor: inherit; }
+html { scrollbar-width: none; }
+html::-webkit-scrollbar { display: none; }
+body { margin: 0; background: var(--a1); color: var(--text); cursor: var(--cursor);
+       font: 400 2.6rem/1.4 Gothic, "Century Gothic", Futura, sans-serif; -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; }
+h1, h2, p { margin: 0; }
 
-.card { position: relative; border-radius: 8px; overflow: hidden; flex: 0 0 auto; cursor: pointer;
-        transition: transform 180ms cubic-bezier(.2,.8,.2,1),
-                    box-shadow 180ms cubic-bezier(.2,.8,.2,1); background: #0a0a0a; }
-.card.focused { transform: scale(1.1); box-shadow: 0 0 0 3px var(--accent), 0 0 24px var(--accent); z-index: 2; }
-.card .card-art { width: 100%; height: 100%; object-fit: cover; display: block; }
-.card.landscape, .card.landscape-inset { width: 320px; aspect-ratio: 16/9; }
-.card.poster { width: var(--poster-w); aspect-ratio: 2/3; }
-// Same wash as .browse-card, so cards without art read as tiles rather than holes.
-.card-art-tile { background: linear-gradient(135deg, rgba(61,174,233,.35), rgba(0,0,0,.6)); }
-// Bottom padding and the poster title's offset both clear the progress bar.
-.card-caption { position: absolute; left: 0; right: 0; bottom: 0; padding: .5rem .6rem 1rem;
-                background: linear-gradient(transparent, rgba(0,0,0,.85)); display: flex; flex-direction: column; }
-.card-title { font-weight: 600; font-size: .95rem; }
-.card-subtitle { color: var(--text-dim); font-size: .8rem; }
-.poster-title { position: absolute; bottom: .9rem; left: .5rem; right: .5rem; }
-.badge { position: absolute; top: .4rem; right: .4rem; background: var(--accent); color: #000;
-         font-size: .7rem; padding: .1rem .4rem; border-radius: 4px; }
-// White, not the accent: the bar sits against the bottom edge, where the focused
-// card's accent ring runs right beside it and would swallow an accent fill. The
-// track is opaque so it reads the same over any artwork, from across a room.
-.progress { position: absolute; left: 0; right: 0; bottom: 0; height: 8px; background: #555;
-            box-shadow: 0 -1px 0 rgba(0,0,0,.6); }
-.progress-fill { height: 100%; background: #fff; }
+// The remote is in charge: no pointer, and nothing under it reacts to rows sliding by.
+body.keys, body.keys * { cursor: none; }
+body.keys .hero-stage, body.keys .rows, body.keys .rail, body.keys .rail-rim,
+body.keys .browse-grid, body.keys .alpha-rail, body.keys .series-body { pointer-events: none; }
 
-.content-row { padding: .5rem 0 0; }
-.row-title { margin: 0 0 .6rem 2rem; font-size: 1.1rem; color: var(--text-dim); }
-.row-title.active { color: var(--text); }
-// The track scrolls horizontally, which makes overflow-y compute to auto as
-// well — so the focused card's scale and its 24px glow were being sliced off
-// top and bottom. The vertical padding is the room they need; the row's own
-// bottom padding shrinks to keep the rhythm between rows unchanged.
-// 2rem clears both halves of the focus treatment: the card grows ~9px per
-// side at scale 1.1, and its glow blurs 24px beyond that. Measured at 1.25rem
-// the card fit but the halo was still being sliced.
-// NO scroll-behavior: smooth here. Edge scrolling sets scrollLeft every
-// animation frame, and with smooth behaviour each assignment starts a fresh
-// eased animation toward a target a few dozen pixels away — which the next
-// frame then retargets. The result is a fraction of the intended speed, no
-// matter how high the constant. Keyboard navigation is unaffected: it calls
-// scrollIntoView with an explicit behavior, which does not depend on this.
-.row-track { display: flex; gap: var(--row-gap); padding: 2rem; overflow-x: auto;
-             scrollbar-width: none; }
+@mixin room-fill {
+  background:
+    radial-gradient(110% 95% at 0% 0%, var(--a2), transparent 64%),
+    radial-gradient(120% 90% at 90% 115%, var(--a2), transparent 62%),
+    var(--a1);
+}
+// Blur is a bonus, as the TV's webview can run with compositing off and then draws
+// none. Anything with text on it has to be opaque enough to read without it.
+@mixin frosted($blur: 2.6rem) {
+  -webkit-backdrop-filter: blur($blur) saturate(1.5);
+  backdrop-filter: blur($blur) saturate(1.5);
+}
+
+.boot { position: relative; z-index: 3; padding: 4rem 4rem 4rem var(--inset); }
+.room { position: fixed; inset: 0; @include room-fill; }
+
+// The art never meets an edge: it masks away left and down into the room.
+.wall { position: fixed; top: 0; right: 0; width: 86vw; height: 93vh; overflow: hidden;
+  opacity: calc(1 - .5 * var(--scrolled));
+  -webkit-mask-image: linear-gradient(to right, transparent 2%, rgba(0,0,0,.22) 22%, rgba(0,0,0,.72) 44%, #000 60%), linear-gradient(to bottom, #000 36%, rgba(0,0,0,.62) 64%, rgba(0,0,0,.18) 85%, transparent 100%);
+  mask-image: linear-gradient(to right, transparent 2%, rgba(0,0,0,.22) 22%, rgba(0,0,0,.72) 44%, #000 60%), linear-gradient(to bottom, #000 36%, rgba(0,0,0,.62) 64%, rgba(0,0,0,.18) 85%, transparent 100%);
+  -webkit-mask-composite: source-in; mask-composite: intersect; }
+.wall img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0;
+  transition: opacity 1.5s ease; will-change: transform, opacity; }
+.wall img.in { opacity: 1; }
+// A slow push-in, drifting a different way each slide.
+.wall img.drift-a { transform-origin: 70% 40%; animation: drift-a 20s linear forwards; }
+.wall img.drift-b { transform-origin: 35% 55%; animation: drift-b 20s linear forwards; }
+@keyframes drift-a { from { transform: scale(1.02); } to { transform: scale(1.17) translateX(-1%); } }
+@keyframes drift-b { from { transform: scale(1.02); } to { transform: scale(1.17) translateX(1%); } }
+
+// --- hero ---------------------------------------------------------------------
+.hero-stage { position: relative; z-index: 2; height: 70vh; }
+.hero-stage.empty { height: 12rem; }
+.hero { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end;
+        padding: 0 0 3.2rem var(--inset); }
+.hero::before { content: ""; position: absolute; inset: 18rem auto 0 0; width: 118rem; pointer-events: none;
+  background: radial-gradient(farthest-side at 0% 72%, color-mix(in oklab, var(--a1) 72%, transparent), transparent); }
+.hero-copy, .hero-actions { position: relative; opacity: calc(1 - var(--scrolled)); }
+.hero-copy { max-width: 92rem; display: flex; flex-direction: column; align-items: flex-start;
+             animation: slide-in .62s cubic-bezier(.2,.8,.2,1); }
+@keyframes slide-in { from { opacity: 0; transform: translateX(3rem); } }
+.hero-logo { display: block; max-width: 64rem; max-height: 21rem; object-fit: contain; object-position: left bottom;
+             filter: drop-shadow(0 .3rem 2.4rem rgba(0,0,0,.5)); }
+.hero-title { font-weight: 600; font-size: 8.8rem; line-height: 1; letter-spacing: -.025em; max-width: 88rem;
+              text-shadow: 0 .3rem 3rem rgba(0,0,0,.35); }
+.hero-title.long { font-size: 6.2rem; line-height: 1.05; }
+.hero-subtitle { font-weight: 600; font-size: 3rem; margin-top: 1.4rem; text-shadow: 0 .1rem 1.6rem rgba(0,0,0,.5); }
+.hero-facts { display: flex; align-items: center; gap: 2.4rem; margin-top: 1.6rem; font-weight: 600; white-space: nowrap;
+              text-shadow: 0 .1rem 1.4rem rgba(0,0,0,.55); }
+.fact-certificate { border: .2rem solid currentColor; border-radius: .8rem; padding: 0 .9rem; font-size: 2.4rem; line-height: 1.35; }
+.fact-rating { display: inline-flex; align-items: center; gap: .7rem; }
+.fact-rating svg { width: 2.4rem; height: 2.4rem; }
+.hero-description { margin-top: 1.2rem; line-height: 1.42; max-width: 76rem; display: -webkit-box; -webkit-box-orient: vertical;
+                    -webkit-line-clamp: 2; overflow: hidden; text-shadow: 0 .1rem 1.6rem rgba(0,0,0,.6); }
+.hero-progress { width: 44rem; max-width: 100%; height: 1rem; margin-top: 1.6rem; border-radius: 1rem; overflow: hidden;
+                 background: rgba(0,0,0,.55); }
+.hero-progress-fill { height: 100%; background: var(--paper); border-radius: inherit; box-shadow: 0 0 1.4rem var(--glow); }
+.hero-actions { display: flex; align-items: center; gap: 4rem; margin-top: 1.6rem; }
+
+// The one button: a glass pill that fills with paper when it's the target.
+.hero-btn { display: inline-flex; align-items: center; gap: 1.4rem; padding: 0 3rem; height: 6.2rem; font-weight: 600;
+            white-space: nowrap; border-radius: 99rem; background: var(--glass); border: .15rem solid var(--hair);
+            outline: none; transform-origin: left center; @include frosted(2rem);
+            transition: transform .18s ease, background .18s ease, box-shadow .18s ease; }
+.hero-btn svg { width: 1em; height: 1em; flex: none; }
+.hero-btn.primary { height: 8.6rem; padding: 0 4.6rem 0 3.8rem; font-size: 3.4rem; }
+.hero-info { margin-top: 1.6rem; }
+.hero-btn.focused, .hero-btn:focus, .gpu-profile-btn:focus, .browse-chip:focus, .browse-close:focus,
+.launch-confirm:focus, .launch-cancel:focus, .overlay-source:focus, .series-season:focus, .player-close:focus,
+.player-subtitles:focus, .player-audio:focus {
+  outline: none; background: var(--paper); color: var(--ink); border-color: var(--paper); transform: scale(1.05);
+  box-shadow: 0 0 0 .5rem color-mix(in oklab, var(--paper) 35%, transparent), 0 1.2rem 5rem var(--glow); }
+
+// One segment per slide. The current one's fill is the timer: its animation's end
+// turns the slide, so holding the animation holds the slide.
+.hero-segments { display: flex; gap: 1rem; }
+.hero-segment { display: block; width: 8.4rem; padding: 2.4rem 0; border: 0; background: none; outline: none; }
+.hero-segment i { display: block; height: .9rem; border-radius: .9rem; overflow: hidden;
+                  background: color-mix(in oklab, var(--paper) 30%, transparent); }
+.hero-segment b { display: block; height: 100%; background: var(--paper); border-radius: inherit;
+                  transform: scaleX(0); transform-origin: left; }
+.hero-segment.done b { transform: scaleX(1); }
+.hero-segment.current b { animation: slide-timer 9s linear forwards; }
+.hero-segment.current.held b { animation-play-state: paused; }
+@keyframes slide-timer { to { transform: scaleX(1); } }
+
+// Resting at a hero edge: the ring shows how long until the slide changes.
+.edge-turn { position: fixed; width: 9.6rem; height: 9.6rem; margin-top: -4.8rem; border-radius: 50%; display: grid;
+             place-items: center; background: var(--glass); border: .15rem solid var(--hair); @include frosted(2rem);
+             opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 4; }
+.edge-turn.on { opacity: 1; }
+.edge-turn.left { left: calc(var(--rail-x) + var(--rail-w) + 1.2rem); }
+.edge-turn.right { right: 2.8rem; }
+.edge-chevron { width: 3.6rem; height: 3.6rem; }
+.edge-ring { position: absolute; inset: -.15rem; transform: rotate(-90deg); }
+.edge-ring circle { fill: none; stroke: var(--paper); stroke-width: 3.5; stroke-linecap: round; stroke-dasharray: 0 100; }
+.edge-ring circle.run { animation: edge-fill .85s linear forwards; }
+.edge-ring circle.run.again { animation-delay: .55s; }
+@keyframes edge-fill { to { stroke-dasharray: 100 100; } }
+
+// --- rail ---------------------------------------------------------------------
+.rail { position: fixed; left: var(--rail-x); top: 50%; transform: translateY(-50%); width: var(--rail-w); padding: 1.2rem;
+        border-radius: 4.8rem; display: flex; flex-direction: column; gap: .6rem; z-index: 16; overflow: hidden;
+        background: color-mix(in oklab, var(--a1) 22%, rgba(255,249,236,.1)); border: .15rem solid var(--hair);
+        @include frosted; transition: width .26s cubic-bezier(.2,.8,.2,1), background .26s; }
+.rail.open { width: 34rem; background: color-mix(in oklab, var(--a1) 94%, var(--paper)); }
+.rail-rim { position: fixed; left: 0; top: 50%; transform: translateY(-50%); width: var(--rail-x); height: 58rem; z-index: 16; }
+.rail-item { display: flex; align-items: center; gap: 2rem; height: 7rem; width: 100%; padding: 0; border: 0; background: none;
+             border-radius: 3.5rem; white-space: nowrap; font-size: 2.8rem; font-weight: 600; text-align: left; outline: none;
+             transition: background .15s, box-shadow .15s; }
+.rail-icon { flex: none; width: 7rem; height: 7rem; border-radius: 50%; display: grid; place-items: center;
+             transition: background .15s, color .15s; }
+.rail-icon svg { width: 3.4rem; height: 3.4rem; }
+.rail-label { opacity: 0; transition: opacity .16s; }
+.rail.open .rail-label { opacity: 1; }
+.rail-item.current .rail-icon { background: var(--paper); color: var(--ink); }
+.rail-item.focused { background: color-mix(in oklab, var(--paper) 22%, transparent); box-shadow: inset 0 0 0 .4rem var(--paper); }
+.rail-scrim { position: fixed; inset: 0; z-index: 14; pointer-events: none; opacity: 0; transition: opacity .26s;
+              background: linear-gradient(to right, color-mix(in oklab, var(--a1) 60%, #000), transparent 50%); }
+.rail-scrim.on { opacity: .8; }
+
+// --- rows ---------------------------------------------------------------------
+// Rows rise over the art, once, on a sheet of frost whose top edge melts away.
+.rows { position: relative; z-index: 2; padding-bottom: 16rem; min-height: 30vh; animation: rise 1.2s cubic-bezier(.16,.84,.24,1) both; }
+@keyframes rise { from { transform: translateY(26rem); } }
+.rows::before { content: ""; position: absolute; inset: -12rem 0 0; pointer-events: none; @include frosted(2rem);
+  background: linear-gradient(to bottom, transparent, color-mix(in oklab, var(--a1) 34%, transparent) 26rem, color-mix(in oklab, var(--a1) 62%, transparent) 70rem);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 15rem); mask-image: linear-gradient(to bottom, transparent, #000 15rem); }
+.content-row { position: relative; margin-bottom: 1.2rem; }
+.row-title { font-size: 3.4rem; line-height: 1.2; font-weight: 600; letter-spacing: -.01em; padding-left: var(--inset); }
+// The track scrolls sideways, which makes overflow-y compute to auto as well, so the
+// padding is the room the focused card's scale and glow need. It's taken back from
+// the rows' rhythm with the negative margin.
+//
+// NO scroll-behavior: smooth here. Edge scrolling sets scrollLeft every animation
+// frame, and with smooth behaviour each assignment starts a fresh eased animation
+// toward a target a few dozen pixels away, which the next frame then retargets. The
+// result is a fraction of the intended speed, no matter how high the constant.
+.row-track { position: relative; display: flex; gap: var(--row-gap); overflow-x: auto; scrollbar-width: none;
+             margin-top: -3rem; padding: 5rem 8rem 4.4rem var(--inset); }
 .row-track::-webkit-scrollbar { display: none; }
-// A hero this wide cannot show a whole 16:9 backdrop without leaving dead
-// space beside it — `contain` squeezed the image into half the width and
-// looked worse than the crop it fixed. So: crop less, and crop from the
-// bottom. Taller takes the box from ~3.5:1 to ~2.3:1, and anchoring at 20%
-// keeps heads and horizons — which sit in the upper third of most
-// backdrops — instead of slicing them off.
-.hero { position: relative; width: 100%; height: 52vh; min-height: 320px;
-        overflow: hidden; }
-.hero-art { position: absolute; inset: 0; width: 100%; height: 100%;
-            object-fit: cover; object-position: center 20%; }
-.hero-fade { position: absolute; inset: 0;
-             background: linear-gradient(90deg, rgba(0,0,0,.95) 0%, rgba(0,0,0,.75) 30%,
-                         rgba(0,0,0,.25) 55%, transparent 75%); }
-.hero-content { position: absolute; left: 2rem; bottom: 2rem; max-width: 40%; }
-.hero-logo { max-width: 320px; max-height: 120px; }
-.hero-title { font-size: 2.4rem; margin: 0; }
-.hero-subtitle { color: var(--text-dim); }
-.hero-progress { width: 320px; max-width: 100%; height: 8px; background: #555; border-radius: 4px; overflow: hidden; }
-.hero-progress-fill { height: 100%; background: #fff; }
-.hero-actions { margin-top: 1rem; display: flex; gap: .8rem; }
-.hero-btn { padding: .6rem 1.4rem; border: none; border-radius: 6px; font-weight: 600;
-            background: rgba(255,255,255,.15); color: var(--text); cursor: pointer; }
-.hero-btn.primary { background: var(--accent); color: #000; }
-.hero.focused .hero-btn.primary { box-shadow: 0 0 0 3px #fff; }
+// Clear of the rail, which stays open here as the only thing to do.
+.section-empty { position: relative; padding: 6rem 4rem 0 42rem; }
+.section-empty h1 { font-size: 8.8rem; line-height: 1; font-weight: 600; letter-spacing: -.025em; }
+.section-empty p { margin-top: 2rem; font-size: 2.8rem; max-width: 80rem; }
 
-.overlay-scrim { position: fixed; inset: 0; background: rgba(0,0,0,.6);
-                 backdrop-filter: blur(18px); display: flex; align-items: center; justify-content: center; z-index: 10; }
-.overlay-panel { position: relative; width: 70vw; max-width: 1000px; border-radius: 14px;
-                 overflow: hidden; background: rgba(20,20,20,.7); }
-.overlay-art { width: 100%; height: 40vh; object-fit: cover; }
-.overlay-body { padding: 1.5rem 2rem 2rem; }
-.overlay-title { margin: 0; }
-.overlay-subtitle { color: var(--text-dim); }
-.overlay-meta { list-style: none; padding: 0; display: flex; gap: 1rem; color: var(--text-dim); }
-.overlay-actions { margin-top: 1.2rem; display: flex; gap: .8rem; }
-.overlay-description { max-width: 60ch; opacity: 0.85; line-height: 1.5;
-                       display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical;
-                       overflow: hidden; }
-.overlay-badge { display: inline-block; padding: 0.15em 0.6em;
-                 border: 1px solid rgba(255, 255, 255, 0.4); border-radius: 4px;
-                 font-size: 0.75em; letter-spacing: 0.08em; }
-
-.gpu-profile-picker { margin-top: 1rem; display: flex; gap: .6rem; }
-.gpu-profile-btn { padding: .5rem 1.1rem; border: none; border-radius: 6px; font-weight: 600;
-                   background: rgba(255,255,255,.15); color: var(--text); cursor: pointer; }
-.gpu-profile-btn.recommended { box-shadow: 0 0 0 2px var(--accent); }
-.gpu-profile-btn.selected { background: var(--accent); color: #000; }
-
-.player-scrim { position: fixed; inset: 0; background: #000; z-index: 20; }
-.player-video { width: 100%; height: 100%; object-fit: contain; background: #000; }
-.player-video::cue { background: rgba(0,0,0,.7); color: #fff; font-size: 1.2em; }
-.player-controls-top { position: absolute; top: 1rem; right: 1rem; display: flex; gap: .8rem; }
-.player-close, .player-subtitles, .player-audio {
-    padding: .5rem 1rem; border: none; border-radius: 6px;
-    background: rgba(255,255,255,.15); color: var(--text); cursor: pointer; }
-
-.player-spinner { position: absolute; top: 50%; left: 50%; width: 56px; height: 56px;
-                  margin: -28px 0 0 -28px; border-radius: 50%; pointer-events: none;
-                  border: 4px solid rgba(255,255,255,.2); border-top-color: var(--accent);
-                  animation: player-spin .9s linear infinite; }
-@keyframes player-spin { to { transform: rotate(360deg); } }
-
-.player-error { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
-                max-width: 60vw; padding: 1.2rem 1.8rem; border-radius: 10px; text-align: center;
-                background: rgba(20,20,20,.85); }
-.player-error-title { margin: 0; font-size: 1.3rem; font-weight: 600; }
-.player-error-detail { margin: .5rem 0 0; color: var(--text-dim); font-size: .9rem;
-                       overflow-wrap: anywhere; }
-
-.launch-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.75);
-                  backdrop-filter: blur(18px); display: flex; align-items: center; justify-content: center;
-                  z-index: 30; }
-.launch-panel { display: flex; flex-direction: column; align-items: center; gap: 1.2rem;
-                text-align: center; max-width: 60vw; }
-.launch-step { font-size: 1.4rem; color: var(--text); margin: 0; }
-.launch-actions { display: flex; gap: .8rem; }
-.launch-confirm, .launch-cancel { padding: .6rem 1.4rem; border: none; border-radius: 6px; font-weight: 600;
-                                   background: rgba(255,255,255,.15); color: var(--text); cursor: pointer; }
-.launch-confirm { background: var(--accent); color: #000; }
-.launch-spinner { width: 56px; height: 56px; border-radius: 50%;
-                  border: 4px solid rgba(255,255,255,.2); border-top-color: var(--accent);
-                  animation: player-spin .9s linear infinite; }
-
-.subtitle-panel, .audio-panel { width: auto; min-width: 340px; max-width: 44vw; }
-.subtitle-options, .audio-options { list-style: none; margin: 1rem 0 0; padding: 0;
-                    display: flex; flex-direction: column; gap: .5rem;
-                    max-height: 50vh; overflow-y: auto; }
-.subtitle-option, .audio-option { width: 100%; text-align: left; display: flex; align-items: baseline;
-                   justify-content: space-between; gap: 1rem; }
-.subtitle-option.active, .audio-option.active { box-shadow: inset 0 0 0 2px var(--accent); }
-.subtitle-warning { color: #f39c12; font-size: .8rem; white-space: nowrap; }
-
-.install-badge { position: absolute; top: .4rem; left: .4rem; background: rgba(0,0,0,.75);
-                 color: var(--text); font-size: .7rem; padding: .15rem .45rem;
-                 border-radius: 4px; letter-spacing: .02em; }
-
-.browse-screen { position: fixed; inset: 0; background: var(--bg); z-index: 15;
-                 display: flex; flex-direction: column; padding: 1.5rem 2rem; }
-.browse-header { display: flex; align-items: baseline; gap: 1rem; }
-.browse-title { margin: 0; font-size: 1.8rem; }
-.browse-count { color: var(--text-dim); font-size: .9rem; }
-.browse-close { margin-left: auto; padding: .5rem 1.1rem; border: none; border-radius: 6px;
-                background: rgba(255,255,255,.15); color: var(--text); cursor: pointer; }
-.browse-chips { display: flex; gap: .6rem; margin: 1rem 0; }
-.browse-chip { padding: .4rem 1rem; border: none; border-radius: 999px; cursor: pointer;
-               background: rgba(255,255,255,.12); color: var(--text); font-weight: 600; }
-.browse-chip.active { background: var(--accent); color: #000; }
-.browse-error { color: #f39c12; }
-.browse-body { display: flex; gap: 1rem; flex: 1; min-height: 0; }
-// Space for the focus transform, reserved rather than borrowed.
-//
-// .card.focused scales 1.1, so a card bleeds 5% of its width per side. Rather
-// than widening the gap — which spaces the cards out even at rest — each cell
-// carries that slack as padding and the card fills the remaining box. The
-// scaled card then grows into its own cell and never touches its neighbour,
-// while resting cards keep their original rhythm.
-//
-// The padding also matters at the container edge: overflow-y:auto makes
-// overflow-x compute to auto too, so without room the first and last columns
-// were clipped mid-scale instead of growing outward. The negative margin
-// cancels it visually so a resting card still lines up with the heading.
-.browse-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: .5rem;
-               padding: 1.5rem 2rem; margin-left: -2rem; overflow-y: auto;
-               scroll-padding-block: 1.5rem; flex: 1; align-content: start; scrollbar-width: none; }
-// The slack lives on a wrapper, not on the card: padding on .card would eat
-// into the artwork instead of reserving room around it. A card fills 90% of
-// its cell, so scaling to 1.1 lands it exactly on the cell bounds.
-.browse-cell { padding: 5%; }
-.browse-grid::-webkit-scrollbar { display: none; }
-.browse-grid .card.poster { width: 100%; }
-// Sized for 1080p from across a room and for the wobble of an air mouse: each
-// letter is a full 2rem tall and the rail's whole width, and they share out any
-// spare height. 27 of them fit the space under the heading at 1080p; on a shorter
-// screen they stop shrinking and the rail scrolls, following the current letter.
-.alpha-rail { flex: 0 0 4rem; display: flex; flex-direction: column; gap: .1rem;
-              overflow-y: auto; scrollbar-width: none; }
-.alpha-rail::-webkit-scrollbar { display: none; }
-.alpha-rail-letter { flex: 1 0 2rem; max-height: 3rem; padding: 0; background: none;
-                     border: none; border-radius: 8px; cursor: pointer; outline: none;
-                     color: var(--text); font-size: 1.3rem; font-weight: 600;
-                     transition: background 120ms, color 120ms; }
-.alpha-rail-letter.absent { display: none; }
-.alpha-rail-letter[disabled] { color: rgba(255,255,255,.25); cursor: default; }
-// Where the view is now, as opposed to where the remote or the pointer is.
-.alpha-rail-letter.current { color: var(--accent); font-weight: 800;
-                             box-shadow: inset 3px 0 0 var(--accent); }
-// One look for both, so an air mouse and a remote read the same.
-.alpha-rail-letter:not([disabled]):hover,
-.alpha-rail-letter:not([disabled]):focus { background: var(--accent); color: #000; }
-.browse-card { display: flex; align-items: flex-end;
-               background: linear-gradient(135deg, rgba(61,174,233,.35), rgba(0,0,0,.6)); }
-
-.boot-error { max-width: 42rem; }
-.boot-error h1 { font-size: 1.6rem; margin: 0 0 .5rem; }
-.boot-detail { color: #f39c12; font-family: ui-monospace, monospace; font-size: .9rem;
-               overflow-wrap: anywhere; }
-.boot-hint { color: var(--text-dim); }
-.boot-hint code { background: rgba(255,255,255,.12); padding: .1rem .35rem; border-radius: 4px; }
-
-.requests-card { display: flex; align-items: flex-end;
-                 background: linear-gradient(135deg, rgba(243,156,18,.30), rgba(0,0,0,.6)); }
+// --- cards --------------------------------------------------------------------
+.card { position: relative; flex: 0 0 auto; border-radius: 1.8rem; overflow: hidden; background: var(--glass);
+        transition: transform .18s ease, box-shadow .18s ease; }
+.card.focused { transform: scale(1.06); z-index: 2;
+  box-shadow: 0 0 0 .3rem var(--ink), 0 0 0 .8rem var(--paper), 0 1rem 3.2rem .2rem var(--glow); }
+.card .card-art { width: 100%; height: 100%; object-fit: cover; display: block; }
+.card.landscape, .card.landscape-inset { width: 40rem; aspect-ratio: 16/9; }
+.card.poster { width: var(--poster-w); aspect-ratio: 2/3; }
+.card-art-tile { background: linear-gradient(140deg, var(--a2), var(--a1)); }
+// The bottom padding clears the progress bar.
+.card-caption { position: absolute; inset: auto 0 0; padding: 6rem 2rem 2rem; display: flex; flex-direction: column;
+                text-shadow: 0 .1rem .6rem rgba(0,0,0,.6);
+                background: linear-gradient(to top, color-mix(in oklab, var(--a1) 50%, #000) 12%, color-mix(in oklab, var(--a1) 40%, rgba(0,0,0,.75)) 52%, transparent); }
+.card-title, .card-subtitle { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.card-title { font-size: 2.6rem; font-weight: 600; line-height: 1.25; }
+.card-subtitle { font-size: 2.4rem; line-height: 1.3; }
+.poster-title { position: absolute; inset: auto 0 0; padding: 7rem 1.6rem 1.4rem; display: block;
+                background: linear-gradient(to top, color-mix(in oklab, var(--a1) 45%, #000) 15%, transparent); }
+.card-mark { position: absolute; inset: 0; padding: 2rem 3rem; display: flex; align-items: center; justify-content: center;
+             background: linear-gradient(to top, rgba(0,0,0,.42), rgba(0,0,0,.05) 70%); }
+.card-mark img { max-width: 100%; max-height: 100%; object-fit: contain; filter: drop-shadow(0 .2rem 1.2rem rgba(0,0,0,.6)); }
+.badge, .install-badge { position: absolute; top: 1.2rem; padding: .3rem 1.2rem; border-radius: 99rem; font-size: 2.2rem; font-weight: 600;
+                         background: var(--paper); color: var(--ink); z-index: 1; }
+.badge { right: 1.2rem; }
+.install-badge { left: 1.2rem; }
+// Paper, not an accent: the bar sits against the bottom edge, where the focus ring
+// runs right beside it. Drawn after the caption, whose gradient would darken it. The
+// track is near-opaque so that it reads the same over any art, from across a room.
+.progress { position: absolute; inset: auto 0 0; height: 1.3rem; background: rgba(0,0,0,.72); z-index: 1; }
+.progress-fill { height: 100%; background: var(--paper); border-radius: 0 .65rem .65rem 0; box-shadow: 0 0 1.4rem var(--glow); }
+.browse-card, .requests-card { display: flex; align-items: flex-end; background: linear-gradient(140deg, var(--a2), var(--a1)); }
+.browse-card .card-caption, .requests-card .card-caption { padding-top: 2rem; background: none; }
+.browse-card .card-title, .requests-card .card-title { font-size: 3.4rem; white-space: normal; }
 
 // --- the arrival send-off ----------------------------------------------------
-// A title that has landed leaves the upcoming row, but not before the row gets
-// to say so exactly once: a gold halo blooms and fades, then the card collapses
-// so its neighbours slide over and close the gap instead of leaving a hole.
-//
-// The collapse absorbs one `--row-gap` as it goes, because a zero-width card
-// still sits between two gaps where the row should only have one.
-//
-// `forwards` holds the collapsed state until fresh rows arrive — the card has
-// already reported itself gone by then, so it never reappears at full size.
-// The bloom stays inside `.row-track`'s 2rem padding; any wider and the
-// track's own `overflow-x: auto` would clip it.
-.card.poster.celebrating {
-  animation: arrival-halo 900ms cubic-bezier(.2,.8,.2,1) both,
-             arrival-collapse 380ms cubic-bezier(.4,0,.2,1) 900ms forwards;
-  z-index: 3;
-}
-
+// A title that has landed leaves the upcoming row, but not before the row gets to
+// say so exactly once: a gold halo blooms and fades, then the card collapses so its
+// neighbours close the gap. `forwards` holds the collapse until fresh rows arrive,
+// as the card has already reported itself gone by then.
+.card.poster.celebrating { z-index: 3;
+  animation: arrival-halo 900ms cubic-bezier(.2,.8,.2,1) both, arrival-collapse 380ms cubic-bezier(.4,0,.2,1) 900ms forwards; }
 @keyframes arrival-halo {
-  0%   { transform: scale(1);
-         box-shadow: 0 0 0 0 rgba(255,232,170,0),
-                     0 0 0 0 rgba(255,180,40,0); }
-  25%  { transform: scale(1.06);
-         box-shadow: 0 0 0 4px rgba(255,236,182,1),
-                     0 0 20px 9px rgba(255,182,44,.95); }
-  55%  { transform: scale(1.02);
-         box-shadow: 0 0 0 4px rgba(255,236,182,.92),
-                     0 0 24px 11px rgba(255,182,44,.72); }
-  100% { transform: scale(1);
-         box-shadow: 0 0 0 3px rgba(255,236,182,0),
-                     0 0 28px 13px rgba(255,180,40,0); }
+  0%   { transform: scale(1); box-shadow: 0 0 0 0 rgba(255,232,170,0), 0 0 0 0 rgba(255,180,40,0); }
+  25%  { transform: scale(1.06); box-shadow: 0 0 0 4px rgba(255,236,182,1), 0 0 20px 9px rgba(255,182,44,.95); }
+  55%  { transform: scale(1.02); box-shadow: 0 0 0 4px rgba(255,236,182,.92), 0 0 24px 11px rgba(255,182,44,.72); }
+  100% { transform: scale(1); box-shadow: 0 0 0 3px rgba(255,236,182,0), 0 0 28px 13px rgba(255,180,40,0); }
 }
-
 @keyframes arrival-collapse {
   from { width: var(--poster-w); margin-left: 0; opacity: 1; transform: scale(1); }
   to   { width: 0; margin-left: calc(var(--row-gap) * -1); opacity: 0; transform: scale(.88); }
 }
 
-// The send-off still has to happen — the card must leave and the report must
-// fire — so this drops the bloom and shortens the exit rather than removing it.
-@media (prefers-reduced-motion: reduce) {
-  .card.poster.celebrating {
-    animation: arrival-collapse 200ms linear forwards;
-  }
-}
+// --- details sheet ------------------------------------------------------------
+.overlay-scrim { position: fixed; inset: 0; z-index: 18; animation: scrim-in .24s;
+  background: linear-gradient(to right, color-mix(in oklab, var(--a1) 60%, #000), color-mix(in oklab, var(--a1) 30%, transparent)); }
+@keyframes scrim-in { from { opacity: 0; } }
+.overlay-panel { position: absolute; inset: 6rem 6rem 6rem auto; width: 112rem; border-radius: 4rem; padding: 5rem; display: flex;
+                 gap: 4.4rem; align-items: flex-start; overflow: hidden auto; scrollbar-width: none; animation: sheet-in .3s cubic-bezier(.2,.8,.2,1);
+                 background: color-mix(in oklab, var(--a1) 94%, var(--paper)); border: .15rem solid var(--hair); @include frosted(4rem); }
+@keyframes sheet-in { from { opacity: 0; transform: translateX(5rem); } }
+.overlay-art { flex: none; width: 32rem; aspect-ratio: 2/3; object-fit: cover; border-radius: 2rem; background: var(--glass); }
+.overlay-body { flex: 1; min-width: 0; }
+.overlay-title { font-size: 5.2rem; line-height: 1.05; letter-spacing: -.02em; font-weight: 600; }
+.overlay-subtitle { font-weight: 600; font-size: 3rem; margin-top: 1.2rem; }
+.overlay-meta { list-style: none; padding: 0; margin: 2rem 0 0; display: flex; flex-wrap: wrap; gap: 1rem 2.4rem; font-weight: 600; }
+.overlay-description { margin-top: 2.4rem; font-size: 2.8rem; line-height: 1.45; max-width: 58ch; display: -webkit-box;
+                       -webkit-box-orient: vertical; -webkit-line-clamp: 7; overflow: hidden; }
+.overlay-install { margin-top: 2rem; }
+.overlay-actions { margin-top: 3.6rem; display: flex; flex-wrap: wrap; gap: 1.6rem; }
+.overlay-badge { display: inline-block; margin-top: 1.6rem; padding: .2rem 1.4rem; font-size: 2.2rem; font-weight: 600;
+                 border: .2rem solid currentColor; border-radius: .8rem; }
+.overlay-source { background: none; outline: none; }
+.gpu-profile-picker { margin-top: 2.4rem; display: flex; gap: 1.2rem; }
+.gpu-profile-btn { padding: 1rem 2.4rem; border-radius: 99rem; font-weight: 600; outline: none;
+                   background: var(--glass); border: .15rem solid var(--hair); }
+.gpu-profile-btn.recommended { border: .3rem solid var(--paper); }
+.gpu-profile-btn.selected { background: var(--paper); color: var(--ink); }
 
-// The loading screen. The game's art comes into focus as the launch progresses,
-// so the wait reads as progress with nothing else moving on the screen.
-.launch-overlay { background: #000; backdrop-filter: none; align-items: flex-end; justify-content: flex-start; }
+// --- player -------------------------------------------------------------------
+.player-scrim { position: fixed; inset: 0; background: #000; z-index: 20; }
+.player-video { width: 100%; height: 100%; object-fit: contain; background: #000; }
+.player-video::cue { background: rgba(0,0,0,.7); color: #fff; font-size: 1.2em; }
+.player-controls-top { position: absolute; top: 2.4rem; right: 2.4rem; display: flex; gap: 1.2rem; }
+.player-close, .player-subtitles, .player-audio { padding: 1rem 2.4rem; border: .15rem solid rgba(255,255,255,.3); border-radius: 99rem;
+                                                  font-weight: 600; background: rgba(40,40,40,.7); color: var(--paper); outline: none; }
+.player-spinner, .launch-spinner { width: 8rem; height: 8rem; border-radius: 50%; border: .5rem solid rgba(255,255,255,.2);
+                                   border-top-color: var(--paper); animation: player-spin .9s linear infinite; }
+.player-spinner { position: absolute; top: 50%; left: 50%; margin: -4rem 0 0 -4rem; pointer-events: none; }
+@keyframes player-spin { to { transform: rotate(360deg); } }
+.player-error { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); max-width: 60vw; padding: 2.4rem 3.6rem;
+                border-radius: 2rem; text-align: center; background: rgba(20,20,20,.85); }
+.player-error-title { margin: 0; font-size: 3rem; font-weight: 600; }
+.player-error-detail { margin: 1rem 0 0; color: var(--text-dim); overflow-wrap: anywhere; }
+.subtitle-panel, .audio-panel { inset: 10rem 6rem auto auto; width: auto; min-width: 54rem; max-width: 60vw; display: block; }
+.subtitle-options, .audio-options { list-style: none; margin: 1.6rem 0 0; padding: 0; display: flex; flex-direction: column; gap: .8rem;
+                                    max-height: 50vh; overflow-y: auto; }
+.subtitle-option, .audio-option { width: 100%; text-align: left; display: flex; align-items: baseline; justify-content: space-between; gap: 1.6rem; }
+.subtitle-option.active, .audio-option.active { box-shadow: inset 0 0 0 .3rem var(--paper); }
+.subtitle-warning { color: #f3b14d; font-size: 2.2rem; white-space: nowrap; }
+
+// --- loading screen -----------------------------------------------------------
+// The game's art comes into focus as the launch progresses, so the wait reads as
+// progress with nothing else moving on the screen.
+.launch-overlay { position: fixed; inset: 0; z-index: 30; display: flex; align-items: flex-end; justify-content: flex-start; background: #000; }
 .launch-art { position: absolute; inset: -60px; width: calc(100% + 120px); height: calc(100% + 120px);
               object-fit: cover; opacity: .9; transition: filter 2.4s cubic-bezier(.2,.8,.2,1); }
-.launch-art-empty { background: radial-gradient(120% 90% at 20% 110%, rgba(61,174,233,.28), transparent 60%), #000; }
+.launch-art-empty { @include room-fill; }
 .launch-overlay::after { content: ""; position: absolute; inset: 0; pointer-events: none;
                          background: linear-gradient(to top, rgba(0,0,0,.92) 8%, rgba(0,0,0,.25) 45%, transparent 70%); }
-.launch-panel { position: relative; z-index: 1; align-items: flex-start; text-align: left;
-                gap: .9rem; max-width: 70vw; padding: 0 0 7vh 5vw; }
-.launch-title { margin: 0; font-size: clamp(2.4rem, 5.5vw, 5rem); font-weight: 700; line-height: 1.05; }
+.launch-panel { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: flex-start; text-align: left;
+                gap: 1.4rem; max-width: 70vw; padding: 0 0 7vh var(--inset); }
+.launch-title { margin: 0; font-size: 8.8rem; font-weight: 600; line-height: 1.05; letter-spacing: -.025em; }
 .launch-logo { max-width: 38vw; max-height: 22vh; object-fit: contain; object-position: left bottom; }
-.launch-step { font-size: 1.35rem; color: var(--text); }
+.launch-step { font-size: 3rem; margin: 0; }
 .launch-blocked { margin: 0; color: var(--text-dim); }
-.launch-confirm:focus, .launch-cancel:focus, .hero-btn:focus, .gpu-profile-btn:focus,
-.overlay-source:focus, .browse-chip:focus, .browse-close:focus, .browse-rail-letter:focus {
-  outline: none; box-shadow: 0 0 0 3px #fff; }
-.overlay-source { border: none; cursor: pointer; font: inherit; }
+.launch-actions { display: flex; gap: 1.6rem; }
+.launch-confirm, .launch-cancel { height: 6.2rem; padding: 0 3rem; border-radius: 99rem; font-weight: 600; outline: none;
+                                  background: var(--glass); border: .15rem solid var(--hair); transition: transform .18s ease; }
+.launch-confirm { background: var(--paper); color: var(--ink); }
+
+// --- library ------------------------------------------------------------------
+// Opaque room rather than glass: a grid of posters over a moving film is unreadable.
+.browse-screen, .series-screen { position: fixed; inset: 0; z-index: 15; display: flex; flex-direction: column;
+                                 padding: 4rem 4rem 0 var(--inset); @include room-fill; }
+.browse-header { display: flex; align-items: baseline; gap: 2.4rem; }
+.browse-title { font-size: 5.2rem; font-weight: 600; letter-spacing: -.02em; line-height: 1.1; }
+.browse-count { color: var(--text-dim); }
+.browse-close { margin-left: auto; height: 6.2rem; padding: 0 3rem; border-radius: 99rem; font-weight: 600; outline: none;
+                background: var(--glass); border: .15rem solid var(--hair); }
 .browse-open-store { margin-left: auto; }
-.browse-open-store + .browse-close { margin-left: .8rem; }
-@media (prefers-reduced-motion: reduce) { .launch-art { transition: none; } }
+.browse-open-store + .browse-close { margin-left: 1.2rem; }
+.browse-chips { display: flex; gap: 1.2rem; margin: 2rem -4rem 1rem -1rem; padding: 1rem 4rem 1rem 1rem; overflow-x: auto; scrollbar-width: none; }
+.browse-chips::-webkit-scrollbar { display: none; }
+.browse-chip { flex: none; height: 5.6rem; padding: 0 2.6rem; border-radius: 99rem; font-weight: 600; outline: none;
+               background: var(--glass); border: .15rem solid var(--hair); }
+.browse-chip.active { box-shadow: inset 0 0 0 .3rem var(--paper); }
+.browse-error { color: #f3b14d; }
+.browse-body { display: flex; gap: 1.6rem; flex: 1; min-height: 0; }
+// Space for the focus transform, reserved rather than borrowed.
+//
+// A focused card scales 1.06, so it bleeds 3% of its width per side, and its ring
+// and glow go beyond that. Each cell carries the slack as padding and the card fills
+// the rest, so it grows into its own cell. The padding also matters at the
+// container's edge, where overflow-y:auto would otherwise clip the first and last
+// columns mid-scale. The negative margin keeps a resting card in line with the heading.
+.browse-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: .5rem; padding: 2rem; margin-left: -2rem; overflow-y: auto;
+               scroll-padding-block: 2rem; flex: 1; align-content: start; scrollbar-width: none; }
+.browse-grid::-webkit-scrollbar { display: none; }
+.browse-cell { padding: 5%; }
+.browse-grid .card.poster { width: 100%; }
+// Sized for a TV across a room and for the wobble of an air mouse: each letter is the
+// rail's whole width, and they share out any spare height. 2.9rem is as tall as all 27
+// can be and still fit under the heading at 1080p.
+.alpha-rail { flex: 0 0 6.4rem; display: flex; flex-direction: column; gap: .1rem; overflow-y: auto; scrollbar-width: none; padding-bottom: 2rem; }
+.alpha-rail::-webkit-scrollbar { display: none; }
+.alpha-rail-letter { flex: 1 0 2.9rem; max-height: 4.8rem; padding: 0; background: none; border: none; border-radius: 1.2rem; outline: none;
+                     font-size: 2.4rem; font-weight: 600; transition: background 120ms, color 120ms; }
+.alpha-rail-letter.absent { display: none; }
+.alpha-rail-letter[disabled] { color: color-mix(in oklab, var(--paper) 25%, transparent); cursor: default; }
+// Where the view is now, as opposed to where the remote or the pointer is.
+.alpha-rail-letter.current { background: var(--glass); box-shadow: inset 0 0 0 .3rem var(--paper); }
+.alpha-rail-letter:not([disabled]):hover, .alpha-rail-letter:not([disabled]):focus { background: var(--paper); color: var(--ink); }
+
+// --- seasons and episodes -----------------------------------------------------
+.series-title { font-size: 6.2rem; font-weight: 600; line-height: 1.05; letter-spacing: -.025em; }
+.series-description { margin-top: 1.2rem; max-width: 110rem; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.series-body { display: flex; gap: 3.2rem; flex: 1; min-height: 0; margin-top: 2.4rem; }
+.series-seasons { flex: 0 0 26rem; display: flex; flex-direction: column; gap: .8rem; overflow-y: auto; scrollbar-width: none; padding: 1rem; margin-left: -1rem; }
+.series-season { flex: none; height: 6.2rem; padding: 0 2.6rem; text-align: left; font-weight: 600; white-space: nowrap; border-radius: 99rem; outline: none;
+                 background: none; border: .15rem solid transparent; transform-origin: left center; transition: transform .18s ease, background .18s ease; }
+.series-season.current { background: var(--glass); border-color: var(--hair); }
+.series-episodes { flex: 1; display: flex; flex-direction: column; gap: 1.2rem; overflow-y: auto; scrollbar-width: none; padding: 1rem 2rem 8rem 1rem; }
+.series-seasons::-webkit-scrollbar, .series-episodes::-webkit-scrollbar { display: none; }
+.episode { flex: none; display: flex; gap: 2.8rem; align-items: center; padding: 1.2rem; text-align: left; border: 0; border-radius: 2.4rem; background: none; outline: none;
+           transition: background .15s, box-shadow .15s; }
+.episode:focus { background: var(--glass); box-shadow: 0 0 0 .5rem var(--paper), 0 1rem 3.2rem .2rem var(--glow); }
+.episode-still { position: relative; flex: none; width: 32rem; aspect-ratio: 16/9; border-radius: 1.4rem; overflow: hidden; background: var(--glass); }
+.episode-still img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.episode-words { display: flex; flex-direction: column; gap: .6rem; min-width: 0; }
+.episode-heading { font-size: 3rem; font-weight: 600; line-height: 1.2; }
+.episode-facts { display: flex; gap: 2rem; color: var(--text-dim); font-size: 2.4rem; }
+.episode-next { color: var(--paper); font-weight: 600; }
+.episode-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 2.4rem; }
+
+.boot-error { max-width: 90rem; }
+.boot-error h1 { font-size: 5.2rem; margin: 0 0 1.2rem; }
+.boot-detail { color: #f3b14d; overflow-wrap: anywhere; }
+.boot-hint { color: var(--text-dim); }
+.boot-hint code { background: var(--glass); padding: .1rem .6rem; border-radius: .6rem; }
+
+// Slides still change, but only on request: no timer, no drift, no flying in. The
+// send-off still has to happen, as the card must leave and the report must fire.
+@media (prefers-reduced-motion: reduce) {
+  :root { transition: --a1 .2s linear, --a2 .2s linear, --glow .2s linear; }
+  .wall img { transition: opacity .2s linear; animation: none !important; }
+  .rows, .hero-copy, .overlay-panel, .overlay-scrim { animation: none; }
+  .hero-segment.current b { animation: none; transform: scaleX(1); }
+  .hero-btn, .card, .rail, .edge-turn { transition-duration: .01s; }
+  .hero-btn.focused, .hero-btn:focus, .card.focused { transform: none; }
+  .launch-art { transition: none; }
+  .card.poster.celebrating { animation: arrival-collapse 200ms linear forwards; }
+}

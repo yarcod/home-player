@@ -37,6 +37,7 @@ pub enum ItemType {
     Game,
     App,
     Upcoming,
+    Series,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -114,6 +115,9 @@ pub struct LaunchSession {
 /// no coordinate to land on.
 pub const BROWSE_ITEM_ID: &str = "browse:library";
 
+/// Prefix of the sentinels that open the whole list of movies or of series.
+pub const LIBRARY_ITEM_PREFIX: &str = "browse:library:";
+
 /// Prefix of the sentinel that opens the requests overflow. The backend
 /// appends `:{row_id}` so movies and series each get their own.
 pub const REQUESTS_OVERFLOW_PREFIX: &str = "requests:overflow";
@@ -137,8 +141,38 @@ impl Item {
         }
     }
 
+    /// The card that opens the whole list of `kind`, either "movie" or "series".
+    pub fn library_entry(kind: &str) -> Item {
+        let id = format!("{LIBRARY_ITEM_PREFIX}{kind}");
+        Item {
+            title: if kind == "series" { "All series" } else { "All movies" }.to_string(),
+            subtitle: Some("A to Z".to_string()),
+            id: id.clone(),
+            item_type: ItemType::Game,
+            image_url: None,
+            poster_url: None,
+            logo_url: None,
+            progress: None,
+            metadata: serde_json::Value::Null,
+            action: Action { action_type: ActionType::Details, value: id },
+        }
+    }
+
     pub fn is_browse_entry(&self) -> bool {
-        self.id == BROWSE_ITEM_ID
+        self.id == BROWSE_ITEM_ID || self.id.starts_with(LIBRARY_ITEM_PREFIX)
+    }
+
+    /// Which media list this entry opens. `None` is the game catalogue.
+    pub fn library_kind(&self) -> Option<&str> {
+        self.id.strip_prefix(LIBRARY_ITEM_PREFIX)
+    }
+
+    /// The Jellyfin id of the series this opens or belongs to.
+    pub fn series_id(&self) -> Option<&str> {
+        match self.item_type {
+            ItemType::Series => self.id.strip_prefix("jellyfin:series:"),
+            _ => self.metadata_str("series_id"),
+        }
     }
 
     pub fn is_requests_overflow(&self) -> bool {

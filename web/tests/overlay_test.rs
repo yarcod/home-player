@@ -39,10 +39,10 @@ fn empty_metadata_yields_no_lines() {
 #[wasm_bindgen_test]
 fn formats_rating_genres_and_install_state() {
     let it = item_with(serde_json::json!({
-        "rating": 89.5, "genres": ["RPG", "Adventure"], "state": "installed"
+        "rating": 89.0, "genres": ["RPG", "Adventure"], "state": "installed"
     }));
     let lines = metadata_lines(&it);
-    assert!(lines.contains(&"★ 90%".to_string()));
+    assert!(lines.contains(&"★ 8.9".to_string()), "{lines:?}");
     assert!(lines.contains(&"RPG · Adventure".to_string()));
     assert!(lines.contains(&"Installed".to_string()));
 }

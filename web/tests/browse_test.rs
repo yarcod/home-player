@@ -237,7 +237,7 @@ fn the_entry_is_reachable_by_the_focus_grid() {
     assert_eq!(grid.rows(), vec![3]);
 
     let last = Focus { row: 0, col: 2, on_hero: false };
-    assert!(focused_item(&rows, last).unwrap().is_browse_entry());
+    assert!(focused_item(&rows, last, None).unwrap().is_browse_entry());
 }
 
 #[wasm_bindgen_test]
@@ -246,7 +246,7 @@ fn arrowing_right_off_the_last_game_reaches_the_entry() {
     let grid = focus_grid(&rows);
     let at_last_game = Focus { row: 0, col: 1, on_hero: false };
     let next = move_focus(&grid, at_last_game, Direction::Right);
-    assert!(focused_item(&rows, next).unwrap().is_browse_entry());
+    assert!(focused_item(&rows, next, None).unwrap().is_browse_entry());
 }
 
 #[wasm_bindgen_test]
@@ -254,7 +254,7 @@ fn an_empty_games_row_is_just_the_entry() {
     let rows = with_browse_entry(vec![row("games", 0)]);
     assert_eq!(focus_grid(&rows).rows(), vec![1]);
     let only = Focus { row: 0, col: 0, on_hero: false };
-    assert!(focused_item(&rows, only).unwrap().is_browse_entry());
+    assert!(focused_item(&rows, only, None).unwrap().is_browse_entry());
 }
 
 // --- the requests overflow sentinel -----------------------------------------
@@ -305,7 +305,7 @@ fn the_sentinel_is_navigable_like_any_other_card() {
     assert_eq!(grid.rows(), vec![3]);
 
     let last = Focus { row: 0, col: 2, on_hero: false };
-    assert!(focused_item(&rows, last).unwrap().is_requests_overflow());
+    assert!(focused_item(&rows, last, None).unwrap().is_requests_overflow());
 }
 
 #[wasm_bindgen_test]

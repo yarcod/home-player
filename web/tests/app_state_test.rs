@@ -29,7 +29,7 @@ fn grid_reflects_row_lengths() {
 #[wasm_bindgen_test]
 fn selected_action_for_focused_card() {
     let f = Focus { row: 0, col: 1, on_hero: false };
-    let a = selected_action(&rows(), f).unwrap();
+    let a = selected_action(&rows(), f, None).unwrap();
     assert_eq!(a.action_type, ActionType::Exec);
     assert_eq!(a.value, "firefox");
 }
@@ -37,8 +37,9 @@ fn selected_action_for_focused_card() {
 #[wasm_bindgen_test]
 fn selected_action_on_hero_uses_hero_item() {
     let f = Focus { row: 0, col: 0, on_hero: true };
-    // hero selection -> continue-watching in-progress item "a"
-    let a = selected_action(&rows(), f).unwrap();
+    // On the hero, what's selected is the slide on screen.
+    let slide = rows()[0].items[0].clone();
+    let a = selected_action(&rows(), f, Some(&slide)).unwrap();
     assert_eq!(a.value, "u1");
 }
 
@@ -46,11 +47,18 @@ fn selected_action_on_hero_uses_hero_item() {
 fn focused_item_returns_card_under_focus() {
     // Used by Info (spec R7) to know which item's overlay to open.
     let f = Focus { row: 0, col: 1, on_hero: false };
-    assert_eq!(focused_item(&rows(), f).unwrap().id, "b");
+    assert_eq!(focused_item(&rows(), f, None).unwrap().id, "b");
 }
 
 #[wasm_bindgen_test]
 fn focused_item_on_hero_returns_hero_item() {
     let f = Focus { row: 0, col: 0, on_hero: true };
-    assert_eq!(focused_item(&rows(), f).unwrap().id, "a");
+    let slide = rows()[0].items[0].clone();
+    assert_eq!(focused_item(&rows(), f, Some(&slide)).unwrap().id, "a");
+}
+
+#[wasm_bindgen_test]
+fn focus_starts_on_the_hero_only_if_there_is_one() {
+    assert!(home_player_web::section_start(true).on_hero);
+    assert!(!home_player_web::section_start(false).on_hero);
 }

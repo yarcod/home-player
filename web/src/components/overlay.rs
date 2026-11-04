@@ -1,6 +1,7 @@
 use crate::api;
 use crate::config::resolve_image_url;
 use crate::dom_nav;
+use crate::hero::rating_label;
 use crate::model::{ActionType, Item, ItemType};
 use leptos::*;
 use wasm_bindgen_futures::spawn_local;
@@ -32,11 +33,12 @@ pub fn metadata_lines(item: &Item) -> Vec<String> {
     if let Some(r) = m.get("runtime_minutes").and_then(|v| v.as_i64()) {
         lines.push(format!("{r} min"));
     }
-    // Assumes a 0-100 scale (IGDB aggregated rating via game-sync). A future
-    // Jellyfin rating (0-10 community rating) must not be written under this
-    // same "rating" metadata key without rescaling, or this renders as e.g. "★ 8%".
+    if let Some(c) = m.get("certificate").and_then(|v| v.as_str()) {
+        lines.push(c.to_string());
+    }
+    // Every source reports 0-100, which the backend sees to.
     if let Some(r) = m.get("rating").and_then(|v| v.as_f64()) {
-        lines.push(format!("★ {}%", r.round() as i64));
+        lines.push(format!("★ {}", rating_label(r)));
     }
     if let Some(g) = m.get("genres").and_then(|v| v.as_array()) {
         let names: Vec<&str> = g.iter().filter_map(|v| v.as_str()).collect();
@@ -69,10 +71,18 @@ pub fn DetailOverlay(
     /// Go to the game's store page. Absent, the store is only named.
     #[prop(optional)]
     on_source: Option<Callback<String>>,
+    /// Go to the series an episode belongs to. Absent, there's no way there from here.
+    #[prop(optional)]
+    on_series: Option<Callback<String>>,
 ) -> impl IntoView {
     let focus_key = item.id.clone();
     dom_nav::after_render(move || dom_nav::enter(OVERLAY_SCOPE, &focus_key));
-    let backdrop = item.image_url.as_ref().map(|u| resolve_image_url(&base, u));
+    // A sheet is taller than wide, which suits a poster and would crop a backdrop.
+    let art = item.poster_url.as_ref().or(item.image_url.as_ref()).map(|u| resolve_image_url(&base, u));
+    let series_button = item.series_id().map(str::to_string).zip(on_series).map(|(id, open)| view! {
+        <button class="hero-btn" data-testid="overlay-series" data-nav="series"
+            on:click=move |_| open.call(id.clone())>"All episodes"</button>
+    });
     let lines = metadata_lines(&item);
     // Install is an operation on the item, not a launch action — it has a
     // lifecycle rather than an outcome, and the backend performs it, so it
@@ -187,7 +197,7 @@ pub fn DetailOverlay(
     view! {
         <div class="overlay-scrim" data-testid="detail-overlay">
             <div class="overlay-panel">
-                {move || backdrop.clone().filter(|_| !art_failed.get()).map(|s| view! {
+                {move || art.clone().filter(|_| !art_failed.get()).map(|s| view! {
                     <img class="overlay-art" src=s on:error=move |_| art_failed.set(true) />
                 })}
                 <div class="overlay-body">
@@ -216,6 +226,7 @@ pub fn DetailOverlay(
                                 on:click=move |_| on_install.call(())>"Install"</button>
                         })}
                         {cancel_button}
+                        {series_button}
                         <button class="hero-btn" data-testid="overlay-close" data-nav="close"
                             on:click=move |_| on_close.call(())>"Close"</button>
                     </div>

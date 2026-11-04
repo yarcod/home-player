@@ -61,7 +61,7 @@ impl Grid {
     }
 }
 
-/// Highest index the hero's action row can hold: Resume (0), Details (1).
+/// Highest index the hero's controls can hold: Play (0), More info (1).
 pub const HERO_LAST_BUTTON: usize = 1;
 
 /// Pure focus transition. Hero is the topmost target (on_hero=true).
@@ -69,20 +69,17 @@ pub const HERO_LAST_BUTTON: usize = 1;
 pub fn move_focus(grid: &Grid, focus: Focus, dir: Direction) -> Focus {
     match dir {
         Direction::Select | Direction::Back | Direction::Info | Direction::PlayPause => focus,
+        // On the hero these change slide, which the App layer handles.
         Direction::Left => {
             if focus.on_hero {
-                // The hero has its own action row; col indexes it so Left and
-                // Right move between Resume and Details.
-                Focus { col: focus.col.saturating_sub(1), ..focus }
+                focus
             } else {
                 Focus { col: focus.col.saturating_sub(1), ..focus }
             }
         }
         Direction::Right => {
             if focus.on_hero {
-                // Two actions at most (Resume, Details); the hero clamps to
-                // whichever it actually renders.
-                Focus { col: (focus.col + 1).min(HERO_LAST_BUTTON), ..focus }
+                focus
             } else {
                 let max = grid.last_col(focus.row);
                 Focus { col: (focus.col + 1).min(max), ..focus }
@@ -90,7 +87,8 @@ pub fn move_focus(grid: &Grid, focus: Focus, dir: Direction) -> Focus {
         }
         Direction::Up => {
             if focus.on_hero {
-                focus
+                // More info sits above Play, as Left and Right are taken.
+                Focus { col: HERO_LAST_BUTTON, ..focus }
             } else if focus.row == 0 {
                 // Reset the column: it indexes row items on the way in and
                 // hero buttons on the way out, and column 7 of a long row is
@@ -102,6 +100,9 @@ pub fn move_focus(grid: &Grid, focus: Focus, dir: Direction) -> Focus {
             }
         }
         Direction::Down => {
+            if focus.on_hero && focus.col > 0 {
+                return Focus { col: 0, ..focus };
+            }
             if grid.row_count() == 0 {
                 return focus;
             }

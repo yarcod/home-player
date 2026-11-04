@@ -21,6 +21,8 @@ web-sys = { version = "0.3", features = [
   "ScrollIntoViewOptions", "ScrollBehavior", "ScrollLogicalPosition", "ScrollToOptions",
   "MouseEvent", "Performance", "VisibilityState", "DomTokenList",
   "PopStateEvent",
+  "HtmlCanvasElement", "HtmlImageElement", "CanvasRenderingContext2d", "ImageData",
+  "CssStyleDeclaration", "AnimationEvent",
 ] }
 gloo-net = { version = "0.6", features = ["http", "websocket"] }
 gloo-timers = { version = "0.3", features = ["futures"] }

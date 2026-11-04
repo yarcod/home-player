@@ -29,4 +29,5 @@ test-backend:
 
 # Web (wasm) test suite — needs geckodriver or chromedriver
 test-web:
-    cd web && cargo test --target wasm32-unknown-unknown
+    # Debug info makes the test binaries too large for Firefox to compile.
+    cd web && CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --target wasm32-unknown-unknown
