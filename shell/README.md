@@ -27,23 +27,44 @@ The TV host advertises the full set: `play_video`, `exec`, `dbus`, `moonlight`.
 
 ## Remote buttons
 
-An air mouse remote (2.4 GHz dongle, seen as a USB keyboard + mouse) needs no
-setup: while the kiosk has focus its keys reach the web UI directly.
+Laid out for a G60S-style air mouse (2.4 GHz dongle, seen as a USB keyboard +
+mouse). While the kiosk is in front, most keys reach the web UI directly; the
+shell reads Home, ≡, Power and volume straight from evdev, so they work over
+games and the desktop too.
 
 | Button | Sends | Does |
 | --- | --- | --- |
-| D-pad | arrow keys | move focus |
-| OK | Enter (or left click) | select |
-| Back | AC Back, or a right click | back one layer |
-| Home | AC Home | straight to the homescreen |
-| Menu (≡) | Menu key | details for the focused item |
-| Play/pause | media key | play/pause in the player |
-| Volume, power | — | left to the OS |
+| D-pad, OK | arrow keys, Enter | move, select |
+| ↩/⌂ (shared Back/Home) | a right click, or AC Back/Home | straight to the homescreen (over a game it stays a right click) |
+| DEL | Backspace / Delete | back one layer |
+| ≡ | Menu key | on a card: a menu (Play, More info); over a game or the desktop: the in-game menu |
+| Power | Power key | the power menu: big Sleep, small Restart and Shut down |
+| Vol −/+, mute | volume keys | the receiver's volume, through Home Assistant |
+| Media keys | media keys | play/pause in the player; the rest are untouched |
+| Voice | — | not yet used |
+| Mouse toggle, light | — | handled by the remote itself |
 
-Home is also read straight from evdev, so it brings the kiosk back after
-**Desktop** has minimised it. That needs read access to `/dev/input/event*`
-(the `input` group), as the gamepad reader already does. Gamepad Guide and CEC
-Root Menu are Home too.
+The in-game menu and the power menu live in a second, transparent window
+("Home Player overlay") that comes up over whatever is in front. Sleep and Shut
+down ask Home Assistant to turn the TV off first; when the box wakes, the shell
+asks it to turn the TV back on.
+
+Setup on the box:
+
+- **`/dev/input` access** for the kiosk user (the `input` group), as the gamepad
+  reader already needs.
+- **KDE must let go of the keys**: `scripts/kde-remote-setup.sh` makes the power
+  button do nothing in PowerDevil, unbinds Plasma's volume keys, and adds a KWin
+  rule keeping the overlay above fullscreen games. With home-manager, set
+  `services.home-player-shell.configureKde = true` instead. Log out and in once.
+- **Wake from the remote**: allow USB wake in the firmware, and enable wakeup for
+  the dongle — `services.home-player.remote.wakeUsbIds = [ "<vendor>:<product>" ]`
+  on NixOS (ids from `lsusb`), or by hand:
+  `echo enabled | sudo tee /sys/bus/usb/devices/<port>/power/wakeup`.
+- **Home Assistant** in the backend config, with `tv` and `receiver` set; see
+  `docs/tv-box-power.md`.
+
+Gamepad Guide is Home too.
 
 ## CEC support
 

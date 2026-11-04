@@ -29,5 +29,15 @@
     showDesktop: function () {
       return getInvoke()("bridge_show_desktop");
     },
+    hideOverlay: function () {
+      return getInvoke()("bridge_hide_overlay");
+    },
+    goHome: function () {
+      return getInvoke()("bridge_go_home");
+    },
+    // action: "suspend" | "reboot" | "poweroff"
+    power: function (action) {
+      return getInvoke()("bridge_power", { action: action });
+    },
   };
 })();

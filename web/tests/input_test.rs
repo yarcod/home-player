@@ -34,6 +34,7 @@ fn maps_keyboard_keys() {
     assert_eq!(key_to_direction("Enter"), Some(Direction::Select));
     assert_eq!(key_to_direction("Escape"), Some(Direction::Back));
     assert_eq!(key_to_direction("Backspace"), Some(Direction::Back));
+    assert_eq!(key_to_direction("Delete"), Some(Direction::Back));
     assert_eq!(key_to_direction("i"), Some(Direction::Info));
     assert_eq!(key_to_direction("I"), Some(Direction::Info));
     assert_eq!(key_to_direction("a"), None);
@@ -80,16 +81,17 @@ fn shell_can_forward_play_pause_over_the_input_channel() {
 // --- air mouse remote ---------------------------------------------------------
 
 #[wasm_bindgen_test]
-fn remote_back_key_is_back() {
-    // AC Back, under its current and its older WebKit name.
-    assert_eq!(key_to_direction("BrowserBack"), Some(Direction::Back));
-    assert_eq!(key_to_direction("GoBack"), Some(Direction::Back));
+fn remote_shared_back_home_key_is_home() {
+    // The remote has one key marked both; whichever AC code it sends, under
+    // current and older WebKit names, it is Home.
+    for key in ["BrowserBack", "GoBack", "BrowserHome", "GoHome"] {
+        assert_eq!(key_to_direction(key), Some(Direction::Home), "{key}");
+    }
 }
 
 #[wasm_bindgen_test]
-fn remote_home_key_is_home() {
-    assert_eq!(key_to_direction("BrowserHome"), Some(Direction::Home));
-    assert_eq!(key_to_direction("GoHome"), Some(Direction::Home));
+fn remote_del_key_is_back() {
+    assert_eq!(key_to_direction("Delete"), Some(Direction::Back));
 }
 
 #[wasm_bindgen_test]
@@ -99,8 +101,9 @@ fn keyboard_home_key_is_not_the_homescreen() {
 }
 
 #[wasm_bindgen_test]
-fn remote_menu_key_is_info() {
-    assert_eq!(key_to_direction("ContextMenu"), Some(Direction::Info));
+fn remote_menu_key_is_menu() {
+    assert_eq!(key_to_direction("ContextMenu"), Some(Direction::Menu));
+    assert_eq!(Direction::from_str("menu"), Some(Direction::Menu));
 }
 
 #[wasm_bindgen_test]
@@ -110,9 +113,9 @@ fn separate_play_and_pause_keys_toggle() {
 }
 
 #[wasm_bindgen_test]
-fn right_click_is_back() {
-    // An air mouse's Back key is usually the right mouse button.
-    assert_eq!(mouse_button_to_direction(2), Some(Direction::Back));
+fn right_click_is_home() {
+    // The air mouse's shared Back/Home key arrives as the right mouse button.
+    assert_eq!(mouse_button_to_direction(2), Some(Direction::Home));
 }
 
 #[wasm_bindgen_test]

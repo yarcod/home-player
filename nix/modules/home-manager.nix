@@ -39,6 +39,14 @@ in
       '';
     };
 
+    configureKde = mkEnableOption ''
+      handing the remote's Power and volume keys to Home Player rather than
+      KDE Plasma, and keeping the kiosk's overlay window above games, by
+      running `scripts/kde-remote-setup.sh` on activation. Power and volume
+      key changes apply from the next login. The kiosk user also needs read
+      access to `/dev/input` (the `input` group) for these keys to be read
+    '';
+
     backend = {
       enable = mkEnableOption ''
         a user-level backend unit. Use this on hosts that are not NixOS, where
@@ -85,6 +93,19 @@ in
           Install.WantedBy = [ "graphical-session.target" ];
         };
       }
+
+      (mkIf cfg.configureKde {
+        home.activation.homePlayerKde = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+          PATH=${
+            lib.makeBinPath [
+              pkgs.kdePackages.kconfig
+              pkgs.kdePackages.qttools
+              pkgs.coreutils
+              pkgs.gnugrep
+            ]
+          }:$PATH ${pkgs.bash}/bin/bash ${../../scripts/kde-remote-setup.sh}
+        '';
+      })
 
       (mkIf cfg.backend.enable {
         # Matches the hand-written systemd/home-player-shell.service: the shell

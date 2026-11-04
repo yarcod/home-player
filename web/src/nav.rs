@@ -16,6 +16,9 @@ pub enum Direction {
     /// closed, Home section, focus at its start. Unlike Back it never unwinds
     /// one step at a time, and pressing it again changes nothing.
     Home,
+    /// The remote's ≡ key: a menu of what can be done with the focused thing,
+    /// as a right click would give on a desktop.
+    Menu,
 }
 
 impl Direction {
@@ -30,6 +33,7 @@ impl Direction {
             "info" => Some(Direction::Info),
             "play_pause" => Some(Direction::PlayPause),
             "home" => Some(Direction::Home),
+            "menu" => Some(Direction::Menu),
             _ => None,
         }
     }
@@ -70,14 +74,15 @@ impl Grid {
 pub const HERO_LAST_BUTTON: usize = 1;
 
 /// Pure focus transition. Hero is the topmost target (on_hero=true).
-/// Select/Back/Info/PlayPause/Home do not move focus (the App layer acts on them).
+/// Select/Back/Info/PlayPause/Home/Menu do not move focus (the App layer acts on them).
 pub fn move_focus(grid: &Grid, focus: Focus, dir: Direction) -> Focus {
     match dir {
         Direction::Select
         | Direction::Back
         | Direction::Info
         | Direction::PlayPause
-        | Direction::Home => focus,
+        | Direction::Home
+        | Direction::Menu => focus,
         // On the hero these change slide, which the App layer handles.
         Direction::Left => {
             if focus.on_hero {

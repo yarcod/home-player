@@ -34,6 +34,7 @@
             };
             web.enable = true;
             wakeOnLan.enable = true;
+            remote.wakeUsbIds = [ "1d57:ad02" ];
           };
         }
       ];

@@ -10,6 +10,7 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, Field
 
+from home_player.home_assistant import HomeAssistantConfig
 from home_player.sunshine import SunshineConfig
 
 logger = logging.getLogger(__name__)
@@ -203,6 +204,9 @@ class AppConfig(BaseModel):
     # paired by hand through Sunshine's web UI.
     sunshine: SunshineConfig | None = None
     gpu_manager: GpuManagerConfig | None = None
+    # Optional: enables /home-assistant (TV power, receiver volume, and the
+    # household's tagged entities). Absent means the UI hides that section.
+    home_assistant: HomeAssistantConfig | None = None
 
 
 def load_config(path: Path) -> AppConfig:

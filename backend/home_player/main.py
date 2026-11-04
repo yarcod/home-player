@@ -22,6 +22,13 @@ from home_player.cache import RowCache
 from home_player.capabilities import parse_client_capabilities
 from home_player.config import AppConfig, load_config
 from home_player.gpu_manager import GpuManagerClient
+from home_player.home_assistant import (
+    ENTITY_ID,
+    HomeAssistantClient,
+    HomeAssistantError,
+    UnknownEntity,
+    is_actionable,
+)
 from home_player.arrivals import ArrivalStore
 from home_player.gpu_profiles import GpuProfileStore
 from home_player.icons import MEDIA_TYPES, find_icon
@@ -62,6 +69,10 @@ class LaunchBody(BaseModel):
     profile: Literal["Q-8C", "Q-12C", "Q-24C"] | None = None
     # End whatever is running first, once the user has said to.
     replace: bool = False
+
+
+class VolumeBody(BaseModel):
+    step: Literal["up", "down", "mute"]
 
 
 class PlaybackReport(BaseModel):
@@ -174,6 +185,7 @@ def create_app(
     launch_manager: LaunchManager | None = None,
     sunshine_host: SunshineHost | None = None,
     art_cache_dir: Path | None = None,
+    home_assistant: HomeAssistantClient | None = None,
 ) -> FastAPI:
     _cache = cache or RowCache()
     _config = config or AppConfig()
@@ -189,6 +201,10 @@ def create_app(
     # name it in the prompt. Empty after a restart, which only loses the name.
     _stream: dict[str, str | None] = {"item_id": None, "title": None, "app": None}
     _poll_tasks: list[asyncio.Task] = []
+    # Made on first use rather than here, so an app built without running its
+    # lifespan (as some tests do) still has one, and shutdown closes only what
+    # this app made.
+    _home_assistant: dict[str, HomeAssistantClient | None] = {"client": home_assistant}
     gm_cfg = _config.gpu_manager
     _launch_manager = launch_manager or LaunchManager(
         gpu_client,
@@ -286,6 +302,9 @@ def create_app(
         await _launch_manager.aclose()
         if gpu_client is not None:
             await gpu_client.aclose()
+        if _home_assistant["client"] is not None and home_assistant is None:
+            await _home_assistant["client"].aclose()
+            _home_assistant["client"] = None
         if _proxy_client and not proxy_client:
             # Only close if we created it (not injected for testing)
             await _proxy_client.aclose()
@@ -365,6 +384,64 @@ def create_app(
                 "value": f"{sunshine.host}\t{pin}",
             },
         }
+    def _require_home_assistant() -> HomeAssistantClient:
+        if _home_assistant["client"] is None:
+            if _config.home_assistant is None:
+                raise HTTPException(status_code=404, detail="Home Assistant is not configured")
+            _home_assistant["client"] = HomeAssistantClient(_config.home_assistant)
+        return _home_assistant["client"]
+
+    @app.get("/home-assistant")
+    async def home_assistant_entities():
+        if _home_assistant["client"] is None and _config.home_assistant is None:
+            # Not an error: the UI asks unconditionally and hides the section.
+            return {"configured": False, "entities": []}
+        ha = _require_home_assistant()
+        try:
+            return {"configured": True, "entities": await ha.entities()}
+        except HomeAssistantError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @app.post("/home-assistant/entities/{entity_id}/activate")
+    async def home_assistant_activate(entity_id: str):
+        ha = _require_home_assistant()
+        if not ENTITY_ID.match(entity_id):
+            raise HTTPException(status_code=400, detail="Invalid entity id")
+        if not is_actionable(entity_id):
+            raise HTTPException(status_code=400, detail="Entity cannot be activated")
+        try:
+            return await ha.activate(entity_id)
+        except UnknownEntity as exc:
+            raise HTTPException(status_code=404, detail="Unknown entity") from exc
+        except HomeAssistantError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @app.post("/home-assistant/receiver/volume")
+    async def home_assistant_volume(body: VolumeBody):
+        ha = _require_home_assistant()
+        if not ha.config.receiver:
+            raise HTTPException(status_code=404, detail="No receiver configured")
+        try:
+            await ha.volume(ha.config.receiver, body.step)
+        except UnknownEntity as exc:
+            raise HTTPException(
+                status_code=502, detail="Home Assistant does not know the receiver"
+            ) from exc
+        except HomeAssistantError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {"ok": True}
+
+    @app.post("/home-assistant/tv/{action}")
+    async def home_assistant_tv(action: Literal["on", "off"]):
+        ha = _require_home_assistant()
+        if not ha.config.tv:
+            raise HTTPException(status_code=404, detail="No tv configured")
+        try:
+            await ha.call("media_player", f"turn_{action}", {"entity_id": ha.config.tv})
+        except HomeAssistantError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {"ok": True}
+
     @app.get("/games/{item_id}/gpu-profile")
     async def get_gpu_profile(item_id: str) -> dict:
         return {"profile": _gpu_profiles.get(item_id)}

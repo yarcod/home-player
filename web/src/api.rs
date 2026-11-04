@@ -510,3 +510,75 @@ pub async fn refresh(base: &str) -> Result<(), String> {
     }
     Ok(())
 }
+
+// --- Home Assistant -------------------------------------------------------------
+
+/// One entity the backend lets the homescreen show, as Home Assistant has it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct HaEntity {
+    pub entity_id: String,
+    pub name: String,
+    pub domain: String,
+    pub state: String,
+    /// On or off, for the entities that are one or the other.
+    pub on: Option<bool>,
+    /// Whether Select does something with it.
+    pub actionable: bool,
+    /// A light's brightness in percent, while it is on.
+    pub brightness: Option<u8>,
+    /// A sensor's unit.
+    pub unit: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct HaStatus {
+    pub configured: bool,
+    pub entities: Vec<HaEntity>,
+}
+
+fn ha_url(base: &str, path: &str) -> String {
+    format!("{}/home-assistant{path}", base.trim_end_matches('/'))
+}
+
+pub async fn fetch_home_assistant(base: &str) -> Result<HaStatus, String> {
+    let url = ha_url(base, "");
+    let resp = Request::get(&url).send().await.map_err(|e| format!("GET {url} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("{url} returned {}", resp.status()));
+    }
+    resp.json().await.map_err(|e| e.to_string())
+}
+
+/// Do the obvious thing with an entity (toggle a light, run a scene, …) and
+/// get it back as it is now.
+pub async fn activate_entity(base: &str, entity_id: &str) -> Result<HaEntity, String> {
+    let url = ha_url(base, &format!("/entities/{entity_id}/activate"));
+    let resp = Request::post(&url).send().await.map_err(|e| format!("POST {url} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("{url} returned {}", resp.status()));
+    }
+    resp.json().await.map_err(|e| e.to_string())
+}
+
+async fn ha_post(url: String, body: Option<serde_json::Value>) -> Result<(), String> {
+    let req = Request::post(&url);
+    let resp = match body {
+        Some(body) => req.json(&body).map_err(|e| e.to_string())?.send().await,
+        None => req.send().await,
+    }
+    .map_err(|e| format!("POST {url} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("{url} returned {}", resp.status()));
+    }
+    Ok(())
+}
+
+/// Step the receiver's volume: "up", "down" or "mute".
+pub async fn receiver_volume(base: &str, step: &str) -> Result<(), String> {
+    ha_post(ha_url(base, "/receiver/volume"), Some(json!({ "step": step }))).await
+}
+
+/// Turn the TV "on" or "off".
+pub async fn tv_power(base: &str, action: &str) -> Result<(), String> {
+    ha_post(ha_url(base, &format!("/tv/{action}")), None).await
+}

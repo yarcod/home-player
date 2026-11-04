@@ -15,6 +15,11 @@ pub fn parse_input_event(evt: &JsValue) -> Option<Direction> {
 /// its dongle is a USB keyboard + mouse, and its keys arrive as the HID
 /// consumer-page codes a TV box expects. Those are named in the browser the
 /// way they are below (the `Go*` spellings are older WebKit's).
+///
+/// The remote this is laid out for (a G60S-style air mouse) has one key marked
+/// both Back and Home, and a DEL key. The shared key is Home — the one place
+/// you always want to reach — so DEL, as the next most backwards-looking key,
+/// is Back.
 pub fn key_to_direction(key: &str) -> Option<Direction> {
     match key {
         "ArrowUp" => Some(Direction::Up),
@@ -22,15 +27,15 @@ pub fn key_to_direction(key: &str) -> Option<Direction> {
         "ArrowLeft" => Some(Direction::Left),
         "ArrowRight" => Some(Direction::Right),
         "Enter" => Some(Direction::Select),
-        // The remote's Back is AC Back (BrowserBack); Escape and Backspace are
-        // the keyboard's.
-        "Escape" | "Backspace" | "BrowserBack" | "GoBack" => Some(Direction::Back),
-        // The remote's house key is AC Home (BrowserHome). The keyboard's Home
-        // key stays out of it: it means "start of line", not "homescreen".
-        "BrowserHome" | "GoHome" => Some(Direction::Home),
-        // The remote's menu (≡) key is the keyboard Menu key, which is the
-        // closest thing it has to "tell me more about this".
-        "i" | "I" | "ContextMenu" => Some(Direction::Info),
+        // DEL on the remote; Escape and Backspace on a keyboard.
+        "Escape" | "Backspace" | "Delete" => Some(Direction::Back),
+        // The remote's shared Back/Home key, under whichever of AC Back and
+        // AC Home it sends. The keyboard's Home key stays out of it: it means
+        // "start of line", not "homescreen".
+        "BrowserBack" | "GoBack" | "BrowserHome" | "GoHome" => Some(Direction::Home),
+        // The remote's ≡ key is the keyboard Menu key.
+        "ContextMenu" => Some(Direction::Menu),
+        "i" | "I" => Some(Direction::Info),
         // Space is the near-universal play/pause; k matches every video site
         // people already have muscle memory for, and the Media* keys are what
         // a remote or headset transport key sends — some send play and pause
@@ -45,14 +50,14 @@ pub fn key_to_direction(key: &str) -> Option<Direction> {
 /// Map a mouse button (`MouseEvent.button`) that means something other than
 /// pointing to a direction.
 ///
-/// On an air mouse remote the Back key is, more often than not, wired as the
-/// right mouse button, so right-click is Back here. Nothing in the UI uses a
-/// context menu, so nothing is lost. Left (0) is the pointer's own click, and
+/// The air mouse sends its shared Back/Home key as the right mouse button, so
+/// right-click is Home here. It only applies while the homescreen is in front:
+/// over a game it stays a right click. Left (0) is the pointer's own click, and
 /// the side Back button (3) already goes through session history, which
 /// `history.rs` turns into Back.
 pub fn mouse_button_to_direction(button: i16) -> Option<Direction> {
     match button {
-        2 => Some(Direction::Back),
+        2 => Some(Direction::Home),
         _ => None,
     }
 }
@@ -94,7 +99,7 @@ where
     // Right-click. `contextmenu` rather than `mousedown`: it fires once per
     // click on every platform, and cancelling it is what keeps the browser's
     // own menu from appearing. The Menu key fires it too, with button 0, but
-    // that press was already taken as Info above.
+    // that press was already taken as Menu above.
     let cb3 = on_dir;
     let menu_fn = Closure::<dyn Fn(MouseEvent)>::new(move |e: MouseEvent| {
         e.prevent_default();

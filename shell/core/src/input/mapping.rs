@@ -129,18 +129,51 @@ pub fn map_cec(keycode: u8) -> Option<Dir> {
 }
 
 // --- remote keys (linux/input-event-codes.h) ---
+pub const KEY_MUTE: u16 = 113;
+pub const KEY_VOLUMEDOWN: u16 = 114;
+pub const KEY_VOLUMEUP: u16 = 115;
+pub const KEY_POWER: u16 = 116;
+/// The keyboard Menu key, which is what the remote's ≡ key sends.
+pub const KEY_COMPOSE: u16 = 127;
+pub const KEY_MENU: u16 = 139;
 /// AC Home, the house key on an air mouse / TV-box remote.
 pub const KEY_HOMEPAGE: u16 = 172;
 
-/// The keys a keyboard-like remote is read for directly, past the webview.
-///
-/// Only Home: everything else such a remote sends reaches the web UI as
-/// ordinary key and mouse events while the kiosk has focus. Home is the one
-/// that must also work while it does not — after "Desktop" has minimised it —
-/// because it is the way back.
-pub fn map_remote_key(code: u16) -> Option<Dir> {
+/// The keys of a keyboard-like remote the shell reads straight from evdev.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteKey {
+    /// Back to the homescreen, bringing the kiosk forward if it was not.
+    Home,
+    /// The power menu.
+    Power,
+    /// The game overlay, when something other than the kiosk is in front.
+    Menu,
+    /// The receiver's volume, over the network.
+    VolumeUp,
+    VolumeDown,
+    Mute,
+}
+
+impl RemoteKey {
+    /// Whether holding the key down should keep acting. Only volume does:
+    /// opening a menu repeatedly, or going home repeatedly, is never wanted.
+    pub fn repeats(self) -> bool {
+        matches!(self, RemoteKey::VolumeUp | RemoteKey::VolumeDown)
+    }
+}
+
+/// Only these keys: everything else such a remote sends reaches the web UI
+/// as ordinary key and mouse events while the kiosk has focus, and reading it
+/// here too would deliver it twice. These are the ones that must work while
+/// the kiosk is not in front, or that must not reach the desktop at all.
+pub fn map_remote_key(code: u16) -> Option<RemoteKey> {
     match code {
-        KEY_HOMEPAGE => Some(Dir::Home),
+        KEY_HOMEPAGE => Some(RemoteKey::Home),
+        KEY_POWER => Some(RemoteKey::Power),
+        KEY_COMPOSE | KEY_MENU => Some(RemoteKey::Menu),
+        KEY_VOLUMEUP => Some(RemoteKey::VolumeUp),
+        KEY_VOLUMEDOWN => Some(RemoteKey::VolumeDown),
+        KEY_MUTE => Some(RemoteKey::Mute),
         _ => None,
     }
 }
@@ -231,8 +264,24 @@ mod tests {
     }
 
     #[test]
-    fn remote_home_key_is_home() {
-        assert_eq!(map_remote_key(KEY_HOMEPAGE), Some(Dir::Home));
+    fn remote_keys() {
+        assert_eq!(map_remote_key(KEY_HOMEPAGE), Some(RemoteKey::Home));
+        assert_eq!(map_remote_key(KEY_POWER), Some(RemoteKey::Power));
+        assert_eq!(map_remote_key(KEY_COMPOSE), Some(RemoteKey::Menu));
+        assert_eq!(map_remote_key(KEY_MENU), Some(RemoteKey::Menu));
+        assert_eq!(map_remote_key(KEY_VOLUMEUP), Some(RemoteKey::VolumeUp));
+        assert_eq!(map_remote_key(KEY_VOLUMEDOWN), Some(RemoteKey::VolumeDown));
+        assert_eq!(map_remote_key(KEY_MUTE), Some(RemoteKey::Mute));
+    }
+
+    #[test]
+    fn only_volume_repeats() {
+        assert!(RemoteKey::VolumeUp.repeats());
+        assert!(RemoteKey::VolumeDown.repeats());
+        assert!(!RemoteKey::Mute.repeats());
+        assert!(!RemoteKey::Power.repeats());
+        assert!(!RemoteKey::Menu.repeats());
+        assert!(!RemoteKey::Home.repeats());
     }
 
     #[test]
