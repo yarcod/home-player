@@ -29,7 +29,7 @@ from home_player.identity import read_caller_identity
 from home_player.installs import InstallRelay
 from home_player.launch import LaunchManager
 from home_player.letters import letter_starts, sort_key
-from home_player.models import ActionType
+from home_player.models import ActionType, Item
 from home_player.resolve import resolve_item, resolve_rows
 from home_player.sunshine import PinRejected, SunshineHost, SunshinePairer, generate_pin
 from home_player.upcoming import compose_upcoming, requested_only
@@ -72,6 +72,12 @@ class PlaybackReport(BaseModel):
     play_method: str = "direct"
     is_paused: bool = False
     runtime_ticks: int = 0
+
+
+def _dump_for_client(items: list[Item], caps: set[str]) -> list[dict]:
+    """Items as a client receives them: one resolved action, no candidates."""
+    resolved = (resolve_item(i, caps) for i in items)
+    return [i.model_dump(exclude={"actions"}) for i in resolved if i is not None]
 
 
 class ConnectionManager:
@@ -629,6 +635,79 @@ def create_app(
         if letters:
             body["letters"] = letters
         return body
+
+    @app.get("/library")
+    async def get_library(
+        kind: Literal["movie", "series"],
+        genre: str | None = None,
+        limit: int = Query(default=60, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+        x_client_capabilities: str | None = Header(default=None),
+    ):
+        """Every movie or every series, paginated, behind the Movies and TV
+        sections. Like /catalogue, kept out of GET /rows on purpose."""
+        provider = registry.get("jellyfin") if registry else None
+        library = getattr(provider, "library", None)
+        if library is None:
+            return {"total": 0, "items": [], "genres": []}
+        try:
+            items = await library(kind)
+        except Exception:
+            logger.exception("Jellyfin %s list failed", kind)
+            raise HTTPException(status_code=502, detail=f"Jellyfin {kind} list unavailable")
+
+        # From the unfiltered list: these are the filter chips, which must not
+        # disappear as soon as one of them is picked.
+        genres = sorted(
+            {g for i in items for g in i.metadata.get("genres", [])},
+            key=lambda g: (sort_key(g), g),
+        )
+        if genre:
+            items = [i for i in items if genre in i.metadata.get("genres", [])]
+
+        # Sorted before slicing so paging is stable across requests.
+        items.sort(key=lambda i: sort_key(i.title))
+        # Of the whole filtered list, not this page: the rail has to offer
+        # letters whose titles haven't been loaded yet.
+        letters = letter_starts([i.title for i in items])
+
+        caps = parse_client_capabilities(x_client_capabilities)
+        body = {
+            "total": len(items),
+            "items": _dump_for_client(items[offset:offset + limit], caps),
+            "genres": genres,
+        }
+        if letters:
+            body["letters"] = letters
+        return body
+
+    @app.get("/series/{series_id}")
+    async def get_series(
+        series_id: str,
+        x_client_capabilities: str | None = Header(default=None),
+    ):
+        """One series' seasons and episodes, for its screen."""
+        provider = registry.get("jellyfin") if registry else None
+        series_detail = getattr(provider, "series_detail", None)
+        if series_detail is None:
+            raise HTTPException(status_code=404, detail="Series not found")
+        try:
+            detail = await series_detail(series_id)
+        except Exception:
+            logger.exception("Jellyfin series lookup failed for %s", series_id)
+            raise HTTPException(status_code=502, detail="Jellyfin series lookup failed")
+        if detail is None:
+            raise HTTPException(status_code=404, detail="Series not found")
+
+        caps = parse_client_capabilities(x_client_capabilities)
+        return {
+            "series": _dump_for_client([detail["series"]], caps)[0],
+            "seasons": [
+                {**season, "episodes": _dump_for_client(season["episodes"], caps)}
+                for season in detail["seasons"]
+            ],
+            "next_up": detail["next_up"],
+        }
 
     @app.post("/upcoming/celebrated", status_code=204)
     async def mark_celebrated(body: CelebratedBody) -> None:

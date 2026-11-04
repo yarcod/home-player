@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
+import time
 from datetime import datetime, timezone
+from urllib.parse import quote
 
 import httpx
 
@@ -24,6 +27,13 @@ _PLAYED_FRACTION = 0.9
 # OfficialRating, UserData and the season/episode numbers come back unasked
 # (verified live on 12.4); Genres and Overview don't.
 _ITEM_FIELDS = "Overview,Genres"
+
+# The whole-library lists behind the Movies and TV sections.
+_LIBRARY_TYPES = {"movie": "Movie", "series": "Series"}
+_LIBRARY_TTL_SECONDS = 300
+# How long to lean on a stale list after a failed refetch. Without this, paging
+# through an outage would wait out the upstream on every single page.
+_LIBRARY_RETRY_SECONDS = 30
 
 
 def _user_data_update(position_ticks: int, runtime_ticks: int) -> dict:
@@ -123,6 +133,47 @@ def _episode_metadata(raw: dict) -> dict:
     return metadata
 
 
+# A name that says nothing "Season N" doesn't, or is simply wrong: live, these
+# disagree with ParentIndexNumber ("Season 11" on episodes of season 2).
+_GENERIC_SEASON_NAME = re.compile(r"season\s+(\d+|unknown)", re.IGNORECASE)
+
+
+def _season_title(number: int, names: set[str | None]) -> str:
+    """Jellyfin's SeasonName if it's better than the plain title.
+
+    SeasonName is often the folder an episode happens to sit in, so live it can
+    be a release filename or differ per episode ("E01 The Red Serpent"). Only a
+    single name shared by the whole season is a name for the season.
+    """
+    if len(names) == 1:
+        name = next(iter(names))
+        if name and not _GENERIC_SEASON_NAME.fullmatch(name) and not _looks_like_filename(name):
+            return name
+    return "Specials" if number == 0 else f"Season {number}"
+
+
+def _group_seasons(episodes: list[dict]) -> list[tuple[int, str, list[dict]]]:
+    """(number, title, ordered raw episodes) per season, with specials last."""
+    # Episodes with no season number are stray extras next to real seasons, but
+    # are the entire show when nothing has one (live: a miniseries in one folder).
+    unnumbered = 0 if any(e.get("ParentIndexNumber") is not None for e in episodes) else 1
+    groups: dict[int, list[dict]] = {}
+    for episode in episodes:
+        number = episode.get("ParentIndexNumber")
+        groups.setdefault(unnumbered if number is None else number, []).append(episode)
+    return [
+        (
+            number,
+            _season_title(number, {e.get("SeasonName") for e in groups[number]}),
+            sorted(
+                groups[number],
+                key=lambda e: (e.get("IndexNumber") is None, e.get("IndexNumber") or 0),
+            ),
+        )
+        for number in sorted(groups, key=lambda n: (n == 0, n))
+    ]
+
+
 class JellyfinProvider(Provider):
     id = "jellyfin"
     poll_interval = 30
@@ -135,6 +186,11 @@ class JellyfinProvider(Provider):
         # 12.x answers 401 to the older X-Emby-Token.
         self._headers = {"Authorization": f'MediaBrowser Token="{self._token}"'}
         self._client = httpx.AsyncClient(base_url=self._url, headers=self._headers, timeout=10)
+        self._clock = time.monotonic
+        # kind -> (items, monotonic time they stop being fresh).
+        self._library_cache: dict[str, tuple[list[Item], float]] = {}
+        # kind -> the fetch in flight, shared by everyone who wants that list.
+        self._library_fetches: dict[str, asyncio.Task] = {}
 
     def _report_auth(self, play_session_id: str) -> str:
         # /Sessions/Playing* requires a device identity: with a bare token
@@ -150,6 +206,8 @@ class JellyfinProvider(Provider):
         )
 
     async def teardown(self) -> None:
+        for fetch in self._library_fetches.values():
+            fetch.cancel()
         await self._client.aclose()
 
     async def poll(self) -> list[Row]:
@@ -195,6 +253,94 @@ class JellyfinProvider(Provider):
                 if source in ("tmdb", "tvdb") and value:
                     watched.add(f"{source}:{value}")
         return watched
+
+    async def library(self, kind: str) -> list[Item]:
+        """Everything of one kind ("movie" or "series"), in no promised order.
+
+        A lookup rather than a row: hundreds of titles must not be paid for on
+        every poll, and each page of a list must not refetch all of it. Raises
+        only when the upstream fails with no earlier list to fall back on.
+        """
+        held = self._library_cache.get(kind)
+        if held is not None and self._clock() < held[1]:
+            return list(held[0])
+        fetch = self._library_fetches.get(kind)
+        if fetch is None:
+            fetch = asyncio.create_task(self._refresh_library(kind))
+            self._library_fetches[kind] = fetch
+            fetch.add_done_callback(lambda _: self._library_fetches.pop(kind, None))
+        # Shielded: one client walking away must not cancel the fetch the
+        # others are waiting on.
+        return list(await asyncio.shield(fetch))
+
+    async def _refresh_library(self, kind: str) -> list[Item]:
+        try:
+            data = await self._get(
+                "/Items",
+                userId=self._user_id,
+                recursive="true",
+                includeItemTypes=_LIBRARY_TYPES[kind],
+                sortBy="SortName",
+                fields=_ITEM_FIELDS,
+            )
+            items = [self._map_item(i) for i in data["Items"]]
+        except Exception:
+            held = self._library_cache.get(kind)
+            if held is None:
+                raise
+            logger.warning("Jellyfin %s list refetch failed; serving the stale list", kind, exc_info=True)
+            self._library_cache[kind] = (held[0], self._clock() + _LIBRARY_RETRY_SECONDS)
+            return held[0]
+        self._library_cache[kind] = (items, self._clock() + _LIBRARY_TTL_SECONDS)
+        return items
+
+    async def series_detail(self, series_id: str) -> dict | None:
+        """One series with its episodes by season, or None if there's no such series.
+
+        Raises when the upstream fails, except for next-up, which the screen
+        can do without.
+        """
+        series_path = quote(series_id, safe="")
+        try:
+            series = await self._get(f"/Items/{series_path}", userId=self._user_id)
+        except httpx.HTTPStatusError as exc:
+            # 404 for an unknown id, 400 for one that isn't even id-shaped.
+            if exc.response.status_code in (400, 404):
+                return None
+            raise
+        # The all-zero id answers 200 with the "Media Folders" root.
+        if series.get("Type") != "Series":
+            return None
+        episodes, next_up = await asyncio.gather(
+            self._get(
+                f"/Shows/{series_path}/Episodes",
+                userId=self._user_id,
+                fields=_ITEM_FIELDS,
+                # Placeholders for episodes that aren't on disk can't be played.
+                isMissing="false",
+            ),
+            self._next_up_id(series_id),
+        )
+        return {
+            "series": self._map_item(series),
+            "seasons": [
+                {"number": number, "title": title, "episodes": [self._map_item(e) for e in raws]}
+                for number, title, raws in _group_seasons(episodes["Items"])
+            ],
+            "next_up": next_up,
+        }
+
+    async def _next_up_id(self, series_id: str) -> str | None:
+        """The episode to continue with; the series screen must not fail because this does."""
+        try:
+            data = await self._get(
+                "/Shows/NextUp", userId=self._user_id, seriesId=series_id, limit=1
+            )
+            items = data["Items"]
+            return f"jellyfin:episode:{items[0]['Id']}" if items else None
+        except Exception:
+            logger.warning("Next-up lookup failed for series %s", series_id, exc_info=True)
+            return None
 
     async def _get(self, path: str, **params) -> dict | list:
         resp = await self._client.get(path, params=params)
