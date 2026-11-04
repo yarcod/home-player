@@ -413,7 +413,7 @@ pub fn BrowseScreen(
                     let selected = source.get();
                     let store = stores.iter().find(|(s, _)| *s == selected).cloned();
                     store.zip(on_open_store).map(|((source, title), open)| view! {
-                        <button class="hero-btn primary browse-open-store" data-testid="browse-open-store"
+                        <button class="hero-btn browse-open-store" data-testid="browse-open-store"
                                 data-nav="open-store"
                                 on:click=move |_| open.call(source.clone())>
                             {format!("Open {}", store_client_name(&title))}
