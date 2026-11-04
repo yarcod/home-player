@@ -17,6 +17,10 @@ def _is_absolute(path: str) -> bool:
     return path.startswith(("http://", "https://"))
 
 
+# What a card calls a source, where its internal name means nothing on a TV.
+_SOURCE_LABELS = {"local": "PC classic", "retroarch": "Retro", "port": "Retro"}
+
+
 def _proxy_url(path: str | None) -> str | None:
     """Game-sync serves art relative to its own host; clients resolve images
     against the backend base, so route through the backend image proxy."""
@@ -214,7 +218,7 @@ class GameSyncProvider(Provider):
         return Item(
             id=full_id,
             title=g["name"],
-            subtitle=g.get("source", "").capitalize(),
+            subtitle=_SOURCE_LABELS.get(g.get("source", ""), g.get("source", "").capitalize()),
             type=ItemType.GAME,
             image_url=_proxy_url(g.get("backdrop_url")) or cover,
             poster_url=cover,

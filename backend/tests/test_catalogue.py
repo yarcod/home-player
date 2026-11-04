@@ -194,3 +194,14 @@ def test_a_blank_title_lands_in_the_symbol_bucket():
     assert _client_for(_titled("", "Portal")).get("/catalogue").json()["letters"] == {
         "#": 0, "P": 1,
     }
+
+
+def test_retro_is_one_shelf_for_roms_and_ports():
+    catalogue = [
+        _item(1, "Zelda", source="retroarch"),
+        _item(2, "Ship of Harkinian", source="port"),
+        _item(3, "Portal"),
+    ]
+    client = TestClient(create_app(registry=StubRegistry(StubProvider(catalogue))))
+    body = client.get("/catalogue?source=retro").json()
+    assert [i["title"] for i in body["items"]] == ["Ship of Harkinian", "Zelda"]

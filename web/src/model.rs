@@ -246,7 +246,9 @@ impl Item {
     /// Whether to offer an Install action. A job already in flight disqualifies
     /// the game, so pressing Install twice cannot queue a duplicate.
     pub fn is_installable(&self) -> bool {
-        self.install_state() == Some("not_installed")
+        // Only these stores have an installer to run; the rest are copied in by hand.
+        matches!(self.source(), Some("steam" | "epic"))
+            && self.install_state() == Some("not_installed")
             && self.install_job().map(|j| j.is_running()) != Some(true)
     }
 

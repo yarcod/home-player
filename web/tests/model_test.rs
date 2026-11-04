@@ -111,7 +111,7 @@ fn item_without_state_metadata_has_none() {
 
 #[wasm_bindgen_test]
 fn a_not_installed_game_is_installable() {
-    assert!(item_json(r#"{"state":"not_installed"}"#).is_installable());
+    assert!(item_json(r#"{"state":"not_installed","source":"steam"}"#).is_installable());
 }
 
 #[wasm_bindgen_test]
@@ -190,11 +190,19 @@ fn with_install_job_grafts_a_terminal_job_onto_an_item() {
 }
 
 #[wasm_bindgen_test]
+fn a_game_with_no_installer_offers_no_install() {
+    for source in ["local", "port", "retroarch", "gog"] {
+        let meta = format!(r#"{{"state":"not_installed","source":"{source}"}}"#);
+        assert!(!item_json(&meta).is_installable(), "{source}");
+    }
+}
+
+#[wasm_bindgen_test]
 fn a_terminal_job_leaves_the_game_installable_again() {
     // A failed install must not permanently disable the Install button.
     let raw = r#"{"job_id":"j1","game_id":"g","state":"failed"}"#;
     let job: home_player_web::model::InstallJob = serde_json::from_str(raw).unwrap();
-    let item = item_json(r#"{"state":"not_installed"}"#).with_install_job(&job);
+    let item = item_json(r#"{"state":"not_installed","source":"steam"}"#).with_install_job(&job);
     assert!(item.is_installable());
 }
 
@@ -202,7 +210,7 @@ fn a_terminal_job_leaves_the_game_installable_again() {
 fn a_running_job_still_blocks_a_second_install() {
     let raw = r#"{"job_id":"j1","game_id":"g","state":"downloading"}"#;
     let job: home_player_web::model::InstallJob = serde_json::from_str(raw).unwrap();
-    let item = item_json(r#"{"state":"not_installed"}"#).with_install_job(&job);
+    let item = item_json(r#"{"state":"not_installed","source":"steam"}"#).with_install_job(&job);
     assert!(!item.is_installable());
 }
 

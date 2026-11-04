@@ -27,7 +27,13 @@ pub const COLUMNS: usize = 6;
 pub const PAGE: usize = 60;
 
 /// Sources offered as filter chips. `None` is "All".
-pub const SOURCES: [(&str, &str); 3] = [("", "All"), ("steam", "Steam"), ("epic", "Epic")];
+pub const SOURCES: [(&str, &str); 5] = [
+    ("", "All"),
+    ("steam", "Steam"),
+    ("epic", "Epic"),
+    ("local", "PC classics"),
+    ("retro", "Retro"),
+];
 
 /// Build the spatial-nav grid for `count` items laid out `COLUMNS` wide.
 ///
@@ -148,6 +154,8 @@ pub fn heading(is_requests: bool, source: &str) -> &'static str {
         (true, _) => "Requests",
         (_, "steam") => "Steam library",
         (_, "epic") => "Epic library",
+        (_, "local") => "PC classics",
+        (_, "retro") => "Retro",
         _ => "Your library",
     }
 }

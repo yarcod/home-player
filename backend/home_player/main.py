@@ -612,7 +612,9 @@ def create_app(
         items = catalogue() if catalogue else []
 
         if source:
-            items = [i for i in items if i.metadata.get("source") == source]
+            # Retro is one shelf to whoever's browsing, whatever runs each game.
+            wanted = {"retroarch", "port"} if source == "retro" else {source}
+            items = [i for i in items if i.metadata.get("source") in wanted]
         if q:
             needle = q.casefold()
             items = [i for i in items if needle in i.title.casefold()]

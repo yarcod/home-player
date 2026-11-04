@@ -200,6 +200,13 @@ fn source_chips_cover_the_installable_stores() {
     assert!(values.contains(&"epic"));
 }
 
+#[wasm_bindgen_test]
+fn source_chips_cover_the_games_with_no_store() {
+    let values: Vec<&str> = SOURCES.iter().map(|(v, _)| *v).collect();
+    assert!(values.contains(&"local"));
+    assert!(values.contains(&"retro"));
+}
+
 // --- the catalogue entry is a real, navigable item --------------------------
 
 #[wasm_bindgen_test]
