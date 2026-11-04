@@ -237,3 +237,21 @@ class TestSeries:
     def test_no_jellyfin_provider_is_a_404(self):
         client = TestClient(create_app(registry=Registry(None)))
         assert client.get("/series/s1").status_code == 404
+
+
+def test_a_genre_in_two_languages_is_one_filter():
+    from home_player.genres import canonical_genres
+
+    assert canonical_genres(["Animerat", "Animation", "Komedi"]) == ["Animation", "Comedy"]
+
+
+def test_a_bundled_genre_counts_as_both():
+    from home_player.genres import canonical_genres
+
+    assert canonical_genres(["Sci-Fi & Fantasy", "Sci-Fi"]) == ["Fantasy", "Science Fiction"]
+
+
+def test_an_unknown_genre_keeps_its_name():
+    from home_player.genres import canonical_genres
+
+    assert canonical_genres(["Martial Arts"]) == ["Martial Arts"]

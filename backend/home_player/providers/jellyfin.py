@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 import httpx
 
+from home_player.genres import canonical_genres
 from home_player.models import Action, ActionCandidate, ActionType, Capability, CardStyle, Item, ItemType, Row
 from home_player.providers import Provider
 
@@ -666,7 +667,7 @@ class JellyfinProvider(Provider):
             metadata["rating"] = round(rating * 10, 1)
         genres = raw.get("Genres")
         if genres:
-            metadata["genres"] = genres
+            metadata["genres"] = canonical_genres(genres)
         certificate = raw.get("OfficialRating")
         if certificate:
             metadata["certificate"] = certificate
