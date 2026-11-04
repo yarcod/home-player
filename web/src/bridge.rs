@@ -62,6 +62,21 @@ pub async fn launch(action: &Action) -> Result<(), String> {
     JsFuture::from(promise).await.map(|_| ()).map_err(|e| format!("{:?}", e))
 }
 
+/// Whether this host can step aside for the desktop. A browser tab can't.
+pub fn can_show_desktop() -> bool {
+    bridge_obj()
+        .and_then(|obj| js_sys::Reflect::get(&obj, &"showDesktop".into()).ok())
+        .is_some_and(|f| f.is_function())
+}
+
+/// Step aside for the desktop.
+pub async fn show_desktop() -> Result<(), String> {
+    let obj = bridge_obj().ok_or_else(|| "no bridge".to_string())?;
+    let res = call_fn(&obj, "showDesktop", &js_sys::Array::new()).map_err(|e| format!("{:?}", e))?;
+    let promise: js_sys::Promise = res.dyn_into().map_err(|_| "showDesktop did not return a Promise".to_string())?;
+    JsFuture::from(promise).await.map(|_| ()).map_err(|e| format!("{:?}", e))
+}
+
 /// If no host installed a bridge, install a browser-only stub advertising only play_video.
 pub fn install_browser_stub_if_absent() {
     if bridge_obj().is_some() {

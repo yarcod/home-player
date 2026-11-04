@@ -154,6 +154,9 @@ body.keys .browse-grid, body.keys .alpha-rail, body.keys .series-body { pointer-
 .rail-icon svg { width: 3.4rem; height: 3.4rem; }
 .rail-label { opacity: 0; transition: opacity .16s; }
 .rail.open .rail-label { opacity: 1; }
+.rail-item.system { margin-top: 2.4rem; }
+.rail-item.unavailable { opacity: .5; }
+.rail-item.unavailable .rail-label { white-space: normal; line-height: 1.1; }
 .rail-item.current .rail-icon { background: var(--paper); color: var(--ink); }
 .rail-item.focused { background: color-mix(in oklab, var(--paper) 22%, transparent); box-shadow: inset 0 0 0 .4rem var(--paper); }
 .rail-scrim { position: fixed; inset: 0; z-index: 14; pointer-events: none; opacity: 0; transition: opacity .26s;
@@ -307,6 +310,12 @@ body.keys .browse-grid, body.keys .alpha-rail, body.keys .series-body { pointer-
 
 // --- library ------------------------------------------------------------------
 // Opaque room rather than glass: a grid of posters over a moving film is unreadable.
+.settings-screen { position: fixed; inset: 0; z-index: 15; padding: 4rem 4rem 0 var(--inset); @include room-fill; }
+.settings-list { margin: 4rem 0 0; max-width: 110rem; }
+.settings-row { display: flex; gap: 4rem; padding: 2.8rem 0; border-top: .15rem solid var(--hair); font-size: 3rem; }
+.settings-row dt { flex: 0 0 26rem; color: var(--text-dim); }
+.settings-row dd { margin: 0; }
+.settings-row small { display: block; margin-top: .8rem; font-size: 2.4rem; color: var(--text-dim); }
 .browse-screen, .series-screen { position: fixed; inset: 0; z-index: 15; display: flex; flex-direction: column;
                                  padding: 4rem 4rem 0 var(--inset); @include room-fill; }
 .browse-header { display: flex; align-items: baseline; gap: 2.4rem; }
@@ -375,13 +384,13 @@ body.keys .browse-grid, body.keys .alpha-rail, body.keys .series-body { pointer-
 .boot-hint { color: var(--text-dim); }
 .boot-hint code { background: var(--glass); padding: .1rem .6rem; border-radius: .6rem; }
 
-// Slides still change, but only on request: no timer, no drift, no flying in. The
+// Slides still change, but quietly: no drift, no flying in. The timer stays, as its
+// end is what turns the slide and a filling bar moves nothing across the screen. The
 // send-off still has to happen, as the card must leave and the report must fire.
 @media (prefers-reduced-motion: reduce) {
   :root { transition: --a1 .2s linear, --a2 .2s linear, --glow .2s linear; }
   .wall img { transition: opacity .2s linear; animation: none !important; }
   .rows, .hero-copy, .overlay-panel, .overlay-scrim { animation: none; }
-  .hero-segment.current b { animation: none; transform: scaleX(1); }
   .hero-btn, .card, .rail, .edge-turn { transition-duration: .01s; }
   .hero-btn.focused, .hero-btn:focus, .card.focused { transform: none; }
   .launch-art { transition: none; }

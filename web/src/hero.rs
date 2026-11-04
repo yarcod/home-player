@@ -1,6 +1,11 @@
 use crate::model::{Item, ItemType, Row};
 
 /// More than this and the first ones are forgotten before they come round again.
+/// How long the carousel holds after the last input. Only recent input counts: a
+/// pointer left resting on the hero, which fills most of the screen, isn't anyone
+/// looking at this slide, and would stop the carousel for good.
+pub const HOLD_AFTER_INPUT_MS: u64 = 6_000;
+
 pub const MAX_SLIDES: usize = 6;
 
 /// How far in from each side a resting pointer turns the slide, in rem. The

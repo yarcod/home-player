@@ -50,47 +50,24 @@ fn apps_have_their_own_section() {
 }
 
 #[wasm_bindgen_test]
-fn movies_holds_only_movies() {
-    let shown = shape(Section::Movies);
-    assert_eq!(shown[0], ("continue-watching".to_string(), vec!["m1".to_string()]));
-    assert!(shown.iter().any(|(id, items)| id == "genre:drama" && items == &["m3"]));
-    assert!(!shown.iter().any(|(id, _)| id == "up-next" || id == "upcoming-episodes"));
+fn movies_tv_and_games_open_their_whole_list() {
+    assert_eq!(Section::Movies.list_kind(), Some(Some("movie")));
+    assert_eq!(Section::Tv.list_kind(), Some(Some("series")));
+    assert_eq!(Section::Games.list_kind(), Some(None));
+    assert_eq!(Section::Home.list_kind(), None);
+    assert_eq!(Section::Settings.list_kind(), None);
 }
 
 #[wasm_bindgen_test]
-fn tv_holds_only_series() {
-    let shown = shape(Section::Tv);
-    assert_eq!(shown[0], ("continue-watching".to_string(), vec!["e1".to_string()]));
-    assert!(shown.iter().any(|(id, items)| id == "genre:drama" && items == &["s1"]));
-    assert!(!shown.iter().any(|(id, _)| id == "recently-added-movies"));
-}
-
-#[wasm_bindgen_test]
-fn the_way_to_the_whole_list_comes_first_in_its_row() {
-    let movies = shape(Section::Movies);
-    let (_, recent) = movies.iter().find(|(id, _)| id == "recently-added-movies").unwrap();
-    assert_eq!(recent[0], "browse:library:movie");
-    let tv = shape(Section::Tv);
-    let (_, recent) = tv.iter().find(|(id, _)| id == "recently-added-episodes").unwrap();
-    assert_eq!(recent[0], "browse:library:series");
-}
-
-#[wasm_bindgen_test]
-fn the_whole_list_is_reachable_with_nothing_recent() {
-    let shown = section_rows(&[], Section::Movies);
-    assert_eq!(shown.len(), 1);
-    assert_eq!(shown[0].items[0].library_kind(), Some("movie"));
-}
-
-#[wasm_bindgen_test]
-fn the_game_library_comes_first_in_the_games_section() {
-    let shown = section_rows(&rows(), Section::Games);
-    assert_eq!(shown[0].items[0].id, "browse:library");
+fn a_list_lights_the_rail_entry_that_opens_it() {
+    for section in [Section::Movies, Section::Tv, Section::Games] {
+        assert_eq!(Section::of_list(section.list_kind().unwrap()), section);
+    }
 }
 
 #[wasm_bindgen_test]
 fn a_row_left_with_nothing_is_dropped() {
-    let only_episodes: Vec<Row> = rows().into_iter().filter(|r| r.id == "up-next").collect();
-    let shown = section_rows(&only_episodes, Section::Games);
-    assert!(shown.is_empty());
+    let mut empty = rows();
+    empty.iter_mut().for_each(|r| r.items.clear());
+    assert!(section_rows(&empty, Section::Home).is_empty());
 }

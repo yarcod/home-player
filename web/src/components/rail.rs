@@ -14,6 +14,8 @@ fn icon(section: Section) -> &'static str {
         Section::Tv => r#"<path d="M4 7h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM8 2l4 4 4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
         Section::Games => r#"<path d="M7 7h10a5 5 0 0 1 4.9 4l.9 4.7a3 3 0 0 1-5.2 2.5L15.5 16h-7l-2.1 2.2a3 3 0 0 1-5.2-2.5l.9-4.7A5 5 0 0 1 7 7z"/>"#,
         Section::Apps => r#"<rect x="3" y="3" width="8" height="8" rx="2.2"/><rect x="13" y="3" width="8" height="8" rx="2.2"/><rect x="3" y="13" width="8" height="8" rx="2.2"/><rect x="13" y="13" width="8" height="8" rx="2.2"/>"#,
+        Section::Settings => r#"<path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/>"#,
+        Section::Desktop => r#"<path d="M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6v2h3v2H7v-2h3v-2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/>"#,
     }
 }
 
@@ -26,6 +28,8 @@ pub fn Rail(
     /// The entry the remote or pointer is on, as an index into `SECTIONS`.
     #[prop(into)]
     cursor: Signal<usize>,
+    /// Whether this host has a desktop to step aside for. A browser tab doesn't.
+    desktop_available: bool,
     on_select: Callback<Section>,
     on_point: Callback<usize>,
     /// The pointer arrived at the rail, or left it.
@@ -39,19 +43,25 @@ pub fn Rail(
              aria-label="Sections"
              on:mouseenter=move |_| on_pointer.call(true)
              on:mouseleave=move |_| on_pointer.call(false)>
-            {SECTIONS.iter().copied().enumerate().map(|(index, section)| view! {
+            {SECTIONS.iter().copied().enumerate().map(|(index, section)| {
+                let unavailable = section == Section::Desktop && !desktop_available;
+                view! {
                 <button class="rail-item" data-testid=format!("rail-{}", section.label().to_lowercase())
                         tabindex="-1" aria-label=section.label()
                         class:current=move || current.get() == section
+                        class:system=section == Section::Settings
+                        class:unavailable=unavailable
                         class:focused=move || open.get() && cursor.get() == index
                         on:mouseenter=move |_| on_point.call(index)
                         on:click=move |_| on_select.call(section)>
                     <span class="rail-icon">
                         <svg viewBox="0 0 24 24" fill="currentColor" inner_html=icon(section)></svg>
                     </span>
-                    <span class="rail-label">{section.label()}</span>
+                    <span class="rail-label">
+                        {if unavailable { "Desktop (TV box only)" } else { section.label() }}
+                    </span>
                 </button>
-            }).collect_view()}
+            }}).collect_view()}
         </nav>
         <div class="rail-scrim" class:on=move || open.get()></div>
     }

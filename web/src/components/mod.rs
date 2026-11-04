@@ -7,6 +7,7 @@ pub mod launch_overlay;
 pub mod overlay;
 pub mod rail;
 pub mod series;
+pub mod settings;
 pub mod audio_menu;
 pub mod player_view;
 pub mod subtitle_menu;

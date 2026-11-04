@@ -1,9 +1,11 @@
-//! What each entry on the side rail shows.
+//! What each entry on the side rail leads to.
 //!
-//! Every section is a view of the one set of rows the backend sends, so the focus
-//! grid, the hero and the page can never disagree about what a section holds.
+//! Home and Apps are views of the one set of rows the backend sends, so the focus
+//! grid, the hero and the page can never disagree about what they hold. Movies, TV
+//! and Games open their whole list, Settings has its own screen, and Desktop leaves
+//! the app altogether.
 
-use crate::model::{CardStyle, Item, ItemType, Row};
+use crate::model::Row;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
@@ -12,10 +14,19 @@ pub enum Section {
     Tv,
     Games,
     Apps,
+    Settings,
+    Desktop,
 }
 
-pub const SECTIONS: [Section; 5] =
-    [Section::Home, Section::Movies, Section::Tv, Section::Games, Section::Apps];
+pub const SECTIONS: [Section; 7] = [
+    Section::Home,
+    Section::Movies,
+    Section::Tv,
+    Section::Games,
+    Section::Apps,
+    Section::Settings,
+    Section::Desktop,
+];
 
 impl Section {
     pub fn label(self) -> &'static str {
@@ -25,86 +36,47 @@ impl Section {
             Section::Tv => "TV",
             Section::Games => "Games",
             Section::Apps => "Apps",
+            Section::Settings => "Settings",
+            Section::Desktop => "Desktop",
+        }
+    }
+
+    /// The list this opens, if it opens one. The inner `None` is the game catalogue.
+    pub fn list_kind(self) -> Option<Option<&'static str>> {
+        match self {
+            Section::Movies => Some(Some("movie")),
+            Section::Tv => Some(Some("series")),
+            Section::Games => Some(None),
+            _ => None,
+        }
+    }
+
+    /// The entry a list of `kind` belongs under, so the rail shows where you are
+    /// however you got there.
+    pub fn of_list(kind: Option<&str>) -> Section {
+        match kind {
+            Some("movie") => Section::Movies,
+            Some(_) => Section::Tv,
+            None => Section::Games,
         }
     }
 
     /// What an empty section says, rather than showing a blank page.
     pub fn empty_message(self) -> &'static str {
         match self {
-            Section::Home => "Nothing to show yet. Check that Jellyfin is reachable.",
-            Section::Movies => "No movies found. Check that Jellyfin is reachable.",
-            Section::Tv => "No series found. Check that Jellyfin is reachable.",
-            Section::Games => "No games found. Turn on the gaming PC to refresh the library.",
             Section::Apps => "No apps yet. Add the ones you want under apps in the config.",
+            _ => "Nothing to show yet. Check that Jellyfin is reachable.",
         }
     }
-}
-
-fn filtered(row: &Row, keep: ItemType) -> Row {
-    let mut row = row.clone();
-    row.items.retain(|i| i.item_type == keep);
-    row
-}
-
-/// Put the card for the whole list first in `row`, where one press of Down finds it.
-fn with_entry(mut rows: Vec<Row>, row_id: &str, kind: &str) -> Vec<Row> {
-    let entry = Item::library_entry(kind);
-    match rows.iter_mut().find(|r| r.id == row_id) {
-        Some(row) => row.items.insert(0, entry),
-        None => rows.push(Row {
-            id: format!("library-{kind}"),
-            title: entry.title.clone(),
-            card_style: CardStyle::Poster,
-            priority: 0,
-            items: vec![entry],
-        }),
-    }
-    rows
 }
 
 /// The rows `section` shows, in the backend's order. Empty rows are dropped, as a
 /// heading over nothing can't be focused or explained.
 pub fn section_rows(rows: &[Row], section: Section) -> Vec<Row> {
-    let picked: Vec<Row> = match section {
-        Section::Home => rows.iter().filter(|r| r.id != "apps").cloned().collect(),
-        Section::Apps => rows.iter().filter(|r| r.id == "apps").cloned().collect(),
-        Section::Games => rows
-            .iter()
-            .filter(|r| r.id == "games")
-            .cloned()
-            .map(|mut row| {
-                // Trailing on Home, where the games come first; here it's the way in.
-                if let Some(at) = row.items.iter().position(Item::is_browse_entry) {
-                    let entry = row.items.remove(at);
-                    row.items.insert(0, entry);
-                }
-                row
-            })
-            .collect(),
-        Section::Movies => {
-            let rows = rows
-                .iter()
-                .filter_map(|r| match r.id.as_str() {
-                    "continue-watching" => Some(filtered(r, ItemType::Movie)),
-                    "recently-added-movies" | "upcoming-movies" => Some(r.clone()),
-                    id if id.starts_with("genre:") => Some(filtered(r, ItemType::Movie)),
-                    _ => None,
-                })
-                .collect();
-            with_entry(rows, "recently-added-movies", "movie")
-        }
-        Section::Tv => {
-            let rows = rows
-                .iter()
-                .filter_map(|r| match r.id.as_str() {
-                    "continue-watching" => Some(filtered(r, ItemType::Episode)),
-                    "up-next" | "recently-added-episodes" | "upcoming-episodes" => Some(r.clone()),
-                    id if id.starts_with("genre:") => Some(filtered(r, ItemType::Series)),
-                    _ => None,
-                })
-                .collect();
-            with_entry(rows, "recently-added-episodes", "series")
-        }
+    let keep = |row: &&Row| match section {
+        Section::Home => row.id != "apps",
+        Section::Apps => row.id == "apps",
+        _ => false,
     };
-    picked.into_iter().filter(|r| !r.items.is_empty()).collect()
+    rows.iter().filter(keep).filter(|r| !r.items.is_empty()).cloned().collect()
 }

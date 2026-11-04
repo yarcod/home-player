@@ -23,6 +23,7 @@ pub mod stream_events;
 
 use crate::components::browse;
 use crate::components::browse::BrowseScreen;
+use crate::components::settings::SettingsScreen;
 use crate::components::hero::{EdgeTurn, HeroBanner, Wall};
 use crate::components::launch_overlay::LaunchOverlay;
 use crate::components::overlay::{DetailOverlay, OVERLAY_SCOPE};
@@ -32,7 +33,7 @@ use crate::components::row::ContentRow;
 use crate::components::series::{SeriesScreen, EPISODES_SCOPE, SEASONS_SCOPE};
 use crate::config::{backend_base_url, resolve_image_url};
 use crate::dispatch::{dispatch, DispatchOutcome};
-use crate::hero::{pointer_edge, select_slides, step_slide};
+use crate::hero::{pointer_edge, select_slides, step_slide, HOLD_AFTER_INPUT_MS};
 use crate::launch_flow::{
     classify_launch_msg, is_connecting, launch_input_action, launch_target, set_launch_target, LaunchInputAction,
     LaunchMsgAction, LaunchTarget,
@@ -238,7 +239,7 @@ fn activate_item(
     // card does the same thing as the remote.
     if item.is_browse_entry() {
         requests_media.set(None);
-        library_kind.set(item.library_kind().map(str::to_string));
+        library_kind.set(None);
         browsing.set(true);
         return;
     }
@@ -330,15 +331,32 @@ pub fn App() -> impl IntoView {
     let current_slide = create_memo(move |_| slides.with(|s| s.get(slide_index.get()).cloned()));
     let rail_open = create_rw_signal(false);
     let rail_cursor = create_rw_signal(0usize);
-    // The pointer is over the hero, which holds the slide's timer, and whether it's
-    // resting at one of the hero's sides.
-    let hero_hovered = create_rw_signal(false);
+    // What holds the slide's timer: input a moment ago, or the pointer on one of the
+    // hero's buttons, where a slide changing would change what a click does.
+    let input_recent = create_rw_signal(false);
+    let input_token = store_value(0u32);
+    let note_input = move || {
+        let token = input_token.get_value().wrapping_add(1);
+        input_token.set_value(token);
+        input_recent.set(true);
+        set_timeout(
+            move || {
+                if input_token.get_value() == token {
+                    input_recent.set(false);
+                }
+            },
+            std::time::Duration::from_millis(HOLD_AFTER_INPUT_MS),
+        );
+    };
+    let pointer_on_control = create_rw_signal(false);
+    // Whether the pointer is resting at one of the hero's sides.
     let edge_dir = create_rw_signal(0i32);
     let edge_turns = create_rw_signal(0u32);
     let edge_y = create_rw_signal(0.0f64);
     let scrolled = create_rw_signal(false);
     // The series whose seasons are open, by Jellyfin id.
     let series = create_rw_signal(None::<String>);
+    let settings_open = create_rw_signal(false);
     // Which media list the library screen shows. `None` is the game catalogue.
     let library_kind = create_rw_signal(None::<String>);
     let focus = create_rw_signal(Focus { row: 0, col: 0, on_hero: true });
@@ -493,6 +511,9 @@ pub fn App() -> impl IntoView {
             } else if series.get_untracked().is_some() {
                 series.set(None);
                 true
+            } else if settings_open.get_untracked() {
+                settings_open.set(false);
+                true
             } else if browsing.get_untracked() {
                 browsing.set(false);
                 true
@@ -535,20 +556,61 @@ pub fn App() -> impl IntoView {
             slide_id.set(s.get(next).map(|i| i.id.clone()));
         });
     };
+    // The entry for what's on screen, however it was reached.
+    let rail_current = create_memo(move |_| {
+        if settings_open.get() {
+            Section::Settings
+        } else if browsing.get() && requests_media.with(|m| m.is_none()) {
+            library_kind.with(|k| Section::of_list(k.as_deref()))
+        } else {
+            section.get()
+        }
+    });
     let open_rail = move || {
-        let at = SECTIONS.iter().position(|s| *s == section.get_untracked()).unwrap_or(0);
+        let at = SECTIONS.iter().position(|s| *s == rail_current.get_untracked()).unwrap_or(0);
         rail_cursor.set(at);
         rail_open.set(true);
     };
     let choose_section = move |chosen: Section| {
+        if chosen == Section::Desktop {
+            if bridge::can_show_desktop() {
+                rail_open.set(false);
+                spawn_local(async move {
+                    if let Err(e) = bridge::show_desktop().await {
+                        leptos::logging::error!("show desktop failed: {e}");
+                    }
+                });
+            }
+            return;
+        }
         batch(|| {
             rail_open.set(false);
             overlay.set(None);
             series.set(None);
-            browsing.set(false);
-            section.set(chosen);
-            slide_id.set(None);
+            settings_open.set(chosen == Section::Settings);
+            requests_media.set(None);
+            browse_source.set(String::new());
+            match chosen.list_kind() {
+                Some(kind) => {
+                    // Not the last list's cards and count while this one loads.
+                    if !browsing.get_untracked() || library_kind.get_untracked().as_deref() != kind {
+                        browse_items.set(Vec::new());
+                        browse_total.set(0);
+                    }
+                    library_kind.set(kind.map(str::to_string));
+                    browsing.set(true);
+                }
+                None => browsing.set(false),
+            }
+            // Closing a list or Settings lands on Home.
+            if matches!(chosen, Section::Home | Section::Apps) {
+                section.set(chosen);
+                slide_id.set(None);
+            }
         });
+        if chosen.list_kind().is_some() || chosen == Section::Settings {
+            return;
+        }
         let has_slides = slides.with_untracked(|s| !s.is_empty());
         focus.set(section_start(has_slides));
         // An empty section has nothing to focus, so the rail stays as the way on.
@@ -624,6 +686,18 @@ pub fn App() -> impl IntoView {
         }
     });
 
+    // Same-position moves are the browser re-announcing a pointer nobody touched.
+    {
+        let last = store_value((i32::MIN, i32::MIN));
+        window_event_listener(ev::mousemove, move |ev| {
+            let at = (ev.client_x(), ev.client_y());
+            if last.get_value() != at {
+                last.set_value(at);
+                note_input();
+            }
+        });
+    }
+
     // Input handling.
     {
         let base_for_input = base.clone();
@@ -634,6 +708,8 @@ pub fn App() -> impl IntoView {
             // hover is position-sensitive (see scroll::should_scroll_for_focus).
             scroll::note_key_focus();
             scroll::enter_key_mode();
+            note_input();
+            pointer_on_control.set(false);
             // Interacting after a long quiet spell means attention has come
             // back to the device; an active session never triggers this.
             if idle_for_input.note_input() {
@@ -682,6 +758,8 @@ pub fn App() -> impl IntoView {
                     rail_open.set(false);
                 } else if series.get_untracked().is_some() {
                     series.set(None);
+                } else if settings_open.get_untracked() {
+                    settings_open.set(false);
                 } else if browsing.get_untracked() {
                     browsing.set(false);
                 } else {
@@ -716,6 +794,14 @@ pub fn App() -> impl IntoView {
                     Direction::Select => choose_section(SECTIONS[rail_cursor.get_untracked()]),
                     Direction::Right => rail_open.set(false),
                     _ => {}
+                }
+                return;
+            }
+
+            // Nothing on Settings takes focus yet, so the rail is the only way on.
+            if settings_open.get_untracked() {
+                if matches!(dir, Direction::Left) {
+                    open_rail();
                 }
                 return;
             }
@@ -866,6 +952,7 @@ pub fn App() -> impl IntoView {
     }
 
     let base_for_view = base.clone();
+    let base_for_settings = base.clone();
     let base_for_launch = base.clone();
     let active_launch_for_browse = active_launch.clone();
     let active_launch_for_rows = active_launch.clone();
@@ -900,7 +987,8 @@ pub fn App() -> impl IntoView {
                     s.as_ref().and_then(|i| i.image_url.as_ref()).map(|u| resolve_image_url(&base, u))
                 })
             }) />
-            <Rail current=section open=rail_open cursor=rail_cursor
+            <Rail current=rail_current open=rail_open cursor=rail_cursor
+                desktop_available=bridge::can_show_desktop()
                 on_select=Callback::new(choose_section)
                 on_point=Callback::new(move |index: usize| rail_cursor.set(index))
                 on_pointer=Callback::new(move |arrived: bool| {
@@ -914,7 +1002,6 @@ pub fn App() -> impl IntoView {
                 }) />
             <section class="hero-stage" class:empty=move || slides.with(|s| s.is_empty())
                  on:mousemove=move |ev: web_sys::MouseEvent| {
-                     hero_hovered.set(true);
                      let width = web_sys::window()
                          .and_then(|w| w.inner_width().ok())
                          .and_then(|v| v.as_f64())
@@ -924,6 +1011,7 @@ pub fn App() -> impl IntoView {
                          .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
                          .and_then(|el| el.closest("button").ok().flatten())
                          .is_some();
+                     pointer_on_control.set(on_control);
                      let edge = if on_control || scrolled.get_untracked() || slides.with_untracked(|s| s.len() < 2) {
                          0
                      } else {
@@ -936,23 +1024,16 @@ pub fn App() -> impl IntoView {
                      edge_y.set(ev.client_y() as f64);
                  }
                  on:mouseleave=move |_| {
-                     hero_hovered.set(false);
+                     pointer_on_control.set(false);
                      edge_dir.set(0);
                  }
-                 on:click={
-                     let base = base_for_view.clone();
-                     let active_launch = active_launch_for_rows.clone();
-                     move |_| {
-                         // At a side, a click turns now rather than waiting for the ring.
-                         let edge = edge_dir.get_untracked();
-                         if edge != 0 {
-                             turn_slide(edge);
-                             return;
-                         }
-                         let Some(item) = current_slide.get_untracked() else { return };
-                         if !try_start_game_launch(&base, &item, launch, active_launch.clone()) {
-                             activate_item(item, playing, overlay, browsing, requests_media, library_kind, series);
-                         }
+                 on:click=move |_| {
+                     // The picture itself does nothing: Play and More info are the
+                     // way in. At a side, a click turns now rather than waiting for
+                     // the ring.
+                     let edge = edge_dir.get_untracked();
+                     if edge != 0 {
+                         turn_slide(edge);
                      }
                  }>
                 {
@@ -972,8 +1053,9 @@ pub fn App() -> impl IntoView {
                                 focused_button=Signal::derive(move || focus.get().col)
                                 slide_count=count slide_index=index
                                 paused=Signal::derive(move || {
-                                    hero_hovered.get() || scrolled.get() || rail_open.get()
-                                        || !focus.get().on_hero || overlay.get().is_some()
+                                    input_recent.get() || pointer_on_control.get()
+                                        || scrolled.get() || rail_open.get()
+                                        || overlay.get().is_some() || settings_open.get()
                                         || playing.get().is_some() || browsing.get()
                                         || series.get().is_some() || launch.get().is_some()
                                 })
@@ -1066,6 +1148,10 @@ pub fn App() -> impl IntoView {
                 }
             }}
             </div>
+            {
+                let base = base_for_settings;
+                move || settings_open.get().then(|| view! { <SettingsScreen base=base.clone() /> })
+            }
             {move || browsing.get().then(|| {
                 let base_for_store = base_for_browse.clone();
                 let active_launch_for_store = active_launch_for_browse.clone();
