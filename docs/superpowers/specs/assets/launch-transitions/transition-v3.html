@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Into the content, round three</title>
+<style>
+@font-face { font-family: Gothic; src: url(URWGothic-Book.otf); font-weight: 400; }
+@font-face { font-family: Gothic; src: url(URWGothic-Demi.otf); font-weight: 600; }
+:root { --paper: #fff9ec; --a1: #2a2236; --a2: #5b3b33; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #16131b; color: var(--paper);
+  font-family: Gothic, "Century Gothic", sans-serif; }
+
+/* ---------- controls (not part of the TV) ---------- */
+.controls { display: flex; flex-wrap: wrap; gap: 12px 26px; align-items: flex-start; padding: 12px 20px 10px; font-size: 14px; }
+.controls h1 { font-size: 17px; margin: 0 0 4px; font-weight: 600; }
+.controls p { margin: 0; color: #fff9ecb0; max-width: 470px; line-height: 1.4; }
+.group { display: flex; flex-direction: column; gap: 6px; }
+.group > span { color: #fff9ec99; }
+.seg { display: flex; flex-wrap: wrap; gap: 6px; max-width: 560px; }
+.seg button { font: inherit; color: var(--paper); background: #ffffff10; border: 1px solid #ffffff25;
+  border-radius: 99px; padding: 6px 14px; cursor: pointer; }
+.seg button.on { background: var(--paper); color: #221b29; border-color: var(--paper); font-weight: 600; }
+.readout { font-variant-numeric: tabular-nums; color: #fff9ecc0; width: 300px; line-height: 1.5; }
+.readout b { color: var(--paper); }
+
+/* ---------- the TV ---------- */
+.tvwrap { display: flex; justify-content: center; padding: 0 20px 20px; }
+.stage { position: relative; overflow: hidden; background: #000; border-radius: 6px;
+  box-shadow: 0 0 0 1px #ffffff18, 0 20px 60px #0008; font-size: var(--rem, 10px); }
+.home { position: absolute; inset: 0;
+  background: radial-gradient(110% 95% at 0% 0%, var(--a2), transparent 64%),
+              radial-gradient(120% 90% at 90% 115%, var(--a2), transparent 62%), var(--a1); }
+.wall { position: absolute; top: 0; right: 0; width: 86%; height: 93%; overflow: hidden;
+  -webkit-mask-image: linear-gradient(to right, transparent 2%, #0004 22%, #000b 44%, #000 60%), linear-gradient(to bottom, #000 36%, transparent 96%);
+  -webkit-mask-composite: source-in; mask-composite: intersect; }
+.wall img { width: 100%; height: 100%; object-fit: cover; }
+.rail { position: absolute; left: 2.8em; top: 50%; transform: translateY(-50%); width: 9.6em; padding: 2em 0;
+  border-radius: 99em; background: #fff9ec14; display: flex; flex-direction: column; align-items: center; gap: 3.4em; }
+.rail i { width: 3em; height: 3em; border-radius: 50%; background: #fff9ec40; display: block; }
+.rail i:first-child { background: var(--paper); }
+.herotext { position: absolute; left: 16.4em; top: 18em; width: 70em; }
+.herotext img { max-width: 52em; max-height: 18em; display: block; }
+.herotext p { font-size: 2.6em; margin: 2.4rem 0 0; color: #fff9ecc0; }
+.rowtitle { position: absolute; left: 16.4em; top: 55em; font-size: 3em; font-weight: 600; }
+.row { position: absolute; left: 16.4em; top: 61em; display: flex; gap: 2.4em; }
+.card { position: relative; width: 25em; aspect-ratio: 2/3; border-radius: 1.8em; overflow: hidden;
+  background: #fff9ec22; transition: transform .25s cubic-bezier(.2,.7,.2,1), box-shadow .25s; cursor: pointer; }
+.card img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.card.focused { transform: scale(1.06); box-shadow: 0 0 0 .5em var(--paper), 0 2em 5em #0009; z-index: 2; }
+.card .bar { position: absolute; left: 2em; right: 2em; bottom: 2em; height: .8em; border-radius: 1em; background: #0008; }
+.card .bar b { display: block; height: 100%; border-radius: 1em; background: var(--paper); }
+.pill { position: absolute; right: 4em; top: 4em; font-size: 2.2em; padding: .5em 1.1em; border-radius: 99em;
+  background: #000a; display: none; align-items: center; gap: .6em; z-index: 6; }
+.pill i { width: .7em; height: .7em; border-radius: 50%; background: #ffcf6b; display: block; animation: pulse 1.2s ease-in-out infinite; }
+.pill.ready i { background: #8fe3a1; animation: none; }
+@keyframes pulse { 50% { opacity: .3; } }
+.hint { position: absolute; right: 3em; bottom: 2.6em; font-size: 2.1em; color: #fff9ec90; z-index: 5; }
+
+/* ---------- details page (the "Details first" version) ---------- */
+.details { position: absolute; inset: 0; z-index: 8; display: none; background: var(--a1); }
+.details .bd { position: absolute; top: 0; right: 0; width: 78%; height: 100%; object-fit: cover; opacity: .75;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 45%), linear-gradient(to bottom, #000 55%, transparent);
+  -webkit-mask-composite: source-in; mask-composite: intersect; }
+.details .col { position: absolute; left: 52em; top: 26em; width: 82em; }
+.details .logo { max-width: 56em; max-height: 15em; display: block; }
+.details .meta { font-size: 2.4em; color: #fff9ecb8; margin-top: 1.4rem; }
+.details .desc { font-size: 2.6em; line-height: 1.45; margin-top: 1.4rem; max-width: 30em; }
+.details .btns { display: flex; gap: 1.6em; margin-top: 4em; }
+.details button { font: inherit; font-size: 2.6em; font-weight: 600; height: 2.4em; padding: 0 1.2em; border-radius: 99em;
+  border: 0; background: #fff9ec26; color: var(--paper); }
+.details button.on { background: var(--paper); color: #221b29; }
+
+/* ---------- transition layers ---------- */
+.fly { position: absolute; overflow: hidden; z-index: 10; display: none; background: #000; box-shadow: 0 3em 9em #000c; }
+.fly img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.wait { position: absolute; z-index: 11; display: none; text-align: center; }
+.wait .step { font-size: 2.6em; color: #fff9ecd0; min-height: 1.4em; }
+.wait .line { height: .45em; width: 30em; margin: 1.6em auto 0; border-radius: 1em; overflow: hidden; background: #fff9ec26; }
+.wait .line b { display: block; width: 30%; height: 100%; background: var(--paper); border-radius: 1em; }
+.wait .line.indet b { animation: sweep 1.6s ease-in-out infinite; }
+@keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+.gamepanel { position: absolute; z-index: 11; display: none; width: 80em; }
+.gamepanel h2 { margin: 0; font-size: 7em; font-weight: 600; letter-spacing: -.02em; line-height: 1.05; }
+.gamepanel .step { font-size: 3em; margin-top: 2.4rem; }
+.gamepanel .eta { font-size: 2.4em; color: #fff9ecb0; margin-top: .6rem; min-height: 1.4em; font-variant-numeric: tabular-nums; }
+.gamepanel .line { height: .5em; width: 46em; margin-top: 2.4em; border-radius: 1em; overflow: hidden; background: #fff9ec26; }
+.gamepanel .line b { display: block; height: 100%; width: 0; background: var(--paper); border-radius: 1em; }
+.gamepanel .line.indet b { width: 30%; animation: sweep 1.6s ease-in-out infinite; }
+.gamepanel .tip { font-size: 2.3em; color: #fff9ec99; margin-top: 4em; }
+.gamepanel .tip kbd { font: inherit; border: 1px solid #fff9ec66; border-radius: .4em; padding: 0 .4em; }
+.appcard { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.4em; }
+.appcard .icon, .appicon { width: 11em; height: 11em; border-radius: 26%; background: var(--paper); color: #221b29;
+  display: flex; align-items: center; justify-content: center; font-size: 1em; }
+.appcard .icon b, .appicon b { font-size: 5.4em; font-weight: 600; line-height: 1; }
+.appcard .name { font-size: 2.6em; font-weight: 600; }
+.appbg { position: absolute; inset: 0; z-index: 10; display: none; }
+.appicon { position: absolute; z-index: 11; display: none; box-shadow: 0 2em 6em #0006; }
+.spin { position: absolute; z-index: 11; display: none; width: 5em; height: 5em; border-radius: 50%;
+  border: .5em solid #fff9ec33; border-top-color: var(--paper); animation: turn .9s linear infinite; }
+@keyframes turn { to { transform: rotate(360deg); } }
+.content .appscreen { position: absolute; inset: 0; padding: 6em 8em; }
+.content .appscreen h3 { margin: 0 0 1.6rem; font-size: 4em; }
+.content .appscreen .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2.4em; margin-top: 4em; }
+.content .appscreen .tiles i { aspect-ratio: 16/9; border-radius: 1.4em; background: #fff9ec22; display: block; }
+.black { position: absolute; inset: 0; z-index: 12; background: #000; opacity: 0; pointer-events: none; }
+.content { position: absolute; inset: 0; z-index: 13; display: none; background: #000; }
+.content img { width: 100%; height: 100%; object-fit: cover; animation: drift 30s linear infinite alternate; }
+@keyframes drift { from { transform: scale(1.02); } to { transform: scale(1.1) translateX(-2%); } }
+.content .tag { position: absolute; left: 4em; bottom: 4em; font-size: 2.2em; background: #0009; padding: .5em 1em; border-radius: 99em; }
+.content .tag span { opacity: .7; }
+</style>
+</head>
+<body>
+<div class="controls">
+  <div class="group">
+    <h1>Pressing Play, round three: apps</h1>
+    <p>New: the two app cards at the end (stand-in icons). Films and games go in as before. Click a card or press Enter on it; arrows move and Esc goes back, during a launch too. Content starts loading the moment you press.</p>
+  </div>
+  <div class="group"><span>Films: how they go in</span>
+    <div class="seg" id="film">
+      <button data-v="zoom" class="on" data-choice="film-zoom-into-card" onclick="toggleSelect(this)">Zoom into the card</button>
+      <button data-v="details" data-choice="film-details-first" onclick="toggleSelect(this)">Details first, then zoom</button>
+      <button data-v="push" data-choice="film-camera-push" onclick="toggleSelect(this)">Alt: camera push</button>
+      <button data-v="iris" data-choice="film-iris" onclick="toggleSelect(this)">Alt: iris</button>
+    </div>
+  </div>
+  <div class="group"><span>Content ready after</span>
+    <div class="seg" id="load">
+      <button data-ms="250" class="on">0.25 s</button>
+      <button data-ms="2500">2.5 s</button>
+      <button data-ms="8000">8 s</button>
+    </div>
+  </div>
+  <div class="group"><span>Gaming PC</span>
+    <div class="seg" id="pc">
+      <button data-s="asleep" class="on">Asleep (wakes in 12 s here, about 90 s for real)</button>
+      <button data-s="awake">Already awake</button>
+    </div>
+  </div>
+  <div class="group"><span>Speed</span>
+    <div class="seg" id="speed">
+      <button data-x="1" class="on">Real</button>
+      <button data-x="4">Slow motion</button>
+    </div>
+  </div>
+  <div class="readout" id="readout">Press Play on a card to measure.</div>
+</div>
+
+<div class="tvwrap"><div class="stage" id="stage">
+  <div class="home" id="home">
+    <div class="wall"><img src="paddingtonin-image_url.jpg" alt=""></div>
+    <div class="rail"><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="herotext"><img src="paddingtonin-logo_url.png" alt="Paddington in Peru"><p>Recently added · Family · 2024</p></div>
+    <div class="rowtitle">Continue watching and playing</div>
+    <div class="row" id="row"></div>
+    <div class="pill" id="pill"><i></i><span></span></div>
+    <div class="hint">Enter plays · arrows move · Esc goes back</div>
+  </div>
+  <div class="details" id="details">
+    <img class="bd" alt="">
+    <div class="col"><div class="logobox"></div><div class="meta"></div><div class="desc"></div>
+      <div class="btns"><button class="on" data-b="0"></button><button data-b="1">Play from the beginning</button></div></div>
+  </div>
+  <div class="fly" id="fly"><img alt=""></div>
+  <div class="wait" id="wait"><div class="step"></div><div class="line indet"><b></b></div></div>
+  <div class="gamepanel" id="gamepanel"><h2></h2><div class="step"></div><div class="eta"></div><div class="line"><b></b></div>
+    <div class="tip"><kbd>Back</kbd> to pick another game. The PC keeps waking.</div></div>
+  <div class="appbg" id="appbg"></div>
+  <div class="appicon" id="appicon"></div>
+  <div class="spin" id="spin"></div>
+  <div class="black" id="black"></div>
+  <div class="content" id="content"><img alt=""><div class="tag"></div></div>
+</div></div>
+
+<script>
+const ART = '';
+const ITEMS = [
+  { t: 'Eragon', kind: 'film', po: 'eragon-poster_url.jpg', bd: 'eragon-image_url.jpg', logo: 'eragon-logo_url.png', p: 42,
+    meta: '2006 · Fantasy · 1 h 44 min', desc: 'A farm boy finds a dragon egg and is pulled into a war against the king who rules the land.', resume: 'Resume from 43:10' },
+  { t: "Harry Potter and the Philosopher's Stone", kind: 'film', po: 'harrypottera-poster_url.jpg', bd: 'harrypottera-image_url.jpg', logo: 'harrypottera-logo_url.png', p: 71,
+    meta: '2001 · Fantasy · 2 h 32 min', desc: 'On his eleventh birthday an orphan learns he is a wizard, and leaves for a school of magic.', resume: 'Resume from 1:47:55' },
+  { t: 'Cat Quest', kind: 'game', po: 'catquest-poster_url.jpg', bd: 'catquest-image_url.jpg', p: 0 },
+  { t: 'Botanicula', kind: 'game', po: 'botanicula-poster_url.jpg', bd: 'botanicula-image_url.jpg', p: 0 },
+  { t: 'SVT Play', kind: 'app', color: '#1d4d33', glyph: 'S', p: 0 },
+  { t: 'Aurora Store', kind: 'app', color: '#2f2a63', glyph: 'A', p: 0 },
+];
+const $ = id => document.getElementById(id);
+const stage = $('stage'), home = $('home'), fly = $('fly'), waitEl = $('wait'), black = $('black'),
+      content = $('content'), details = $('details'), gp = $('gamepanel');
+let filmMode = 'zoom', loadMs = 250, slow = 1, wakeMs = 12000, focus = 0, btn = 0;
+let mode = 'home', run = 0, anims = [];
+const pc = { state: 'asleep', readyAt: 0 };
+
+function fit() {
+  const top = document.querySelector('.controls').offsetHeight;
+  const w = Math.min(innerWidth - 40, (innerHeight - top - 24) * 16 / 9);
+  stage.style.width = w + 'px'; stage.style.height = (w * 9 / 16) + 'px';
+  stage.style.setProperty('--rem', (w / 192) + 'px');
+}
+addEventListener('resize', fit);
+const W = () => stage.clientWidth, H = () => stage.clientHeight, rem = () => stage.clientWidth / 192;
+
+ITEMS.forEach((it, i) => {
+  const c = document.createElement('div'); c.className = 'card';
+  c.innerHTML = it.kind === 'app' ? `<div class="appcard" style="background:${it.color}"><div class="icon"><b>${it.glyph}</b></div><div class="name">${it.t}</div></div>` : `<img src="${ART + it.po}" alt="">` + (it.p ? `<div class="bar"><b style="width:${it.p}%"></b></div>` : '');
+  c.onmouseenter = () => { if (mode === 'home') setFocus(i); };
+  c.onclick = () => { if (mode === 'home') { setFocus(i); select(); } };
+  $('row').appendChild(c);
+});
+function setFocus(i) { focus = i; [...$('row').children].forEach((c, j) => c.classList.toggle('focused', j === i)); }
+setFocus(0);
+
+function seg(id, fn) { $(id).querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+  $(id).querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); fn(b.dataset); })); }
+seg('film', d => filmMode = d.v);
+seg('load', d => loadMs = +d.ms);
+seg('speed', d => slow = +d.x);
+seg('pc', d => { pc.state = d.s; pc.readyAt = 0; pill(); });
+
+addEventListener('keydown', e => {
+  const k = e.key;
+  if (mode === 'home') {
+    if (k === 'ArrowRight') setFocus(Math.min(focus + 1, ITEMS.length - 1));
+    else if (k === 'ArrowLeft') setFocus(Math.max(focus - 1, 0));
+    else if (k === 'Enter') select();
+    else return;
+  } else if (mode === 'details') {
+    if (k === 'ArrowRight' || k === 'ArrowLeft') { btn = k === 'ArrowRight' ? 1 : 0;
+      details.querySelectorAll('button').forEach((b, j) => b.classList.toggle('on', j === btn)); }
+    else if (k === 'Enter') playFromDetails();
+    else if (k === 'Escape' || k === 'Backspace') closeDetails();
+    else return;
+  } else if (k === 'Escape' || k === 'Backspace') goHome();
+  else return;
+  e.preventDefault();
+});
+details.querySelectorAll('button').forEach(b => b.onclick = () => { btn = +b.dataset.b; playFromDetails(); });
+
+// ---- helpers ----
+const S = ms => ms * slow;
+function anim(el, frames, ms, easing = 'ease', delay = 0) {
+  const a = el.animate(frames, { duration: S(ms), delay: S(delay), easing, fill: 'forwards' });
+  anims.push(a); return a.finished.catch(() => {});
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const box = el => { const s = stage.getBoundingClientRect(), r = el.getBoundingClientRect();
+  return { left: r.left - s.left, top: r.top - s.top, width: r.width, height: r.height }; };
+const px = b => ({ left: b.left + 'px', top: b.top + 'px', width: b.width + 'px', height: b.height + 'px' });
+const ease = { out: 'cubic-bezier(.16,1,.3,1)', in: 'cubic-bezier(.55,0,.9,.4)', inout: 'cubic-bezier(.7,0,.2,1)' };
+const centrePoster = () => { const h = H() * .64, w = h * 2 / 3; return { left: (W() - w) / 2, top: (H() - h) / 2 - H() * .03, width: w, height: h }; };
+function showWait(under, text) {
+  waitEl.querySelector('.step').textContent = text;
+  Object.assign(waitEl.style, { display: 'block', left: (under.left + under.width / 2 - 20 * rem()) + 'px',
+    top: (under.top + under.height + 2.6 * rem()) + 'px', width: 40 * rem() + 'px' });
+  anim(waitEl, [{ opacity: 0 }, { opacity: 1 }], 300);
+}
+function loader(ms) { // content starts loading now; resolves when it can be shown
+  const p = sleep(S(ms)).then(() => { p.done = true; p.at = performance.now(); }); p.done = false; return p;
+}
+function flyFrom(b, it) {
+  fly.querySelector('img').src = ART + it.po;
+  Object.assign(fly.style, px(b), { display: 'block', borderRadius: 1.8 * rem() + 'px' });
+}
+
+// ---- the film versions ----
+// Zoom into the card: the poster you chose comes forward and you go into it. One picture all the way.
+async function lift(from, my) {
+  const to = centrePoster();
+  anim(home, [{ filter: 'brightness(1)', transform: 'scale(1)' }, { filter: 'brightness(.18)', transform: 'scale(.94)' }], 420, ease.out);
+  await anim(fly, [{ ...px(from) }, { ...px(to) }], 420, ease.out);
+  return to;
+}
+async function rushInto(to, ready, my) {
+  if (!ready.done) {
+    showWait(to, 'Starting');
+    fly.querySelector('img').animate([{ transform: 'scale(1)' }, { transform: 'scale(1.04)' }], { duration: 9000, fill: 'forwards' });
+  }
+  await ready; if (my !== run) return false;
+  anim(waitEl, [{ opacity: 1 }, { opacity: 0 }], 160);
+  const k = Math.max(W() / to.width, H() / to.height) * 1.7;
+  anim(fly, [{ transform: 'scale(1)', filter: 'brightness(1)' }, { transform: `scale(${k})`, filter: 'brightness(0)' }], 560, ease.in);
+  await anim(black, [{ opacity: 0 }, { opacity: 1 }], 560, ease.in);
+  return my === run;
+}
+async function filmZoom(card, it, ready, my) {
+  flyFrom(box(card), it); card.style.visibility = 'hidden';
+  const to = await lift(box(card), my); if (my !== run) return false;
+  return rushInto(to, ready, my);
+}
+// Camera push: you travel forward into the screen. Home flies past you; the card is the doorway.
+async function filmPush(card, it, ready, my) {
+  const b = box(card), cx = b.left + b.width / 2, cy = b.top + b.height / 2, dx = W() / 2 - cx, dy = H() / 2 - cy;
+  card.classList.remove('focused'); card.style.transition = 'none'; card.style.transform = 'none';
+  home.style.transformOrigin = `${cx}px ${cy}px`;
+  const s1 = H() * .64 / b.height;
+  [...home.children].filter(e => e !== $('row')).concat([...$('row').children].filter(c => c !== card))
+    .forEach(e => anim(e, [{ opacity: 1 }, { opacity: .12 }], 420));
+  await anim(home, [{ transform: 'none' }, { transform: `translate(${dx}px,${dy}px) scale(${s1})` }], 480, ease.out);
+  if (my !== run) return false;
+  if (!ready.done) showWait({ left: W() / 2 - b.width * s1 / 2, top: H() / 2 - b.height * s1 / 2, width: b.width * s1, height: b.height * s1 }, 'Starting');
+  await ready; if (my !== run) return false;
+  anim(waitEl, [{ opacity: 1 }, { opacity: 0 }], 160);
+  const k = Math.max(W() / b.width, H() / b.height) * 1.8;
+  anim(home, [{ transform: `translate(${dx}px,${dy}px) scale(${s1})`, filter: 'brightness(1)' },
+              { transform: `translate(${dx}px,${dy}px) scale(${k})`, filter: 'brightness(0)' }], 560, ease.in);
+  await anim(black, [{ opacity: 0 }, { opacity: 1 }], 560, ease.in);
+  return my === run;
+}
+// Iris: the world closes in around the card, then on the card itself.
+async function filmIris(card, it, ready, my) {
+  const b = box(card), cx = b.left + b.width / 2, cy = b.top + b.height / 2, R = Math.hypot(W(), H());
+  const ring = Math.hypot(b.width, b.height) * .62;
+  await anim(home, [{ clipPath: `circle(${R}px at ${cx}px ${cy}px)` }, { clipPath: `circle(${ring}px at ${cx}px ${cy}px)` }], 480, ease.inout);
+  if (my !== run) return false;
+  if (!ready.done) showWait({ left: b.left, top: b.top + b.height * .1, width: b.width, height: b.height }, 'Starting');
+  await ready; if (my !== run) return false;
+  anim(waitEl, [{ opacity: 1 }, { opacity: 0 }], 160);
+  anim(card, [{ transform: 'scale(1.06)' }, { transform: 'scale(1.18)' }], 460, ease.in);
+  await anim(home, [{ clipPath: `circle(${ring}px at ${cx}px ${cy}px)` }, { clipPath: `circle(0px at ${cx}px ${cy}px)` }], 460, ease.in);
+  black.style.opacity = 1;
+  return my === run;
+}
+// Details first: the poster moves aside and the film's page opens around it.
+function detailsSlot() { const w = 30 * rem(); return { left: 16.4 * rem(), top: 26 * rem(), width: w, height: w * 1.5 }; }
+async function openDetails(card, it) {
+  mode = 'opening'; const my = ++run;
+  details.querySelector('.bd').src = ART + it.bd;
+  details.querySelector('.logobox').innerHTML = `<img class="logo" src="${ART + it.logo}" alt="${it.t}">`;
+  details.querySelector('.meta').textContent = it.meta;
+  details.querySelector('.desc').textContent = it.desc;
+  details.querySelector('button[data-b="0"]').textContent = it.resume;
+  btn = 0; details.querySelectorAll('button').forEach((b, j) => b.classList.toggle('on', j === 0));
+  flyFrom(box(card), it); card.style.visibility = 'hidden';
+  details.style.display = 'block';
+  anim(home, [{ opacity: 1 }, { opacity: 0 }], 300);
+  anim(details, [{ opacity: 0 }, { opacity: 1 }], 380, 'ease', 80);
+  anim(details.querySelector('.col'), [{ opacity: 0, transform: 'translateX(4em)' }, { opacity: 1, transform: 'none' }], 420, ease.out, 140);
+  await anim(fly, [{ ...px(box(card)) }, { ...px(detailsSlot()) }], 460, ease.out);
+  if (my === run) mode = 'details';
+}
+async function closeDetails() {
+  mode = 'closing'; const card = $('row').children[focus];
+  anim(details, [{ opacity: 1 }, { opacity: 0 }], 300);
+  anim(home, [{ opacity: 0 }, { opacity: 1 }], 300);
+  card.style.visibility = 'hidden';
+  await anim(fly, [{ ...px(box(fly)) }, { ...px(box(card)) }], 380, ease.out);
+  reset();
+}
+async function playFromDetails() {
+  mode = 'running'; const my = ++run; const it = ITEMS[focus];
+  const t0 = performance.now(), ready = loader(loadMs);
+  anim(details, [{ opacity: 1 }, { opacity: 0 }], 380);
+  const to = centrePoster();
+  await anim(fly, [{ ...px(box(fly)) }, { ...px(to) }], 420, ease.out);
+  if (my !== run) return;
+  if (await rushInto(to, ready, my)) showContent(it, t0, ready, my);
+}
+
+// ---- games: lights down, then wait in the spotlight for the PC ----
+function pill() {
+  const p = $('pill');
+  if (pc.state === 'waking') {
+    const left = Math.max(0, Math.ceil((pc.readyAt - performance.now()) / 1000 / slow));
+    p.style.display = 'flex'; p.classList.remove('ready'); p.querySelector('span').textContent = `Gaming PC waking · ${left} s`;
+    if (left === 0) { pc.state = 'awake'; pill(); }
+  } else if (pc.state === 'awake') {
+    p.style.display = 'flex'; p.classList.add('ready'); p.querySelector('span').textContent = 'Gaming PC ready';
+  } else p.style.display = 'none';
+}
+setInterval(() => { pill(); tickGame(); }, 200);
+let gameTick = null;
+function tickGame() { if (gameTick) gameTick(); }
+async function game(card, it, my, t0) {
+  card.style.position = 'relative'; card.style.zIndex = 20;
+  [...home.children].filter(e => e !== $('row')).concat([...$('row').children].filter(c => c !== card))
+    .forEach(e => anim(e, [{ opacity: 1 }, { opacity: 0 }], 450));
+  anim(home, [{ backgroundColor: 'transparent' }, { backgroundColor: '#000' }], 450);
+  home.style.background = '#000';
+  await anim(card, [{ transform: 'scale(1.06)', boxShadow: '0 0 0 .5em #fff9ec' }, { transform: 'scale(1.1)', boxShadow: '0 0 0 0 #fff9ec00, 0 0 14em #fff9ec26' }], 450, ease.out);
+  if (my !== run) return false;
+  if (pc.state === 'asleep') { pc.state = 'waking'; pc.readyAt = performance.now() + S(wakeMs); }
+  // The card glides to the same spot whichever game it is, so the wait always looks the same.
+  const spot = { left: 34 * rem(), top: 24 * rem(), width: 40 * rem(), height: 60 * rem() };
+  flyFrom(box(card), it); card.style.visibility = 'hidden';
+  fly.style.boxShadow = '0 0 14em #fff9ec26';
+  await anim(fly, [{ ...px(box(card)) }, { ...px(spot) }], 520, ease.inout);
+  if (my !== run) return false;
+  const b = spot;
+  gp.querySelector('h2').textContent = it.t;
+  Object.assign(gp.style, { display: 'block', left: (b.left + b.width + 6 * rem()) + 'px', top: (b.top + 2 * rem()) + 'px' });
+  anim(gp, [{ opacity: 0, transform: 'translateX(-2em)' }, { opacity: 1, transform: 'none' }], 380, ease.out);
+  const line = gp.querySelector('.line'), bar = line.querySelector('b'), tip = gp.querySelector('.tip');
+  if (pc.state === 'waking') {
+    const total = pc.readyAt - performance.now();
+    gp.querySelector('.step').textContent = 'Waking the gaming PC';
+    line.classList.remove('indet'); tip.style.display = 'block';
+    gameTick = () => {
+      const left = Math.max(0, pc.readyAt - performance.now());
+      bar.style.width = (100 * (1 - left / Math.max(total, 1))) + '%';
+      gp.querySelector('.eta').textContent = `About ${Math.ceil(left / 1000 / slow)} s left`;
+    };
+    await sleep(Math.max(0, pc.readyAt - performance.now()));
+    if (my !== run) return false;
+    pc.state = 'awake'; pill();
+  }
+  gameTick = null; tip.style.display = 'none';
+  gp.querySelector('.step').textContent = 'Starting the stream'; gp.querySelector('.eta').textContent = '';
+  line.classList.add('indet'); bar.style.width = '';
+  const ready = loader(loadMs); await ready; if (my !== run) return false;
+  anim(gp, [{ opacity: 1 }, { opacity: 0 }], 200);
+  const f = box(fly), bigW = W() * 1.7, bigH = bigW * 1.5;
+  anim(fly, [{ ...px(f), filter: 'brightness(1)' },
+             { left: (W() - bigW) / 2 + 'px', top: (H() - bigH) / 2 + 'px', width: bigW + 'px', height: bigH + 'px', filter: 'brightness(0)' }], 620, ease.in);
+  await anim(black, [{ opacity: 0 }, { opacity: 1 }], 620, ease.in);
+  return my === run ? { ready } : false;
+}
+
+// ---- apps: the icon comes to the middle and its colour floods the screen, like Android ----
+async function app(card, it, ready, my) {
+  const b = box(card), ib = box(card.querySelector('.icon'));
+  const icon = $('appicon'), bg = $('appbg'), spin = $('spin');
+  const size = 18 * rem(), to = { left: (W() - size) / 2, top: (H() - size) / 2 - 4 * rem(), width: size, height: size };
+  icon.innerHTML = `<b style="font-size:${size / ib.width * 5.4}em">${it.glyph}</b>`;
+  Object.assign(icon.style, px(ib), { display: 'flex' });
+  bg.style.background = it.color; bg.style.display = 'block';
+  card.style.visibility = 'hidden';
+  const R = Math.hypot(W(), H());
+  anim(bg, [{ clipPath: `inset(${b.top}px ${W() - b.left - b.width}px ${H() - b.top - b.height}px ${b.left}px round ${1.8 * rem()}px)` },
+            { clipPath: `inset(0px 0px 0px 0px round 0px)` }], 520, ease.inout);
+  await anim(icon, [{ ...px(ib), fontSize: '1em' }, { ...px(to) }], 520, ease.inout);
+  if (my !== run) return false;
+  if (!ready.done) {
+    Object.assign(spin.style, { display: 'block', left: (W() / 2 - 2.5 * rem()) + 'px', top: (to.top + size + 6 * rem()) + 'px' });
+    anim(spin, [{ opacity: 0 }, { opacity: 1 }], 300, 'ease', 200);
+  }
+  await ready; if (my !== run) return false;
+  return true;
+}
+
+// ---- select, content, home ----
+async function select() {
+  const it = ITEMS[focus], card = $('row').children[focus];
+  if (it.kind === 'film' && filmMode === 'details') return openDetails(card, it);
+  mode = 'running'; const my = ++run; const t0 = performance.now();
+  if (it.kind === 'game') { const r = await game(card, it, my, t0); if (r) showContent(it, t0, r.ready, my); return; }
+  if (it.kind === 'app') { const ready = loader(loadMs); if (await app(card, it, ready, my)) showContent(it, t0, ready, my); return; }
+  const ready = loader(loadMs);
+  const go = { zoom: filmZoom, push: filmPush, iris: filmIris }[filmMode];
+  if (await go(card, it, ready, my)) showContent(it, t0, ready, my);
+}
+async function showContent(it, t0, ready, my) {
+  const black0 = performance.now();
+  content.querySelector('.appscreen')?.remove();
+  content.querySelector('img').style.display = it.kind === 'app' ? 'none' : '';
+  content.style.background = it.kind === 'app' ? it.color : '#000';
+  if (it.kind === 'app') content.insertAdjacentHTML('afterbegin', `<div class="appscreen"><h3>${it.t}</h3><div class="tiles">${'<i></i>'.repeat(8)}</div></div>`);
+  content.querySelector('img').src = it.bd ? ART + it.bd : '';
+  content.querySelector('.tag').innerHTML = `${it.t} <span>· stand-in for the ${{ game: 'game stream', app: 'app, as Android first draws it', film: 'film playing' }[it.kind]}</span>`;
+  content.style.display = 'block';
+  await anim(content, [{ opacity: 0 }, { opacity: 1 }], it.kind === 'app' ? 220 : 300, 'ease-out');
+  if (my !== run) return;
+  mode = 'content';
+  const f = s => ((s) / 1000 / slow).toFixed(2) + ' s';
+  $('readout').innerHTML = `Ready after <b>${f(ready.at - t0)}</b>, on screen after <b>${f(performance.now() - t0)}</b>.<br>`
+    + (it.kind === 'app' ? 'No black: the colour carries straight into the app.' : `Black for the last <b>${f(performance.now() - black0)}</b>.`);
+}
+function reset() {
+  anims.forEach(a => a.cancel()); anims = [];
+  stage.querySelectorAll('*').forEach(el => el.getAnimations().forEach(a => a.cancel()));
+  [fly, waitEl, gp, content, details, $('appbg'), $('appicon'), $('spin')].forEach(el => el.style.display = 'none'); fly.style.boxShadow = '';
+  black.style.opacity = 0; home.style.transformOrigin = ''; home.style.background = '';
+  [...$('row').children].forEach(c => { c.style.visibility = ''; c.style.zIndex = ''; c.style.transform = ''; c.style.transition = ''; });
+  gameTick = null; mode = 'home'; setFocus(focus);
+}
+async function goHome() {
+  run++;
+  await (mode === 'content' ? anim(content, [{ opacity: 1 }, { opacity: 0 }], 300) : Promise.resolve());
+  reset(); pill();
+  anim(home, [{ opacity: 0 }, { opacity: 1 }], 350);
+}
+fit(); pill();
+window.dbg = () => ({ mode, pc: pc.state });
+</script>
+</body>
+</html>
