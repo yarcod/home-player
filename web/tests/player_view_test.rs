@@ -1,5 +1,5 @@
 use home_player_web::components::player_view::PlayerView;
-use leptos::Callback;
+use leptos::{Callback, SignalSet};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::*;
 use std::rc::Rc;
@@ -253,4 +253,96 @@ async fn dom_player_view_resolves_relative_url_against_base() {
 
     assert_eq!(video.src(), "http://127.0.0.1:9600/stream/jellyfin/Videos/x/file.mp4");
     remove_container(&container);
+}
+
+fn mount_with(held: leptos::RwSignal<bool>, on_ready: Callback<()>) -> web_sys::HtmlElement {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <PlayerView play_pause=leptos::create_rw_signal(0u32) url="http://example.com/video.mp4".to_string()
+                base="http://127.0.0.1:9600".to_string()
+                on_close=Callback::new(|_| {})
+                held=leptos::Signal::from(held)
+                on_ready=on_ready />
+        }
+    });
+    container
+}
+
+fn video_of(container: &web_sys::HtmlElement) -> web_sys::HtmlVideoElement {
+    container
+        .query_selector("video.player-video")
+        .unwrap()
+        .expect("video must be present")
+        .dyn_into::<web_sys::HtmlVideoElement>()
+        .unwrap()
+}
+
+fn fire(video: &web_sys::HtmlVideoElement, name: &str) {
+    video.dispatch_event(&web_sys::Event::new(name).unwrap()).unwrap();
+}
+
+/// A held player is invisible, inert and does not autoplay.
+#[wasm_bindgen_test]
+fn held_player_is_hidden_and_paused() {
+    let held = leptos::create_rw_signal(true);
+    let container = mount_with(held, Callback::new(|_| {}));
+    let scrim = container.query_selector("[data-testid='player']").unwrap().unwrap();
+    assert!(scrim.class_list().contains("held"), "scrim must carry 'held'");
+    let video = video_of(&container);
+    assert!(!video.autoplay(), "a held video must not autoplay");
+    assert!(video.paused());
+    held.set(false);
+    assert!(!scrim.class_list().contains("held"), "'held' must drop on release");
+    remove_container(&container);
+}
+
+/// canplay fires repeatedly (every seek/stall); readiness is announced once.
+#[wasm_bindgen_test]
+fn on_ready_fires_once_after_canplay() {
+    let count = Rc::new(Cell::new(0u32));
+    let c = count.clone();
+    let container = mount_with(leptos::create_rw_signal(false), Callback::new(move |_| c.set(c.get() + 1)));
+    let video = video_of(&container);
+    assert_eq!(count.get(), 0);
+    fire(&video, "canplay");
+    fire(&video, "canplay");
+    assert_eq!(count.get(), 1);
+    remove_container(&container);
+}
+
+/// Dropping the hold starts the film.
+#[wasm_bindgen_test]
+async fn releasing_hold_plays() {
+    let held = leptos::create_rw_signal(true);
+    let container = mount_with(held, Callback::new(|_| {}));
+    let video = video_of(&container);
+    // Spy on play(): whether a stub source actually starts is the browser's call.
+    let played = Rc::new(Cell::new(false));
+    let p = played.clone();
+    let spy = wasm_bindgen::closure::Closure::<dyn FnMut() -> js_sys::Promise>::new(move || {
+        p.set(true);
+        js_sys::Promise::resolve(&wasm_bindgen::JsValue::UNDEFINED)
+    });
+    js_sys::Reflect::set(&video, &"play".into(), spy.as_ref()).unwrap();
+    assert!(!played.get());
+    held.set(false);
+    let tick = js_sys::Promise::new(&mut |resolve, _| {
+        web_sys::window().unwrap()
+            .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 50)
+            .unwrap();
+    });
+    wasm_bindgen_futures::JsFuture::from(tick).await.unwrap();
+    assert!(played.get(), "releasing the hold must call play()");
+    remove_container(&container);
+}
+
+/// from_start discards the saved resume point (600 s here) but not a
+/// mid-film position carried across a re-negotiation.
+#[wasm_bindgen_test]
+fn from_start_ignores_resume() {
+    use home_player_web::components::player_view::start_position;
+    assert_eq!(start_position(Some(600.0), None, false), Some(600.0));
+    assert_eq!(start_position(Some(600.0), None, true), None);
+    assert_eq!(start_position(Some(600.0), Some(42.0), true), Some(42.0));
 }

@@ -22,6 +22,18 @@ enum PlayerStatus {
     Error(String),
 }
 
+/// Where playback begins: an explicit override (the position carried across
+/// a mid-film re-negotiation) beats the saved resume point; `from_start`
+/// discards only the saved point, or an audio switch would rewind the film.
+pub fn start_position(
+    resume: Option<f64>,
+    resume_override: Option<f64>,
+    from_start: bool,
+) -> Option<f64> {
+    let resume = if from_start { None } else { resume };
+    resume_override.or(resume)
+}
+
 #[component]
 pub fn PlayerView(
     url: String,
@@ -32,6 +44,17 @@ pub fn PlayerView(
     /// which a toggle flag cannot express when the video is paused by other
     /// means (buffering, the native controls, losing the stream).
     play_pause: RwSignal<u32>,
+    /// While true the film loads to its start position without playing or
+    /// showing; dropping to false starts it.
+    #[prop(optional)]
+    held: Option<Signal<bool>>,
+    /// Fires once, on the first `canplay` after the start position is
+    /// applied, so a held player can tell its owner it is ready to start.
+    #[prop(optional)]
+    on_ready: Option<Callback<()>>,
+    /// Ignore the saved resume point and start at 0.
+    #[prop(optional)]
+    from_start: bool,
 ) -> impl IntoView {
     let video_ref: NodeRef<Video> = create_node_ref();
     let attach_handle: Rc<RefCell<Option<AttachHandle>>> = Rc::new(RefCell::new(None));
@@ -101,12 +124,11 @@ pub fn PlayerView(
                         if !alive.get() {
                             return;
                         }
-                        let start_at = match &res.session {
-                            Some(sess) => {
-                                resume_override.or_else(|| resume_seconds(sess.resume_ticks))
-                            }
-                            None => resume_override,
-                        };
+                        let start_at = start_position(
+                            res.session.as_ref().and_then(|s| resume_seconds(s.resume_ticks)),
+                            resume_override,
+                            from_start,
+                        );
                         // hls.js starts at start_at via config; the
                         // loadedmetadata seek (via resume_to) covers
                         // direct/native playback.
@@ -175,6 +197,32 @@ pub fn PlayerView(
             }
         }
     };
+
+    // Held players announce readiness once. canplay follows loadedmetadata,
+    // where the resume seek is made (hls.js got its startPosition at attach),
+    // so the start position is already in effect by the time it fires.
+    let ready_sent = Rc::new(Cell::new(false));
+    let on_canplay = move |_| {
+        if !ready_sent.replace(true) {
+            if let Some(cb) = on_ready {
+                cb.call(());
+            }
+        }
+    };
+
+    // Releasing the hold starts the film; autoplay was off while held.
+    // Seeded from the mount-time value: effects run after mount, so a hold
+    // dropped before the first run must still count as a release.
+    let was_held = held.map(|h| h.get_untracked()).unwrap_or(false);
+    create_effect(move |prev: Option<bool>| {
+        let is_held = held.map(|h| h.get()).unwrap_or(false);
+        if prev.unwrap_or(was_held) && !is_held {
+            if let Some(video) = video_ref.get_untracked() {
+                let _ = video.play();
+            }
+        }
+        is_held
+    });
 
     // First `playing` event: session is live — report started, start the loop.
     let on_playing = {
@@ -389,10 +437,14 @@ pub fn PlayerView(
 
     let base_for_tracks = base.clone();
     view! {
-        <div class="player-scrim" data-testid="player">
-            <video node_ref=video_ref class="player-video" controls autoplay=true playsinline=true
+        <div class="player-scrim" class:held=move || held.map(|h| h.get()).unwrap_or(false)
+            data-testid="player">
+            <video node_ref=video_ref class="player-video" controls
+                autoplay=move || !held.map(|h| h.get_untracked()).unwrap_or(false)
+                playsinline=true
                 crossorigin="anonymous"
                 on:loadedmetadata=on_loadedmetadata
+                on:canplay=on_canplay
                 on:playing=on_playing
                 on:waiting=on_waiting
                 on:error=on_error
