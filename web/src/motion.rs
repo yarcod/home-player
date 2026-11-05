@@ -62,7 +62,26 @@ pub fn rect_of(el: &web_sys::Element) -> Rect {
     }
 }
 
+/// The Web Animations API only recognises camelCase property names (`clipPath`);
+/// a hyphenated `clip-path` is silently ignored, so callers may write CSS names.
+fn camel_case(prop: &str) -> String {
+    let mut out = String::with_capacity(prop.len());
+    let mut upper = false;
+    for c in prop.chars() {
+        if c == '-' {
+            upper = true;
+        } else if upper {
+            out.extend(c.to_uppercase());
+            upper = false;
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Runs the keyframes and resolves `true` once finished, `false` if cancelled.
+/// Property names may be kebab-case CSS names; they are converted to camelCase.
 pub async fn animate(
     el: &web_sys::Element,
     keyframes: &[&[(&str, &str)]],
@@ -73,7 +92,7 @@ pub async fn animate(
     for frame in keyframes {
         let obj = js_sys::Object::new();
         for (prop, value) in frame.iter() {
-            let _ = js_sys::Reflect::set(&obj, &JsValue::from_str(prop), &JsValue::from_str(value));
+            let _ = js_sys::Reflect::set(&obj, &JsValue::from_str(&camel_case(prop)), &JsValue::from_str(value));
         }
         frames.push(&obj);
     }

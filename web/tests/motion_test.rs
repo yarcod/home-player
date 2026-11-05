@@ -4,7 +4,7 @@ use wasm_bindgen_test::*;
 
 wasm_bindgen_test_configure!(run_in_browser);
 
-/// Detached-from-nothing div in the body; removed on drop so failures don't leak.
+/// A div appended to the body; removed on drop so failures don't leak.
 struct Node(web_sys::Element);
 
 impl Node {
@@ -60,4 +60,30 @@ fn level_is_fades_when_flag_set() {
     assert_eq!(level(), Level::Fades);
     js_sys::Reflect::delete_property(&win, &key).unwrap();
     assert_eq!(level(), Level::Full);
+}
+
+#[wasm_bindgen_test]
+async fn animate_accepts_kebab_case_properties() {
+    let n = Node::new();
+    let el = n.0.clone();
+    let fut = animate(
+        &n.0,
+        &[&[("clip-path", "inset(10px)")], &[("clip-path", "inset(0px)")]],
+        5000,
+        "linear",
+    );
+    let check = async {
+        gloo_timers::future::TimeoutFuture::new(20).await;
+        let get = js_sys::Reflect::get(&el, &JsValue::from_str("getAnimations")).unwrap();
+        let list: js_sys::Array = get.unchecked_into::<js_sys::Function>().call0(&el).unwrap().into();
+        let anim = list.get(0);
+        let effect = js_sys::Reflect::get(&anim, &JsValue::from_str("effect")).unwrap();
+        let kf = js_sys::Reflect::get(&effect, &JsValue::from_str("getKeyframes")).unwrap();
+        let frames: js_sys::Array = kf.unchecked_into::<js_sys::Function>().call0(&effect).unwrap().into();
+        let clip = js_sys::Reflect::get(&frames.get(0), &JsValue::from_str("clipPath")).unwrap();
+        cancel_all(&el);
+        clip.as_string()
+    };
+    let (_, clip) = futures::join!(fut, check);
+    assert_eq!(clip.as_deref(), Some("inset(10px)"));
 }
