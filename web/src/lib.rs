@@ -20,6 +20,7 @@ pub mod reporter;
 pub mod scroll;
 pub mod sections;
 pub mod stream_events;
+pub mod transition;
 
 use crate::components::browse;
 use crate::components::browse::BrowseScreen;
