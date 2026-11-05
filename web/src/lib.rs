@@ -13,6 +13,7 @@ pub mod history;
 pub mod input;
 pub mod launch_flow;
 pub mod live;
+pub mod motion;
 pub mod model;
 pub mod nav;
 pub mod player;
