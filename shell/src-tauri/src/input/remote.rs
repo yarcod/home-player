@@ -43,6 +43,7 @@ pub fn spawn_remote_reader(on_key: Arc<dyn Fn(RemoteKey) + Send + Sync>) {
         Key::KEY_VOLUMEUP,
         Key::KEY_VOLUMEDOWN,
         Key::KEY_MUTE,
+        Key::BTN_RIGHT,
     ];
     let devices = evdev::enumerate().map(|(_path, dev)| dev).filter(move |d| {
         d.supported_keys().map_or(false, |k| {
@@ -77,6 +78,7 @@ mod tests {
         assert_eq!(classify_evdev(0x01, 116, 1), Some(RemoteKey::Power));
         assert_eq!(classify_evdev(0x01, 127, 1), Some(RemoteKey::Menu));
         assert_eq!(classify_evdev(0x01, 115, 1), Some(RemoteKey::VolumeUp));
+        assert_eq!(classify_evdev(0x01, 273, 1), Some(RemoteKey::RightClick));
     }
 
     #[test]

@@ -35,7 +35,7 @@ games and the desktop too.
 | Button | Sends | Does |
 | --- | --- | --- |
 | D-pad, OK | arrow keys, Enter | move, select |
-| ↩/⌂ (shared Back/Home) | a right click, or AC Back/Home | straight to the homescreen (over a game it stays a right click) |
+| ↩/⌂ (shared Back/Home) | a right click, or AC Back/Home | straight to the homescreen (over a game it stays a right click; over an Android app it leaves the app) |
 | DEL | Backspace / Delete | back one layer |
 | ≡ | Menu key | on a card: a menu (Play, More info); over a game or the desktop: the in-game menu |
 | Power | Power key | the power menu: big Sleep, small Restart and Shut down |

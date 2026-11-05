@@ -139,6 +139,9 @@ pub const KEY_MENU: u16 = 139;
 /// AC Home, the house key on an air mouse / TV-box remote.
 pub const KEY_HOMEPAGE: u16 = 172;
 
+/// The right mouse button, which is what the remote's shared Back/Home key sends.
+pub const BTN_RIGHT: u16 = 273;
+
 /// The keys of a keyboard-like remote the shell reads straight from evdev.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteKey {
@@ -152,6 +155,10 @@ pub enum RemoteKey {
     VolumeUp,
     VolumeDown,
     Mute,
+    /// A right click, which only means something over an Android app: Android
+    /// takes it as a tap, so the shared Back/Home key would otherwise never
+    /// leave the app.
+    RightClick,
 }
 
 impl RemoteKey {
@@ -174,6 +181,7 @@ pub fn map_remote_key(code: u16) -> Option<RemoteKey> {
         KEY_VOLUMEUP => Some(RemoteKey::VolumeUp),
         KEY_VOLUMEDOWN => Some(RemoteKey::VolumeDown),
         KEY_MUTE => Some(RemoteKey::Mute),
+        BTN_RIGHT => Some(RemoteKey::RightClick),
         _ => None,
     }
 }

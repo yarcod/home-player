@@ -85,8 +85,9 @@ impl OsLauncher for SystemLauncher {
         Command::new(&prog)
             .args(&args)
             .spawn()
-            .map(|_| ())
-            .map_err(|e| BridgeError::Failed(format!("exec {prog}: {e}")))
+            .map_err(|e| BridgeError::Failed(format!("exec {prog}: {e}")))?;
+        crate::android::note_launch(&prog);
+        Ok(())
     }
 
     fn dbus(&self, value: &str) -> Result<(), BridgeError> {

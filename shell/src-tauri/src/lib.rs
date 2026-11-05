@@ -1,3 +1,4 @@
+mod android;
 pub mod backend_http;
 pub mod bridge;
 pub mod commands;
@@ -70,6 +71,11 @@ pub fn volume_step(key: RemoteKey) -> Option<&'static str> {
 fn on_remote_key(app: &tauri::AppHandle, backend: &str, key: RemoteKey, last_volume: &Mutex<Option<Instant>>) {
     match key {
         RemoteKey::Home => windows::go_home(app),
+        RemoteKey::RightClick => {
+            if android::is_open() {
+                windows::go_home(app);
+            }
+        }
         RemoteKey::Power => {
             if !resume::resumed_within(WAKE_GRACE) {
                 windows::show_overlay(app, windows::OverlayMode::Power);
