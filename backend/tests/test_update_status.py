@@ -83,3 +83,12 @@ async def test_null_ages_are_no_notice(tmp_path):
 async def test_rollback_outranks_staleness(tmp_path):
     state = {"reason": "bad", "build_age_seconds": THREE_NIGHTS, "age_seconds": THREE_NIGHTS}
     assert await notice(tmp_path / "state.json", state) == {"notice": "Latest update was rolled back"}
+
+
+async def test_rolled_back_at_alone_is_a_rollback(tmp_path):
+    got = await notice(tmp_path / "state.json", {"rolled_back_at": "2026-11-05T03:00:00Z"})
+    assert got == {"notice": "Latest update was rolled back"}
+
+
+async def test_null_rolled_back_at_is_quiet(tmp_path):
+    assert await notice(tmp_path / "state.json", {"rolled_back_at": None}) == {"notice": None}

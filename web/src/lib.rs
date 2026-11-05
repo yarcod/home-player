@@ -94,6 +94,8 @@ pub fn section_start(has_slides: bool) -> Focus {
 /// A stream that hasn't started by now isn't going to. Generous, as Moonlight has
 /// to reach a VM that may have only just woken.
 const STREAM_START_TIMEOUT_MS: u32 = 120_000;
+/// How often the home screen re-reads the update status.
+const UPDATE_NOTICE_REFRESH_MS: u64 = 60 * 60 * 1000;
 
 /// The launch screen's root, for remote navigation.
 const LAUNCH_SCOPE: &str = ".launch-overlay";
@@ -1043,13 +1045,26 @@ pub fn App() -> impl IntoView {
     let base_for_ha = base.clone();
     let update_notice = create_rw_signal(None::<String>);
     {
-        let base = base.clone();
-        spawn_local(async move {
-            // Failing to ask is not news; stay quiet.
-            if let Ok(status) = api::fetch_update_status(&base).await {
-                update_notice.set(status.notice);
+        // The kiosk page stays up for days, so ask again now and then. A failed
+        // ask keeps whatever is showing.
+        let fetch = {
+            let base = base.clone();
+            move || {
+                let base = base.clone();
+                spawn_local(async move {
+                    if let Ok(status) = api::fetch_update_status(&base).await {
+                        update_notice.set(status.notice);
+                    }
+                });
             }
-        });
+        };
+        fetch();
+        if let Ok(handle) = set_interval_with_handle(
+            fetch,
+            std::time::Duration::from_millis(UPDATE_NOTICE_REFRESH_MS),
+        ) {
+            on_cleanup(move || handle.clear());
+        }
     }
     view! {
         <main id="home-player-root" data-testid="root">

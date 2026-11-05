@@ -173,7 +173,7 @@ def _update_notice(path: Path) -> str | None:
         return None
     if not isinstance(state, dict):
         return None
-    if state.get("reason") == "bad":
+    if state.get("reason") == "bad" or state.get("rolled_back_at"):
         return "Latest update was rolled back"
     for key, message in (
         ("build_age_seconds", "No new updates for 3 nights"),
