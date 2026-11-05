@@ -14,6 +14,18 @@ let
     types
     ;
   flakePkgs = self.packages.${pkgs.stdenv.hostPlatform.system};
+
+  moonlight = flakePkgs.moonlight.override {
+    inherit (cfg.moonlight) package settings;
+  };
+  # The shell finds Moonlight on its own wrapper's PATH, so the configured one
+  # has to be built into it. A package without .override (not from callPackage)
+  # is run as given, with whatever Moonlight it was built with.
+  shell =
+    if cfg.package ? override then
+      cfg.package.override { home-player-moonlight = moonlight; }
+    else
+      cfg.package;
 in
 {
   options.services.home-player-shell = {
@@ -37,6 +49,56 @@ in
         `WEBKIT_DISABLE_COMPOSITING_MODE` are already set by the package
         wrapper and do not need repeating here.
       '';
+    };
+
+    moonlight = {
+      package = mkOption {
+        type = types.package;
+        default = pkgs.moonlight-qt;
+        defaultText = lib.literalExpression "pkgs.moonlight-qt";
+        description = ''
+          Moonlight build the kiosk streams games with. It must keep upstream's
+          `stream` and `pair --pin` command line. The default comes from this
+          configuration's nixpkgs rather than the flake's, so its libva and
+          Mesa match the host's graphics drivers and hardware decoding works.
+        '';
+      };
+
+      settings = mkOption {
+        type = types.attrsOf (
+          types.nullOr (
+            types.oneOf [
+              types.bool
+              types.int
+              types.str
+            ]
+          )
+        );
+        default = { };
+        example = {
+          resolution = "3840x2160";
+          fps = 60;
+          bitrate = 80000;
+          video-codec = "HEVC";
+          hdr = true;
+          audio-config = "5.1-surround";
+        };
+        description = ''
+          Preferences passed to every `moonlight stream`, named as Moonlight's
+          own options without the leading `--` (see `moonlight stream --help`):
+          `true` gives `--name`, `false` gives `--no-name`, a string or number
+          gives `--name value`, and `null` drops one of the defaults so
+          Moonlight's saved preference applies.
+
+          Merged over the kiosk defaults: `display-mode = "fullscreen"`,
+          `mute-on-focus-loss = false`, `keep-awake = true`,
+          `frame-pacing = true`, `capture-system-keys = "fullscreen"`.
+
+          These apply to that stream only and are never written to
+          `Moonlight.conf`, which also holds the pairing state and so stays
+          writable by Moonlight.
+        '';
+      };
     };
 
     configureKde = mkEnableOption ''
@@ -75,6 +137,10 @@ in
   config = mkIf cfg.enable (
     lib.mkMerge [
       {
+        # The same wrapped Moonlight on the session PATH, for pairing or
+        # streaming by hand with the kiosk's preferences.
+        home.packages = [ moonlight ];
+
         systemd.user.services.home-player-shell = {
           Unit = {
             Description = "Home Player TV Kiosk";
@@ -85,7 +151,7 @@ in
             PartOf = [ "graphical-session.target" ];
           };
           Service = {
-            ExecStart = lib.getExe cfg.package;
+            ExecStart = lib.getExe shell;
             Restart = "on-failure";
             RestartSec = 5;
             Environment = lib.mapAttrsToList (n: v: "${n}=${v}") cfg.extraEnvironment;

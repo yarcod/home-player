@@ -32,6 +32,7 @@ browser through geckodriver, so it needs one installed on the host.
 nix build .#backend   # bin/home-player-backend
 nix build .#web       # static dist tree; the output *is* the document root
 nix build .#shell     # bin/home-player-shell (Tauri kiosk)
+nix build .#moonlight # bin/moonlight, configured for the kiosk
 ```
 
 There is deliberately no `packages.shell-cec`. An HDMI-CEC build is reached
@@ -44,6 +45,32 @@ true; }` — and does not currently build offline; see `shell/README.md`.
 service, optional nginx for the web UI, optional Wake-on-LAN re-arming).
 `homeModules.default` provides `services.home-player-shell` for the kiosk,
 which is a graphical-session service rather than a daemon.
+
+The shell streams games with Moonlight (upstream `moonlight-qt`), which is
+built into its wrapper's `PATH` and also put on the session `PATH` for pairing
+by hand. A thin `moonlight` wrapper adds the TV's preferences to every
+`moonlight stream`: fullscreen, frame pacing, keep-awake, system keys captured
+while fullscreen, and no muting when the overlay menu takes focus. Set the
+rest — resolution, fps, bitrate, codec, HDR, surround — through
+`services.home-player-shell.moonlight.settings`, using Moonlight's own option
+names:
+
+```nix
+services.home-player-shell.moonlight.settings = {
+  resolution = "3840x2160";
+  fps = 60;
+  video-codec = "HEVC";
+  hdr = true;
+  audio-config = "5.1-surround";
+};
+```
+
+They go on the command line rather than into `Moonlight.conf`, because that
+file also holds the pairing state and has to stay writable by Moonlight. A
+different Moonlight build goes in `services.home-player-shell.moonlight.package`;
+it has to keep upstream's `stream` and `pair --pin` CLI. Hardware decoding
+needs VA-API on the host (`hardware.graphics.enable` on NixOS, plus the
+driver for the GPU).
 
 Put secrets in `services.home-player.environmentFile` and reference them from
 `settings` as `${env:NAME}`. `op://` references need a 1Password session and

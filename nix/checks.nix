@@ -64,8 +64,10 @@
       optionNames = builtins.attrNames m.options.services.home-player-shell;
       expectedOptionNames = [
         "backend"
+        "configureKde"
         "enable"
         "extraEnvironment"
+        "moonlight"
         "package"
       ];
     in
@@ -78,4 +80,39 @@
       ''
         echo ${pkgs.lib.escapeShellArg (builtins.toJSON optionNames)} > $out
       '';
+
+  # Proves the Moonlight wrapper adds the kiosk's preferences to `stream`, and
+  # only to `stream`: `pair` must reach Moonlight exactly as the shell built it.
+  # A stand-in that prints its argv replaces the real binary, so this needs no
+  # display and no host.
+  moonlight-wrapper =
+    let
+      fake = pkgs.writeShellScriptBin "moonlight" ''printf '%s\n' "$@"'';
+      wrapped = pkgs.home-player-moonlight.override {
+        package = fake // {
+          meta.mainProgram = "moonlight";
+        };
+        settings = {
+          fps = 60;
+          hdr = true;
+          keep-awake = null;
+        };
+      };
+    in
+    pkgs.runCommand "home-player-moonlight-wrapper" { } ''
+      set -eu
+      stream=$(${wrapped}/bin/moonlight stream gaming "Elden Ring")
+      echo "$stream" | grep -qx 'Elden Ring'
+      echo "$stream" | grep -qx -- '--display-mode'
+      echo "$stream" | grep -qx 'fullscreen'
+      echo "$stream" | grep -qx -- '--no-mute-on-focus-loss'
+      echo "$stream" | grep -qx -- '--hdr'
+      echo "$stream" | grep -qx '60'
+      ! echo "$stream" | grep -q -- 'keep-awake'
+      [ "$(echo "$stream" | head -n3)" = "$(printf 'stream\ngaming\nElden Ring')" ]
+
+      pair=$(${wrapped}/bin/moonlight pair 192.168.1.172 --pin 0421)
+      [ "$pair" = "$(printf 'pair\n192.168.1.172\n--pin\n0421')" ]
+      touch $out
+    '';
 }

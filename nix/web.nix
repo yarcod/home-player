@@ -23,6 +23,7 @@ stdenv.mkDerivation {
       ../web/Cargo.lock
       ../web/Cargo.toml
       ../web/Trunk.toml
+      ../web/assets
       ../web/index.html
       ../web/src
       ../web/styles
