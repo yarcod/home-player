@@ -14,6 +14,32 @@ static LAST_RESUME: Mutex<Option<Instant>> = Mutex::new(None);
 const SLEPT_SECONDS: f64 = 3.0;
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 
+/// How far from the scheduled time a wake still counts as the scheduled one.
+pub const SCHEDULED_WAKE_TOLERANCE_SECONDS: i64 = 180;
+const SCHEDULED_WAKE_FILE: &str = "/run/htpc-night/scheduled-wake";
+
+/// Whether a wake at `now` (Unix seconds) is the one scheduled for `scheduled`,
+/// so the TV should stay off. No schedule means every wake is a person's.
+pub fn scheduled_wake(now: i64, scheduled: Option<i64>) -> bool {
+    scheduled.is_some_and(|at| (now - at).abs() <= SCHEDULED_WAKE_TOLERANCE_SECONDS)
+}
+
+/// The scheduled wake time left by the night job; a missing or unparsable
+/// file reads as none.
+pub fn read_scheduled_wake() -> Option<i64> {
+    let path = std::env::var("HOMEPLAYER_SCHEDULED_WAKE_FILE")
+        .unwrap_or_else(|_| SCHEDULED_WAKE_FILE.to_string());
+    std::fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+/// Whether the wake happening now is the scheduled one.
+pub fn waking_on_schedule() -> bool {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    scheduled_wake(now, read_scheduled_wake())
+}
+
 /// Whether the clocks drifted apart enough between two looks to mean a sleep.
 pub fn slept(previous_gap: f64, gap: f64) -> bool {
     gap - previous_gap > SLEPT_SECONDS
@@ -62,6 +88,15 @@ mod tests {
     fn a_real_gap_is_sleep() {
         assert!(slept(0.0, 3600.0));
         assert!(slept(12.0, 20.0));
+    }
+
+    #[test]
+    fn scheduled_wake_is_recognised_within_tolerance() {
+        assert!(scheduled_wake(1000, Some(1000)));
+        assert!(scheduled_wake(1120, Some(1000)));
+        assert!(!scheduled_wake(1000 + 181, Some(1000)));
+        assert!(!scheduled_wake(1000 - 181, Some(1000)));
+        assert!(!scheduled_wake(1000, None));
     }
 
     #[test]

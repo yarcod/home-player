@@ -190,9 +190,13 @@ pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>) {
                 }));
             }
 
-            // The TV went off with the box; bring it back with it.
+            // The TV went off with the box; bring it back with it, unless the
+            // box woke itself for the night update.
             let wake_backend = backend.clone();
             resume::watch(move || {
+                if resume::waking_on_schedule() {
+                    return;
+                }
                 backend_http::post_in_background(wake_backend.clone(), "/home-assistant/tv/on", String::new());
             });
 
