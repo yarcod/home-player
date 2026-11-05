@@ -1,39 +1,28 @@
 from __future__ import annotations
 
-import configparser
 import logging
-from pathlib import Path
+import re
 
 from home_player.models import Action, ActionCandidate, ActionType, Capability, CardStyle, Item, ItemType, Row
 from home_player.providers import Provider
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_DIRS = [str(Path.home() / ".local/share/applications")]
+_PACKAGE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$")
 
 
 class WaydroidProvider(Provider):
     id = "waydroid"
-    poll_interval = 30
+    poll_interval = 300
 
     async def setup(self, config: dict) -> None:
-        self._enabled = config.get("enabled", True)
-        self._scan_dirs = config.get("_scan_dirs", _DEFAULT_DIRS)
+        # An allowlist, as Android also lists Contacts, Clock and the like. The
+        # backend can't discover apps anyway: Waydroid's entries live in the
+        # kiosk user's home, which this service can't read.
+        self._apps = config.get("apps", [])
 
     async def poll(self) -> list[Row]:
-        if not self._enabled:
-            return []
-
-        items = []
-        for dir_path in self._scan_dirs:
-            d = Path(dir_path)
-            if not d.is_dir():
-                continue
-            for f in sorted(d.glob("*.desktop")):
-                item = self._parse_waydroid_desktop(f)
-                if item:
-                    items.append(item)
-
+        items = [item for app in self._apps if (item := self._item(app))]
         if not items:
             return []
         return [Row(
@@ -44,35 +33,21 @@ class WaydroidProvider(Provider):
             items=items,
         )]
 
-    def _parse_waydroid_desktop(self, path: Path) -> Item | None:
-        try:
-            cp = configparser.ConfigParser(interpolation=None)
-            cp.read(str(path), encoding="utf-8")
-            entry = cp["Desktop Entry"]
-        except (KeyError, configparser.Error):
+    def _item(self, app: dict) -> Item | None:
+        name, package = app.get("name"), app.get("package")
+        if not name or not package or not _PACKAGE.match(package):
+            logger.warning("Skipping Android app with no usable name or package: %s", app)
             return None
 
-        categories = entry.get("Categories", "")
-        if "X-WayDroid-App" not in categories:
-            return None
-
-        if entry.get("NoDisplay", "false").lower() == "true":
-            return None
-
-        name = entry.get("Name", path.stem)
-        exec_cmd = entry.get("Exec", "")
-        icon = entry.get("Icon")
-
-        full_id = f"waydroid:{path.stem}"
-        actions = [
-            ActionCandidate(type=ActionType.EXEC, value=exec_cmd, requires=Capability.EXEC),
-            ActionCandidate(type=ActionType.DETAILS, value=full_id, requires=Capability.DETAILS),
-        ]
+        full_id = f"waydroid:{package}"
+        command = f"android-launch {package}"
         return Item(
             id=full_id,
             title=name,
             type=ItemType.APP,
-            poster_url=icon,
-            actions=actions,
-            action=Action(type=ActionType.EXEC, value=exec_cmd),
+            actions=[
+                ActionCandidate(type=ActionType.EXEC, value=command, requires=Capability.EXEC),
+                ActionCandidate(type=ActionType.DETAILS, value=full_id, requires=Capability.DETAILS),
+            ],
+            action=Action(type=ActionType.EXEC, value=command),
         )
