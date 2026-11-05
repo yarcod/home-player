@@ -104,6 +104,8 @@
       stream=$(${wrapped}/bin/moonlight stream gaming "Elden Ring")
       echo "$stream" | grep -qx 'Elden Ring'
       echo "$stream" | grep -qx -- '--display-mode'
+      echo "$stream" | grep -qx '1920x1080'
+      echo "$stream" | grep -qx '34000'
       echo "$stream" | grep -qx 'fullscreen'
       echo "$stream" | grep -qx -- '--no-mute-on-focus-loss'
       echo "$stream" | grep -qx -- '--hdr'
