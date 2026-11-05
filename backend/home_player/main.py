@@ -173,6 +173,9 @@ def _update_notice(path: Path) -> str | None:
         return None
     if not isinstance(state, dict):
         return None
+    # Still on the revision it rejected, and waiting for a person.
+    if state.get("reason") == "rollback-failed":
+        return "Update failed and could not be rolled back"
     if state.get("reason") == "bad" or state.get("rolled_back_at"):
         return "Latest update was rolled back"
     for key, message in (

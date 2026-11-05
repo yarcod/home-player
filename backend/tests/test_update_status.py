@@ -92,3 +92,16 @@ async def test_rolled_back_at_alone_is_a_rollback(tmp_path):
 
 async def test_null_rolled_back_at_is_quiet(tmp_path):
     assert await notice(tmp_path / "state.json", {"rolled_back_at": None}) == {"notice": None}
+
+
+async def test_failed_rollback_is_noticed(tmp_path):
+    # The box is still on the revision it rejected, and waits for a person.
+    got = await notice(tmp_path / "state.json", {"reason": "rollback-failed"})
+    assert got == {"notice": "Update failed and could not be rolled back"}
+
+
+async def test_failed_rollback_outranks_staleness(tmp_path):
+    state = {"reason": "rollback-failed", "build_age_seconds": THREE_NIGHTS}
+    assert await notice(tmp_path / "state.json", state) == {
+        "notice": "Update failed and could not be rolled back"
+    }
