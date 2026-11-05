@@ -49,9 +49,10 @@ which is a graphical-session service rather than a daemon.
 The shell streams games with Moonlight (upstream `moonlight-qt`), which is
 built into its wrapper's `PATH` and also put on the session `PATH` for pairing
 by hand. A thin `moonlight` wrapper adds the TV's preferences to every
-`moonlight stream`: fullscreen, frame pacing, keep-awake, system keys captured
-while fullscreen, and no muting when the overlay menu takes focus. Set the
-rest — resolution, fps, bitrate, codec, HDR, surround — through
+`moonlight stream`: 1080p60 HEVC at 34 Mbps to match the gaming VM, fullscreen,
+frame pacing, keep-awake, system keys captured while fullscreen, and no muting
+when the overlay menu takes focus. Change those or set the rest — HDR, surround —
+through
 `services.home-player-shell.moonlight.settings`, using Moonlight's own option
 names:
 

@@ -32,9 +32,16 @@
 }:
 let
   # Only what a TV kiosk needs to differ from Moonlight's own defaults.
-  # Resolution, fps, bitrate and codec are left to Moonlight, which picks them
-  # from the attached display and the host.
   defaultSettings = {
+    # Moonlight only detects the display in its settings page, which the kiosk
+    # never opens: from the command line it would stream 720p at about 10 Mbps.
+    # These match the gaming VM's 1080p60 virtual display and Sunshine's tuning.
+    resolution = "1920x1080";
+    fps = 60;
+    bitrate = 34000;
+    # Sunshine's 34 Mbps budget is tuned around HEVC, and Intel iGPUs since
+    # 7th gen decode it in hardware, while auto could settle on H.264.
+    video-codec = "HEVC";
     # The shell hides its window while a stream is up; anything but fullscreen
     # leaves the desktop showing around the game.
     display-mode = "fullscreen";
