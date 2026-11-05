@@ -53,9 +53,11 @@ Setup on the box:
 
 - **`/dev/input` access** for the kiosk user (the `input` group), as the gamepad
   reader already needs.
-- **KDE must let go of the keys**: `scripts/kde-remote-setup.sh` makes the power
-  button do nothing in PowerDevil, unbinds Plasma's volume keys, and adds a KWin
-  rule keeping the overlay above fullscreen games. With home-manager, set
+- **KDE must let go of the keys and the screen**: `scripts/kde-remote-setup.sh`
+  makes the power button do nothing in PowerDevil, unbinds Plasma's volume keys,
+  adds KWin rules keeping the overlay above fullscreen games and opening Android
+  and Moonlight fullscreen in front, and turns off the screen lock, dimming and
+  automatic suspend. With home-manager, set
   `services.home-player-shell.configureKde = true` instead. Log out and in once.
 - **Wake from the remote**: allow USB wake in the firmware, and enable wakeup for
   the dongle — `services.home-player.remote.wakeUsbIds = [ "<vendor>:<product>" ]`
