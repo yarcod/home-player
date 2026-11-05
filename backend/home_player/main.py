@@ -162,6 +162,29 @@ async def poll_provider(provider, cache: RowCache, on_update=None) -> None:
         await asyncio.sleep(provider.poll_interval)
 
 
+_STALE_SECONDS = 3 * 24 * 3600
+
+
+def _update_notice(path: Path) -> str | None:
+    """Read the updater's state file. Anything unreadable means no notice."""
+    try:
+        state = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(state, dict):
+        return None
+    if state.get("reason") == "bad":
+        return "Latest update was rolled back"
+    for key, message in (
+        ("build_age_seconds", "No new updates for 3 nights"),
+        ("age_seconds", "Update waiting for 3 nights"),
+    ):
+        age = state.get(key)
+        if isinstance(age, (int, float)) and age >= _STALE_SECONDS:
+            return message
+    return None
+
+
 def _upstream_auth(provider_config: dict) -> dict[str, str]:
     api_token = provider_config.get("api_token")
     if not api_token:
@@ -354,6 +377,11 @@ def create_app(
         if _stream["app"] and await _sunshine_host.busy(_stream["vm_host"]):
             reasons.append("stream")
         return {"busy": bool(reasons), "reasons": reasons}
+
+    @app.get("/system/update-status")
+    async def system_update_status() -> dict:
+        """A line to show when unattended updates have stopped, else null."""
+        return {"notice": _update_notice(Path(_config.system.update_state_path))}
 
     @app.get("/whoami")
     async def whoami(x_ipid_identity: str | None = Header(default=None)):

@@ -196,6 +196,11 @@ class GpuManagerConfig(BaseModel):
     default_profile: str = "Q-8C"
 
 
+class SystemConfig(BaseModel):
+    # Written by the HTPC's nightly updater; read to tell people when it stalls.
+    update_state_path: str = "/var/lib/htpc-update/state.json"
+
+
 class AppConfig(BaseModel):
     backend: BackendConfig = Field(default_factory=BackendConfig)
     providers: dict[str, dict] = Field(default_factory=dict)
@@ -204,6 +209,7 @@ class AppConfig(BaseModel):
     # paired by hand through Sunshine's web UI.
     sunshine: SunshineConfig | None = None
     gpu_manager: GpuManagerConfig | None = None
+    system: SystemConfig = Field(default_factory=SystemConfig)
     # Optional: enables /home-assistant (TV power, receiver volume, and the
     # household's tagged entities). Absent means the UI hides that section.
     home_assistant: HomeAssistantConfig | None = None

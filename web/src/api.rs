@@ -540,6 +540,21 @@ fn ha_url(base: &str, path: &str) -> String {
     format!("{}/home-assistant{path}", base.trim_end_matches('/'))
 }
 
+/// What `/system/update-status` says: a line to show, or nothing.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+pub struct UpdateStatus {
+    pub notice: Option<String>,
+}
+
+pub async fn fetch_update_status(base: &str) -> Result<UpdateStatus, String> {
+    let url = format!("{}/system/update-status", base.trim_end_matches('/'));
+    let resp = Request::get(&url).send().await.map_err(|e| format!("GET {url} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("{url} returned {}", resp.status()));
+    }
+    resp.json().await.map_err(|e| e.to_string())
+}
+
 pub async fn fetch_home_assistant(base: &str) -> Result<HaStatus, String> {
     let url = ha_url(base, "");
     let resp = Request::get(&url).send().await.map_err(|e| format!("GET {url} failed: {e}"))?;

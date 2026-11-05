@@ -26,6 +26,7 @@ use crate::components::browse::BrowseScreen;
 use crate::components::context_menu::{ContextMenu, CONTEXT_SCOPE};
 use crate::components::home_assistant::{HomeAssistantScreen, HA_COLUMNS, HA_SCOPE};
 use crate::components::settings::SettingsScreen;
+use crate::components::update_notice::UpdateNotice;
 use crate::components::hero::{EdgeTurn, HeroBanner, Wall};
 use crate::components::launch_overlay::LaunchOverlay;
 use crate::components::overlay::{DetailOverlay, OVERLAY_SCOPE};
@@ -1040,6 +1041,16 @@ pub fn App() -> impl IntoView {
     let active_launch_for_context = active_launch.clone();
     let base_for_context = base.clone();
     let base_for_ha = base.clone();
+    let update_notice = create_rw_signal(None::<String>);
+    {
+        let base = base.clone();
+        spawn_local(async move {
+            // Failing to ask is not news; stay quiet.
+            if let Ok(status) = api::fetch_update_status(&base).await {
+                update_notice.set(status.notice);
+            }
+        });
+    }
     view! {
         <main id="home-player-root" data-testid="root">
             // Nothing to show yet: say why, rather than presenting a black
@@ -1060,6 +1071,7 @@ pub fn App() -> impl IntoView {
                 }.into_view(),
             })}
             <div class="room"></div>
+            <UpdateNotice notice=update_notice.into() />
             <Wall art=Signal::derive({
                 let base = base_for_view.clone();
                 move || current_slide.with(|s| {
