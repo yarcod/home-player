@@ -412,6 +412,7 @@ pub fn App() -> impl IntoView {
         });
     }
     // Hold the loading screen until the stream is up, and say so if it never was.
+    let base_for_stream_end = base.clone();
     stream_events::register_stream_events(move |event| {
         let waiting = launch.get_untracked();
         match event {
@@ -421,6 +422,12 @@ pub fn App() -> impl IntoView {
                 }
             }
             StreamEvent::Ended { clean, started } => {
+                let base = base_for_stream_end.clone();
+                spawn_local(async move {
+                    if let Err(e) = api::report_stream_ended(&base).await {
+                        web_sys::console::warn_1(&format!("home-player: could not report the stream's end: {e}").into());
+                    }
+                });
                 if let Some(session) = waiting.filter(|s| s.phase == "connecting") {
                     if started && clean {
                         launch.set(None);

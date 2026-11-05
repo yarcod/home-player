@@ -84,6 +84,25 @@ async def test_paused_playback_is_still_busy(client):
     assert (await activity(client))["busy"] is True
 
 
+async def test_playback_paused_for_ten_minutes_is_idle(client, clock):
+    # A film left paused is not someone watching. The player keeps reporting,
+    # so only how long it has been paused can say so.
+    await client.post("/play/jellyfin/abc/report", json=report("started"))
+    for _ in range(61):
+        await client.post("/play/jellyfin/abc/report", json=report("progress", paused=True))
+        clock.now += 10
+    assert await activity(client) == {"busy": False, "reasons": []}
+
+
+async def test_resuming_after_a_long_pause_is_busy_again(client, clock):
+    await client.post("/play/jellyfin/abc/report", json=report("progress", paused=True))
+    clock.now += 601
+    await client.post("/play/jellyfin/abc/report", json=report("progress", paused=True))
+    assert (await activity(client))["busy"] is False
+    await client.post("/play/jellyfin/abc/report", json=report("progress"))
+    assert (await activity(client))["busy"] is True
+
+
 async def test_stopped_playback_is_idle(client):
     await client.post("/play/jellyfin/abc/report", json=report("started"))
     await client.post("/play/jellyfin/abc/report", json=report("stopped"))
@@ -91,16 +110,17 @@ async def test_stopped_playback_is_idle(client):
 
 
 async def test_silent_session_expires(client, clock):
+    # Progress comes every 10 s; two minutes of silence is a player that is gone.
     await client.post("/play/jellyfin/abc/report", json=report("started"))
-    clock.now += 301
+    clock.now += 121
     assert await activity(client) == {"busy": False, "reasons": []}
 
 
 async def test_progress_keeps_session_alive(client, clock):
     await client.post("/play/jellyfin/abc/report", json=report("started"))
-    clock.now += 200
+    clock.now += 100
     await client.post("/play/jellyfin/abc/report", json=report("progress"))
-    clock.now += 200
+    clock.now += 100
     assert (await activity(client))["busy"] is True
 
 
@@ -111,18 +131,50 @@ async def test_one_stopped_session_leaves_the_other_busy(client):
     assert (await activity(client))["busy"] is True
 
 
+def streaming(app):
+    app.state.stream.update(item_id="g1", title="A Game", app="Steam",
+                            vm_host="gaming.example", live=True)
+
+
 async def test_running_stream_is_busy(app, client, host):
-    app.state.stream["app"] = "Steam"
-    app.state.stream["vm_host"] = "gaming.example"
+    streaming(app)
     host.is_busy = True
     assert await activity(client) == {"busy": True, "reasons": ["stream"]}
 
 
 async def test_unreachable_sunshine_is_not_busy(app, client, host):
-    app.state.stream["app"] = "Steam"
-    app.state.stream["vm_host"] = "gaming.example"
+    streaming(app)
     host.is_busy = False
     assert await activity(client) == {"busy": False, "reasons": []}
+
+
+async def test_ended_stream_is_idle_with_the_game_still_running(app, client, host):
+    # Moonlight closed on this box; the game stays up on the gaming VM.
+    streaming(app)
+    host.is_busy = True
+    assert (await client.post("/system/stream-ended")).status_code == 204
+    assert await activity(client) == {"busy": False, "reasons": []}
+    # What ran is remembered, so launching it again resumes it.
+    assert app.state.stream["app"] == "Steam"
+
+
+async def test_stream_seen_ended_stays_ended(app, client, host):
+    # Sunshine free once means this box's stream is over, even if the shell
+    # never said so; a later app on the VM is someone else's.
+    streaming(app)
+    host.is_busy = False
+    await activity(client)
+    host.is_busy = True
+    assert await activity(client) == {"busy": False, "reasons": []}
+
+
+async def test_launch_marks_the_stream_live(app, client, host):
+    host.is_busy = False
+    app.state.stream["live"] = False
+    with_launch = app.state.start_stream
+    await with_launch("g1", "A Game", "gaming.example", "Steam", None, False)
+    host.is_busy = True
+    assert await activity(client) == {"busy": True, "reasons": ["stream"]}
 
 
 async def test_sunshine_is_not_asked_when_nothing_was_streamed(client, host):

@@ -226,8 +226,11 @@ def create_app(
     _sunshine_host = sunshine_host or SunshineHost(_config.sunshine)
     # What this backend last streamed, to tell a resume from a conflict and to
     # name it in the prompt. Empty after a restart, which only loses the name.
-    _stream: dict[str, str | None] = {
-        "item_id": None, "title": None, "app": None, "vm_host": None,
+    # `live` is whether this box is streaming it now: set by a launch, cleared
+    # when the shell says Moonlight ended or Sunshine is seen free. The rest is
+    # kept after that, so launching the same game again still resumes it.
+    _stream: dict[str, str | bool | None] = {
+        "item_id": None, "title": None, "app": None, "vm_host": None, "live": False,
     }
     _playback = PlaybackActivity()
     _poll_tasks: list[asyncio.Task] = []
@@ -377,9 +380,19 @@ def create_app(
         reasons = []
         if _playback.active(app.state.clock()):
             reasons.append("playback")
-        if _stream["app"] and await _sunshine_host.busy(_stream["vm_host"]):
-            reasons.append("stream")
+        # Only a stream this box started and has not seen end. A game left
+        # running on the VM after Moonlight closed is not someone watching.
+        if _stream["live"] and _stream["app"]:
+            if await _sunshine_host.busy(_stream["vm_host"]):
+                reasons.append("stream")
+            else:
+                _stream["live"] = False
         return {"busy": bool(reasons), "reasons": reasons}
+
+    @app.post("/system/stream-ended", status_code=204)
+    async def system_stream_ended() -> None:
+        """The shell's Moonlight exited: this box is no longer streaming."""
+        _stream["live"] = False
 
     @app.get("/system/update-status")
     async def system_update_status() -> dict:
@@ -569,8 +582,10 @@ def create_app(
                     status_code=502,
                     detail={"code": "close_failed", "message": "Couldn't stop what's running."},
                 )
-        _stream.update(item_id=item_id, title=title, app=app, vm_host=vm_host)
+        _stream.update(item_id=item_id, title=title, app=app, vm_host=vm_host, live=True)
         await _launch_manager.start(item_id, vm_host, app, profile)
+
+    app.state.start_stream = _start_stream
 
     @app.get("/stores")
     async def list_stores() -> list[dict]:
@@ -900,7 +915,8 @@ def create_app(
         if forward is None:
             raise HTTPException(status_code=404, detail=f"No playback reporting for provider {provider_id}")
         # Before forwarding: the TV is in use even when Jellyfin is unreachable.
-        _playback.note(report.event, report.play_session_id, app.state.clock())
+        _playback.note(report.event, report.play_session_id, app.state.clock(),
+                       paused=report.is_paused)
         try:
             await forward(
                 item_id=item_id,
