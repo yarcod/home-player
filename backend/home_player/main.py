@@ -17,6 +17,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 from typing import Literal
 
+from home_player.activity import PlaybackActivity
 from home_player.art_cache import MAX_PROXY_SIZE, ArtCache
 from home_player.cache import RowCache
 from home_player.capabilities import parse_client_capabilities
@@ -199,7 +200,10 @@ def create_app(
     _sunshine_host = sunshine_host or SunshineHost(_config.sunshine)
     # What this backend last streamed, to tell a resume from a conflict and to
     # name it in the prompt. Empty after a restart, which only loses the name.
-    _stream: dict[str, str | None] = {"item_id": None, "title": None, "app": None}
+    _stream: dict[str, str | None] = {
+        "item_id": None, "title": None, "app": None, "vm_host": None,
+    }
+    _playback = PlaybackActivity()
     _poll_tasks: list[asyncio.Task] = []
     # Made on first use rather than here, so an app built without running its
     # lifespan (as some tests do) still has one, and shutdown closes only what
@@ -334,11 +338,22 @@ def create_app(
     app.state.watched_ids = set()
     # Injectable so the debounce is testable without sleeping.
     app.state.clock = time.monotonic
+    app.state.stream = _stream
     _last_refresh = {"at": None}
 
     @app.get("/health")
     async def health():
         return {"status": "ok"}
+
+    @app.get("/system/activity")
+    async def system_activity() -> dict:
+        """Whether the TV is in use, for the updater to hold off on."""
+        reasons = []
+        if _playback.active(app.state.clock()):
+            reasons.append("playback")
+        if _stream["app"] and await _sunshine_host.busy(_stream["vm_host"]):
+            reasons.append("stream")
+        return {"busy": bool(reasons), "reasons": reasons}
 
     @app.get("/whoami")
     async def whoami(x_ipid_identity: str | None = Header(default=None)):
@@ -523,7 +538,7 @@ def create_app(
                     status_code=502,
                     detail={"code": "close_failed", "message": "Couldn't stop what's running."},
                 )
-        _stream.update(item_id=item_id, title=title, app=app)
+        _stream.update(item_id=item_id, title=title, app=app, vm_host=vm_host)
         await _launch_manager.start(item_id, vm_host, app, profile)
 
     @app.get("/stores")
@@ -853,6 +868,8 @@ def create_app(
         forward = getattr(provider, "report_playback", None)
         if forward is None:
             raise HTTPException(status_code=404, detail=f"No playback reporting for provider {provider_id}")
+        # Before forwarding: the TV is in use even when Jellyfin is unreachable.
+        _playback.note(report.event, report.play_session_id, app.state.clock())
         try:
             await forward(
                 item_id=item_id,
