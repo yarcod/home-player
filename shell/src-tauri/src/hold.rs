@@ -15,7 +15,8 @@ use std::process::Command;
 pub const HOLD: &str = "HomePlayerHold";
 /// Show what is held, bring it forward, and stop holding.
 pub const REVEAL: &str = "HomePlayerReveal";
-/// Stop holding without showing what is held: the way back.
+/// Stop holding without showing what is held, and keep out of sight whatever
+/// still opens for a while after: the way back.
 pub const RELEASE: &str = "HomePlayerRelease";
 
 /// The `dbus-send` argv that invokes one of the script's shortcuts.
@@ -23,7 +24,7 @@ pub fn invoke_args(shortcut: &str) -> Vec<String> {
     vec![
         "--session".into(),
         "--print-reply".into(),
-        // Never long: go_home waits on this, and KWin answers at once.
+        // KWin answers at once; a caller should not wait long on a hung one.
         "--reply-timeout=2000".into(),
         "--dest=org.kde.kglobalaccel".into(),
         "/component/kwin".into(),
