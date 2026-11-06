@@ -1,12 +1,43 @@
 pub const BRIDGE_JS: &str = include_str!("bridge.js");
 
+/// The init script line that tells the web UI how much motion to use.
+/// Only `full` and `fades` are accepted (anything else injects nothing, so
+/// the UI keeps its default); the value goes through serde_json so it is
+/// always a well-formed JS string literal.
+pub fn motion_snippet(value: Option<&str>) -> String {
+    match value.map(str::trim) {
+        Some(v @ ("full" | "fades")) => format!(
+            "window.__HOMEPLAYER_MOTION__ = {};\n",
+            serde_json::to_string(v).expect("a str always serialises")
+        ),
+        _ => String::new(),
+    }
+}
+
 pub fn bridge_init_script() -> String {
-    BRIDGE_JS.to_string()
+    let motion = std::env::var("HOMEPLAYER_MOTION").ok();
+    format!("{}{}", motion_snippet(motion.as_deref()), BRIDGE_JS)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn motion_flag_injected() {
+        assert_eq!(
+            motion_snippet(Some("fades")),
+            "window.__HOMEPLAYER_MOTION__ = \"fades\";\n"
+        );
+        assert_eq!(
+            motion_snippet(Some("full")),
+            "window.__HOMEPLAYER_MOTION__ = \"full\";\n"
+        );
+        // Anything else, including hostile input, injects nothing.
+        assert_eq!(motion_snippet(None), "");
+        assert_eq!(motion_snippet(Some("\";alert(1)//")), "");
+        assert_eq!(motion_snippet(Some("slow")), "");
+    }
 
     #[test]
     fn defines_the_exact_bridge_global() {

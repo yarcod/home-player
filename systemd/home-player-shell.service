@@ -10,7 +10,9 @@ ExecStart=%h/.local/bin/home-player-shell
 Restart=on-failure
 RestartSec=5
 Environment=GDK_BACKEND=wayland,x11
-Environment=WEBKIT_DISABLE_COMPOSITING_MODE=1
+# WebKit compositing is on by default. If the box is unstable, uncomment both:
+# Environment=WEBKIT_DISABLE_COMPOSITING_MODE=1
+# Environment=HOMEPLAYER_MOTION=fades
 Environment=LD_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu:/usr/lib
 
 [Install]

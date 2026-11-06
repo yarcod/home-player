@@ -46,8 +46,10 @@ in
       };
       description = ''
         Extra environment for the shell unit. `GDK_BACKEND` and
-        `WEBKIT_DISABLE_COMPOSITING_MODE` are already set by the package
-        wrapper and do not need repeating here.
+        `HOMEPLAYER_MOTION` (`full`) are already set by the package wrapper
+        and do not need repeating here. WebKit compositing is on; if the box
+        is unstable, set `WEBKIT_DISABLE_COMPOSITING_MODE = "1"` and
+        `HOMEPLAYER_MOTION = "fades"` here.
       '';
     };
 

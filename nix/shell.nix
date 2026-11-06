@@ -120,7 +120,11 @@ rustPlatform.buildRustPackage {
   preFixup = ''
     gappsWrapperArgs+=(
       --set-default GDK_BACKEND "wayland,x11"
-      --set-default WEBKIT_DISABLE_COMPOSITING_MODE "1"
+      # WebKit compositing is on (GPU-accelerated drawing) so the launch
+      # transitions run on the graphics card. If the box is unstable (stutter,
+      # black windows), set WEBKIT_DISABLE_COMPOSITING_MODE=1 and
+      # HOMEPLAYER_MOTION=fades in the service environment (extraEnvironment).
+      --set-default HOMEPLAYER_MOTION "full"
       --prefix GIO_EXTRA_MODULES : "${glib-networking}/lib/gio/modules"
       # The shell runs `moonlight` from PATH (falling back to the Flatpak), so
       # this is what decides which Moonlight streams, and with which
