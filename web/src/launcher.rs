@@ -829,8 +829,13 @@ impl Launcher {
         let from = from.unwrap_or_else(|| app_launch::icon_rect(width, height));
         let colour = colour.unwrap_or_else(|| app_launch::FALLBACK_COLOUR.to_string());
         self.app.set(Some(AppOpening { item, from, colour, icon }));
-        let (Some(flood), Some(icon)) = (stage_el(".app-flood"), stage_el(".app-icon")) else { return };
-        let done = if motion::level() == Level::Full {
+        let (Some(flood), Some(icon)) = (stage_el(".app-flood"), stage_el(".app-icon")) else {
+            // Nothing to move, but the launch must still go on to wait for the
+            // app (and its timeout), or it would sit lifting forever.
+            self.send(Event::LiftDone);
+            return;
+        };
+        let _ = if motion::level() == Level::Full {
             let start = app_launch::icon_pose(app_launch::icon_in_card(from), width, height);
             let inset = app_launch::card_inset(from, width, height);
             let glide = icon.clone();
@@ -852,10 +857,13 @@ impl Launcher {
             });
             motion::animate(&flood, &[&[("opacity", "0")], &[("opacity", "1")]], motion::FLOOD_MS, "ease").await
         };
-        if !done || self.run.get_value() != run {
+        // Abandoned meanwhile: the newer launch has the stage.
+        if self.run.get_value() != run {
             return;
         }
-        // Settle where it ended, so nothing is left held by a finished animation.
+        // Settle where it ends, so nothing is left held by a finished animation.
+        // A flood cut short (as by a cancelled animation) settles there too and
+        // goes on all the same, or the launch would sit lifting with no timeout.
         for (el, props) in [(&flood, [("clip-path", app_launch::FULL_INSET), ("opacity", "1")]), (&icon, [("transform", "none"), ("opacity", "1")])] {
             for (prop, value) in props {
                 let _ = el.style().set_property(prop, value);

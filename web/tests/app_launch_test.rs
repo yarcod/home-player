@@ -169,3 +169,50 @@ async fn an_app_floods_from_its_card_and_is_revealed_once_drawn() {
     js_sys::eval("delete window.__HOMEPLAYER_BRIDGE__").unwrap();
     container.remove();
 }
+
+#[wasm_bindgen_test]
+async fn no_spinner_over_the_flood_only_while_holding() {
+    install_bridge();
+    let (launcher, container) = mount_stage();
+
+    launcher.play_app(&svt_play(), Some(CARD), None);
+    TimeoutFuture::new(100).await;
+    assert_eq!(launcher.phase.get_untracked(), Phase::Lifting);
+    assert!(find(&container, ".app-flood").is_some());
+    // The flood is the wait's own motion: no spinner over it.
+    assert!(find(&container, ".app-spinner").is_none());
+    TimeoutFuture::new(800).await;
+    assert_eq!(launcher.phase.get_untracked(), Phase::Holding);
+    assert!(find(&container, ".app-spinner").is_some());
+
+    launcher.send(Event::Back);
+    TimeoutFuture::new(400).await;
+    calls();
+    js_sys::eval("delete window.__HOMEPLAYER_BRIDGE__").unwrap();
+    container.remove();
+}
+
+#[wasm_bindgen_test]
+async fn a_flood_cut_short_still_goes_on_to_wait() {
+    install_bridge();
+    let (launcher, container) = mount_stage();
+
+    launcher.play_app(&svt_play(), Some(CARD), None);
+    TimeoutFuture::new(100).await;
+    assert_eq!(launcher.phase.get_untracked(), Phase::Lifting);
+    // The flood's animation never finishes (cancelled, as a busy compositor may).
+    js_sys::eval("document.querySelectorAll('.app-flood, .app-icon').forEach(e => e.getAnimations().forEach(a => a.cancel()))")
+        .unwrap();
+    TimeoutFuture::new(50).await;
+    // Waiting for the app, with its timeout armed, rather than lifting forever.
+    assert_eq!(launcher.phase.get_untracked(), Phase::Holding);
+    let flood = find(&container, ".app-flood").unwrap();
+    let clip = flood.style().get_property_value("clip-path").unwrap();
+    assert!(clip.starts_with("inset(0px"), "{clip}");
+
+    launcher.send(Event::Back);
+    TimeoutFuture::new(400).await;
+    calls();
+    js_sys::eval("delete window.__HOMEPLAYER_BRIDGE__").unwrap();
+    container.remove();
+}

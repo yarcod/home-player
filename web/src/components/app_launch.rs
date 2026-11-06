@@ -165,7 +165,9 @@ pub fn AppLaunch(
         }
         .into_view(),
     };
-    let waiting = move || matches!(phase.get(), Phase::Lifting | Phase::Holding);
+    // Only once the flood is over and the app still isn't in: not over the flood,
+    // nor flickering in as the app is revealed at its end.
+    let waiting = move || phase.get() == Phase::Holding;
     let failed = move || match phase.get() {
         Phase::Failed(why) => Some(error_note(&why)),
         _ => None,
