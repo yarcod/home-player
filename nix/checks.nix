@@ -35,6 +35,7 @@
             web.enable = true;
             wakeOnLan.enable = true;
             remote.wakeUsbIds = [ "1d57:ad02" ];
+            cec.device = "/dev/cec0";
           };
         }
       ];

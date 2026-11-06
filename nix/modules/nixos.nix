@@ -136,6 +136,19 @@ in
       enable = mkEnableOption "re-arming Wake-on-LAN on wired interfaces at boot";
     };
 
+    cec.device = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      example = "/dev/cec0";
+      description = ''
+        Kernel CEC adapter that reaches the TV (`cec-ctl --list-devices` names
+        them). When set, the backend turns the TV on and off over HDMI-CEC
+        before trying Home Assistant: it may open the device (the `video`
+        group) and finds `cec-ctl` on its PATH. Null leaves TV power to Home
+        Assistant alone.
+      '';
+    };
+
     remote.wakeUsbIds = mkOption {
       type = types.listOf (types.strMatching "[0-9a-f]{4}:[0-9a-f]{4}");
       default = [ ];
@@ -211,6 +224,15 @@ in
             root = "${cfg.web.package}";
             locations."/".tryFiles = "$uri $uri/ /index.html";
           };
+        };
+      })
+
+      (mkIf (cfg.cec.device != null) {
+        services.home-player.settings.cec.device = lib.mkDefault cfg.cec.device;
+        systemd.services.home-player-backend = {
+          path = [ pkgs.v4l-utils ];
+          # /dev/cecN is root:video 0660.
+          serviceConfig.SupplementaryGroups = [ "video" ];
         };
       })
 

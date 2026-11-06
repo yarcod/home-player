@@ -1,10 +1,19 @@
-# TV box power & control (no-CEC setup)
+# TV box power & control
 
-The Home Player TV box (custom Intel hardware) has **no CEC** — its HDMI port
-doesn't expose Consumer Electronics Control, and there's no software switch for
-hardware that isn't wired. So instead of CEC, power is orchestrated over the
-network (Wake-on-LAN + Home Assistant), and navigation comes from input devices
-the box reads directly.
+The Home Player TV box (custom Intel hardware) has no CEC on its HDMI port, but
+Intel's DisplayPort output tunnels CEC, and the kernel offers it as
+`/dev/cec0`. Where that reaches the TV, set `services.home-player.cec.device`
+(NixOS) or a `cec: {device: /dev/cec0}` section in the backend config: the
+backend then turns the TV on (Image View On, then Active Source so the TV
+shows the box) and off (Standby) with `cec-ctl`, and only asks Home Assistant
+when CEC fails. Without it, TV power goes through Home Assistant alone, as
+below. Navigation comes from input devices the box reads directly.
+
+The shell decides when the TV should come on: never by itself on a wake, but
+on the first key a person presses while the TV is believed off, whether that
+key woke the box or came later (a Wake-on-LAN or night-update wake leaves the
+TV dark until someone touches the remote). A short press of Power turns the
+TV off and puts the box to sleep; holding it opens the power menu.
 
 ## Control / navigation (no work needed)
 
