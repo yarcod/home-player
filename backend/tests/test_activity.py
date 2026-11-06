@@ -22,6 +22,9 @@ class StubHost:
         self.is_busy = busy
 
     async def busy(self, vm_host):
+        return self.is_busy is True
+
+    async def answer(self, vm_host):
         return self.is_busy
 
 
@@ -142,10 +145,21 @@ async def test_running_stream_is_busy(app, client, host):
     assert await activity(client) == {"busy": True, "reasons": ["stream"]}
 
 
-async def test_unreachable_sunshine_is_not_busy(app, client, host):
+async def test_free_sunshine_is_not_busy(app, client, host):
     streaming(app)
     host.is_busy = False
     assert await activity(client) == {"busy": False, "reasons": []}
+
+
+async def test_unreachable_sunshine_keeps_the_stream_live(app, client, host):
+    # No reply is not an answer: a blip must not mark a real session idle for
+    # good and let an update switch under the player.
+    streaming(app)
+    host.is_busy = None
+    assert await activity(client) == {"busy": True, "reasons": ["stream"]}
+    assert app.state.stream["live"] is True
+    host.is_busy = True
+    assert await activity(client) == {"busy": True, "reasons": ["stream"]}
 
 
 async def test_ended_stream_is_idle_with_the_game_still_running(app, client, host):
@@ -178,9 +192,9 @@ async def test_launch_marks_the_stream_live(app, client, host):
 
 
 async def test_sunshine_is_not_asked_when_nothing_was_streamed(client, host):
-    host.busy = AsyncMock(return_value=True)
+    host.answer = AsyncMock(return_value=True)
     assert await activity(client) == {"busy": False, "reasons": []}
-    host.busy.assert_not_awaited()
+    host.answer.assert_not_awaited()
 
 
 async def test_report_counts_even_if_upstream_fails(client, provider):

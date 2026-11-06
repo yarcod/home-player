@@ -50,3 +50,12 @@ async def test_close_waits_until_sunshine_is_free():
 
 async def test_close_without_credentials_says_so():
     assert await _host(lambda r: httpx.Response(200)).close_app("gaming") is False
+
+
+async def test_answer_tells_no_reply_apart_from_free():
+    def off(request):
+        raise httpx.ConnectError("off")
+
+    assert await _host(off).answer("gaming") is None
+    assert await _host(lambda r: httpx.Response(200, text=FREE)).answer("gaming") is False
+    assert await _host(lambda r: httpx.Response(200, text=BUSY)).answer("gaming") is True

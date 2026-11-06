@@ -382,11 +382,15 @@ def create_app(
             reasons.append("playback")
         # Only a stream this box started and has not seen end. A game left
         # running on the VM after Moonlight closed is not someone watching.
+        # Only a definite "free" ends it: a probe that got no reply (a blip, a
+        # VM mid-boot) counts as still streaming, or one timeout would let an
+        # update switch under someone playing.
         if _stream["live"] and _stream["app"]:
-            if await _sunshine_host.busy(_stream["vm_host"]):
-                reasons.append("stream")
-            else:
+            running = await _sunshine_host.answer(_stream["vm_host"])
+            if running is False:
                 _stream["live"] = False
+            else:
+                reasons.append("stream")
         return {"busy": bool(reasons), "reasons": reasons}
 
     @app.post("/system/stream-ended", status_code=204)
