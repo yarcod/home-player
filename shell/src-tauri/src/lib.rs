@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use bridge::Bridge;
 use commands::AppState;
 use home_player_shell_core::input::RemoteKey;
-use home_player_shell_core::tv::{PowerButton, PowerPress, TvAnswer, TvWake, LONG_PRESS};
+use home_player_shell_core::tv::{tap_action, PowerButton, PowerPress, Tap, TvAnswer, TvState, TvWake, LONG_PRESS};
 #[cfg(target_os = "linux")]
 use input::remote::RemoteEvent;
 use input::{forward::js_call, InputEvent, InputSink};
@@ -67,6 +67,11 @@ const VOLUME_EVERY: Duration = Duration::from_millis(150);
 /// reason to stay awake.
 const TV_OFF_WAIT: Duration = Duration::from_secs(3);
 
+/// How long a key waits to hear whether the TV is on before acting as if
+/// nobody knows. The TV answers over CEC in ~120 ms.
+const TV_STATE_WAIT: Duration = Duration::from_secs(1);
+
+const TV_STATE: &str = "/home-assistant/tv";
 const TV_ON: &str = "/home-assistant/tv/on";
 const TV_OFF: &str = "/home-assistant/tv/off";
 
@@ -96,6 +101,21 @@ pub fn tv_answer(status: Result<u16, String>) -> TvAnswer {
     }
 }
 
+/// The TV's power state from the backend; unknown when it cannot say in time.
+fn tv_state(backend: &str) -> TvState {
+    match backend_http::get_within(backend, TV_STATE, TV_STATE_WAIT) {
+        Ok((200, body)) => TvState::from_body(&body),
+        Ok((code, _)) => {
+            eprintln!("GET {TV_STATE}: backend answered {code}");
+            TvState::Unknown
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            TvState::Unknown
+        }
+    }
+}
+
 /// The remote's keys read past the webview, and the TV and sleep they drive.
 #[cfg(target_os = "linux")]
 struct Remote {
@@ -109,11 +129,15 @@ struct Remote {
 #[cfg(target_os = "linux")]
 impl Remote {
     fn on_events(self: &Arc<Self>, events: &[RemoteEvent]) {
-        let was_dark = events.contains(&RemoteEvent::Person) && self.person();
+        // The box may have woken a moment ago without the watcher noticing yet.
+        resume::notice();
+        let power = events.contains(&RemoteEvent::Key(RemoteKey::Power));
         for event in events {
             match *event {
+                // Power decides about the TV itself, when it knows what the press is.
+                RemoteEvent::Person if !power => self.person(),
                 RemoteEvent::Person => {}
-                RemoteEvent::Key(key) => self.on_key(key, was_dark),
+                RemoteEvent::Key(key) => self.on_key(key),
                 RemoteEvent::PowerReleased => {
                     let press = self.power.lock().unwrap().release(Instant::now());
                     self.on_power(press);
@@ -122,26 +146,30 @@ impl Remote {
         }
     }
 
-    /// A person pressed something: bring the TV on if it is off. Returns
-    /// whether it was off.
-    fn person(self: &Arc<Self>) -> bool {
-        // The box may have woken a moment ago without the watcher noticing yet.
-        resume::notice();
-        let (was_dark, ask) = {
-            let mut tv = self.tv.lock().unwrap();
-            (tv.is_dark(), tv.person(Instant::now()))
-        };
-        if ask {
-            let me = self.clone();
-            std::thread::spawn(move || {
-                let answer = tv_answer(backend_http::post(&me.backend, TV_ON, ""));
-                me.tv.lock().unwrap().answered(answer, Instant::now());
-            });
+    /// A person pressed something: bring the TV on if the box thinks it is
+    /// off and the TV does not say it is on. Off the reader's thread, so no
+    /// key waits on the TV.
+    fn person(self: &Arc<Self>) {
+        if !self.tv.lock().unwrap().person(Instant::now()) {
+            return;
         }
-        was_dark
+        let me = self.clone();
+        std::thread::spawn(move || {
+            if tv_state(&me.backend).needs_on() {
+                me.ask_tv_on();
+            } else {
+                me.tv.lock().unwrap().answered(TvAnswer::On, Instant::now());
+            }
+        });
     }
 
-    fn on_key(self: &Arc<Self>, key: RemoteKey, tv_was_dark: bool) {
+    /// Ask for the TV, on the calling thread; the box must already be asking.
+    fn ask_tv_on(&self) {
+        let answer = tv_answer(backend_http::post(&self.backend, TV_ON, ""));
+        self.tv.lock().unwrap().answered(answer, Instant::now());
+    }
+
+    fn on_key(self: &Arc<Self>, key: RemoteKey) {
         let app = &self.app;
         match key {
             RemoteKey::Home => windows::go_home(app),
@@ -151,10 +179,10 @@ impl Remote {
                 }
             }
             RemoteKey::Power => {
-                // To a person in front of a dark TV, Power means "on", and
-                // the TV coming on is the answer; nor may the press that woke
-                // the box put it back to sleep.
-                if tv_was_dark || resume::resumed_within(WAKE_GRACE) {
+                // The press that woke the box must not put it back to sleep
+                // or open the menu; it only brings the TV on.
+                if resume::resumed_within(WAKE_GRACE) {
+                    self.person();
                     return;
                 }
                 let id = self.power.lock().unwrap().press(Instant::now());
@@ -195,29 +223,40 @@ impl Remote {
         }
     }
 
-    fn on_power(&self, press: Option<PowerPress>) {
+    fn on_power(self: &Arc<Self>, press: Option<PowerPress>) {
         match press {
-            Some(PowerPress::Long) => windows::show_overlay(&self.app, windows::OverlayMode::Power),
-            Some(PowerPress::Short) => self.sleep(),
+            Some(PowerPress::Long) => {
+                windows::show_overlay(&self.app, windows::OverlayMode::Power);
+                // A menu on a dark TV is no use to anyone.
+                self.person();
+            }
+            Some(PowerPress::Short) => {
+                let me = self.clone();
+                std::thread::spawn(move || match tap_action(tv_state(&me.backend)) {
+                    Tap::WakeTv => {
+                        me.tv.lock().unwrap().ask();
+                        me.ask_tv_on();
+                    }
+                    Tap::Sleep => me.sleep(),
+                });
+            }
             None => {}
         }
     }
 
     /// The TV off, then the box to sleep: what the power menu's Sleep does.
+    /// Blocks for the TV's answer, so call it off the reader's thread.
     fn sleep(&self) {
         windows::hide_overlay(&self.app);
         self.tv.lock().unwrap().went_dark();
-        let backend = self.backend.clone();
-        std::thread::spawn(move || {
-            match backend_http::post_within(&backend, TV_OFF, "", TV_OFF_WAIT) {
-                Ok(code) if (200..300).contains(&code) => {}
-                Ok(code) => eprintln!("POST {TV_OFF}: backend answered {code}"),
-                Err(e) => eprintln!("POST {TV_OFF}: {e}"),
-            }
-            if let Err(e) = power::run(power::PowerAction::Suspend) {
-                eprintln!("{e}");
-            }
-        });
+        match backend_http::post_within(&self.backend, TV_OFF, "", TV_OFF_WAIT) {
+            Ok(code) if (200..300).contains(&code) => {}
+            Ok(code) => eprintln!("POST {TV_OFF}: backend answered {code}"),
+            Err(e) => eprintln!("POST {TV_OFF}: {e}"),
+        }
+        if let Err(e) = power::run(power::PowerAction::Suspend) {
+            eprintln!("{e}");
+        }
     }
 }
 

@@ -38,7 +38,7 @@ games and the desktop too.
 | ↩/⌂ (shared Back/Home) | a right click, or AC Back/Home | straight to the homescreen (over a game it stays a right click; over an Android app it leaves the app) |
 | DEL | Backspace / Delete | back one layer |
 | ≡ | Menu key | on a card: a menu (Play, More info); over a game or the desktop: the in-game menu |
-| Power | Power key | a tap: the TV off and the box to sleep; held half a second: the power menu (big Sleep, small Restart and Shut down); with the TV off: only the TV on |
+| Power | Power key | a tap: the TV off and the box to sleep; held half a second: the power menu (big Sleep, small Restart and Shut down); a tap while the TV says over CEC it is in standby: the TV on |
 | Vol −/+, mute | volume keys | the receiver's volume, through Home Assistant |
 | Media keys | media keys | play/pause in the player; the rest are untouched |
 | Voice | — | not yet used |

@@ -8,7 +8,9 @@
 //! it marks the TV as off, and the first key a person presses while it is off
 //! asks for it. That covers the key that woke the box (delivered once the box
 //! is up), and someone sitting down an hour into a Wake-on-LAN or night-update
-//! wake, with no time window to get wrong.
+//! wake, with no time window to get wrong. Where the TV can say (over CEC)
+//! that it is already on, it is not asked; a tap of Power wakes a TV in
+//! standby rather than putting the box to sleep.
 
 use std::time::{Duration, Instant};
 
@@ -80,6 +82,13 @@ impl TvWake {
         true
     }
 
+    /// Asking for the TV whatever the box believed: a tap of Power found it
+    /// in standby.
+    pub fn ask(&mut self) {
+        self.tv = Tv::Asking;
+        self.retry_at = None;
+    }
+
     pub fn answered(&mut self, answer: TvAnswer, now: Instant) {
         if self.tv != Tv::Asking {
             // The box went dark again meanwhile; that is the newer news.
@@ -92,6 +101,52 @@ impl TvWake {
                 self.retry_at = Some(now + TV_RETRY_AFTER);
             }
         }
+    }
+}
+
+/// What the TV says about itself over CEC (`GET /home-assistant/tv`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TvState {
+    On,
+    Standby,
+    /// No CEC, no answer in time, or an answer that does not read.
+    Unknown,
+}
+
+impl TvState {
+    /// From the backend's `{"power": ...}` body.
+    pub fn from_body(body: &str) -> TvState {
+        let power = serde_json::from_str::<serde_json::Value>(body)
+            .ok()
+            .and_then(|v| v.get("power").and_then(|p| p.as_str()).map(str::to_owned));
+        match power.as_deref() {
+            Some("on") => TvState::On,
+            Some("standby") => TvState::Standby,
+            _ => TvState::Unknown,
+        }
+    }
+
+    /// Whether a person showing up should ask for the TV. Unknown asks: a TV
+    /// that is already on ignores being asked.
+    pub fn needs_on(self) -> bool {
+        self != TvState::On
+    }
+}
+
+/// What a tap of Power does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tap {
+    /// The TV is in standby: to the person tapping, Power means "on".
+    WakeTv,
+    /// The TV off and the box to sleep. Also when the state is unknown, so a
+    /// TV that cannot be asked still lets Power put the box to sleep.
+    Sleep,
+}
+
+pub fn tap_action(state: TvState) -> Tap {
+    match state {
+        TvState::Standby => Tap::WakeTv,
+        TvState::On | TvState::Unknown => Tap::Sleep,
     }
 }
 
@@ -151,6 +206,41 @@ mod tests {
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
+    }
+
+    #[test]
+    fn the_tvs_state_from_the_backend() {
+        assert_eq!(TvState::from_body(r#"{"power":"on","via":"cec"}"#), TvState::On);
+        assert_eq!(TvState::from_body(r#"{"power":"standby","via":"cec"}"#), TvState::Standby);
+        assert_eq!(TvState::from_body(r#"{"power":"unknown","via":"cec"}"#), TvState::Unknown);
+        assert_eq!(TvState::from_body(r#"{"power":"warming"}"#), TvState::Unknown);
+        assert_eq!(TvState::from_body("<html>"), TvState::Unknown);
+        assert_eq!(TvState::from_body(""), TvState::Unknown);
+    }
+
+    #[test]
+    fn a_tv_already_on_is_not_asked() {
+        assert!(!TvState::On.needs_on());
+        assert!(TvState::Standby.needs_on());
+        assert!(TvState::Unknown.needs_on());
+    }
+
+    #[test]
+    fn a_tap_wakes_a_tv_in_standby_and_otherwise_sleeps() {
+        assert_eq!(tap_action(TvState::Standby), Tap::WakeTv);
+        assert_eq!(tap_action(TvState::On), Tap::Sleep);
+        assert_eq!(tap_action(TvState::Unknown), Tap::Sleep);
+    }
+
+    #[test]
+    fn a_tap_can_ask_for_a_tv_the_box_thought_was_on() {
+        let (mut tv, t) = (TvWake::new(), Instant::now());
+        tv.person(t);
+        tv.answered(TvAnswer::On, t);
+        tv.ask();
+        assert!(tv.is_dark());
+        tv.answered(TvAnswer::On, t);
+        assert!(!tv.is_dark());
     }
 
     #[test]

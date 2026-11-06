@@ -53,6 +53,49 @@ pub fn post_within(base: &str, path: &str, body: &str, wait: Duration) -> Result
         .ok_or_else(|| "unreadable response".to_string())
 }
 
+/// GET `path`, giving up after `wait` in all, connecting included: the status
+/// and the body.
+pub fn get_within(base: &str, path: &str, wait: Duration) -> Result<(u16, String), String> {
+    let deadline = std::time::Instant::now() + wait;
+    let authority = authority(base).ok_or_else(|| format!("not an http:// backend: {base}"))?;
+    let addr = authority
+        .to_socket_addrs()
+        .map_err(|e| e.to_string())?
+        .next()
+        .ok_or_else(|| format!("no address for {authority}"))?;
+    let mut stream = TcpStream::connect_timeout(&addr, wait).map_err(|e| e.to_string())?;
+    stream
+        .write_all(format!("GET {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n").as_bytes())
+        .map_err(|e| e.to_string())?;
+    let mut response = Vec::new();
+    let mut chunk = [0u8; 1024];
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(format!("GET {path}: no answer within {wait:?}"));
+        }
+        let _ = stream.set_read_timeout(Some(left));
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => response.extend_from_slice(&chunk[..n]),
+            Err(e) => return Err(format!("GET {path}: {e}")),
+        }
+    }
+    parse_response(&String::from_utf8_lossy(&response))
+}
+
+/// The status and body of a whole HTTP/1.1 response (not chunked: the
+/// backend sends a length for its small JSON answers).
+pub fn parse_response(response: &str) -> Result<(u16, String), String> {
+    let (head, body) = response.split_once("\r\n\r\n").ok_or("unreadable response")?;
+    let code = head
+        .split_whitespace()
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .ok_or("unreadable response")?;
+    Ok((code, body.to_string()))
+}
+
 /// `post`, off the calling thread, logging what fails.
 pub fn post_in_background(base: String, path: &'static str, body: String) {
     std::thread::spawn(move || match post(&base, path, &body) {
@@ -87,6 +130,45 @@ mod tests {
         assert!(r.contains("Host: 127.0.0.1:9600\r\n"));
         assert!(r.contains("Content-Length: 2\r\n"));
         assert!(r.ends_with("\r\n\r\n{}"));
+    }
+
+    #[test]
+    fn a_response_is_split_into_status_and_body() {
+        let r = "HTTP/1.1 200 OK\r\ncontent-length: 14\r\n\r\n{\"power\":\"on\"}";
+        assert_eq!(parse_response(r), Ok((200, r#"{"power":"on"}"#.to_string())));
+        assert!(parse_response("garbage").is_err());
+    }
+
+    #[test]
+    fn get_reads_status_and_body() {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 512];
+            let _ = s.read(&mut buf);
+            s.write_all(b"HTTP/1.1 200 OK\r\n\r\n{\"power\":\"standby\"}").unwrap();
+        });
+        let got = get_within(&format!("http://127.0.0.1:{port}"), "/x", Duration::from_secs(1));
+        assert_eq!(got, Ok((200, r#"{"power":"standby"}"#.to_string())));
+    }
+
+    #[test]
+    fn get_gives_up_on_a_slow_answer() {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            // Starts answering, then stalls: the whole wait is what counts.
+            s.write_all(b"HTTP/1.1 200 OK\r\n").unwrap();
+            std::thread::sleep(Duration::from_secs(3));
+        });
+        let started = std::time::Instant::now();
+        let got = get_within(&format!("http://127.0.0.1:{port}"), "/x", Duration::from_millis(300));
+        assert!(got.is_err());
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

@@ -12,8 +12,11 @@ below. Navigation comes from input devices the box reads directly.
 The shell decides when the TV should come on: never by itself on a wake, but
 on the first key a person presses while the TV is believed off, whether that
 key woke the box or came later (a Wake-on-LAN or night-update wake leaves the
-TV dark until someone touches the remote). A short press of Power turns the
-TV off and puts the box to sleep; holding it opens the power menu.
+TV dark until someone touches the remote). Where CEC is set up the shell
+first asks the TV (`GET /home-assistant/tv`, at most a second) and leaves a TV
+that is already on alone. A short press of Power turns the TV off and puts the
+box to sleep, unless the TV says it is in standby, when it turns the TV on;
+holding it opens the power menu.
 
 ## Control / navigation (no work needed)
 
