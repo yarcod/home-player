@@ -392,7 +392,7 @@ class TestTv:
         with _client(ha, tv="media_player.tv") as client:
             resp = client.post(f"/home-assistant/tv/{action}")
         assert resp.status_code == 200
-        assert resp.json() == {"ok": True}
+        assert resp.json() == {"ok": True, "via": "home_assistant"}
         assert ha.service_calls == [(f"media_player/turn_{action}", {"entity_id": "media_player.tv"})]
 
     def test_no_tv_is_404(self, ha):

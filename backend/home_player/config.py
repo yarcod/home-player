@@ -10,6 +10,7 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, Field
 
+from home_player.cec import CecConfig
 from home_player.home_assistant import HomeAssistantConfig
 from home_player.sunshine import SunshineConfig
 
@@ -213,6 +214,9 @@ class AppConfig(BaseModel):
     # Optional: enables /home-assistant (TV power, receiver volume, and the
     # household's tagged entities). Absent means the UI hides that section.
     home_assistant: HomeAssistantConfig | None = None
+    # Optional: drives the TV's power over HDMI-CEC, ahead of Home Assistant.
+    # Absent means TV power goes through Home Assistant alone.
+    cec: CecConfig | None = None
 
 
 def load_config(path: Path) -> AppConfig:

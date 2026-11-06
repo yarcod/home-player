@@ -1,0 +1,121 @@
+"""The TV's power over HDMI-CEC, through the kernel's CEC adapter and cec-ctl.
+
+Some outputs carry CEC even where HDMI ports do not: Intel's DisplayPort
+output tunnels it, and the kernel offers it as /dev/cecN. The adapter has to
+claim a logical address before it can send anything, and that claim does not
+survive a reboot, so each request makes sure of it first.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from collections.abc import Awaitable, Callable
+from typing import Literal
+
+from pydantic import BaseModel
+
+logger = logging.getLogger(__name__)
+
+# What a cec-ctl call may take. Sending one message to the TV takes ~120 ms;
+# a claim polls the bus for a free address and takes longer.
+_TIMEOUT_SECONDS = 5.0
+
+# Transmit results cec-ctl prints for a message nobody took.
+_FAILED = ("Not Acknowledged", "Arbitration Lost", "Low Drive", "Timeout", "Aborted")
+
+
+class CecConfig(BaseModel):
+    device: str  # e.g. /dev/cec0
+    # What the TV lists this box as among its sources.
+    osd_name: str = "HomePlayer"
+    command: str = "cec-ctl"
+
+
+class CecError(Exception):
+    """The TV could not be reached over CEC."""
+
+
+Runner = Callable[[list[str]], Awaitable[tuple[int, str]]]
+
+
+def parse_status(output: str) -> tuple[bool, str | None]:
+    """Whether the adapter has a logical address, and its physical address
+    (None while the TV is unplugged or the output is unreadable)."""
+    mask = re.search(r"Logical Address Mask\s*:\s*0x([0-9a-fA-F]+)", output)
+    claimed = mask is not None and int(mask.group(1), 16) != 0
+    phys = re.search(r"Physical Address\s*:\s*([0-9a-f]\.[0-9a-f]\.[0-9a-f]\.[0-9a-f])", output)
+    address = phys.group(1) if phys and phys.group(1) != "f.f.f.f" else None
+    return claimed, address
+
+
+async def _run(command: str, args: list[str]) -> tuple[int, str]:
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            command,
+            *args,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+    except OSError as exc:
+        raise CecError(f"cannot run {command}: {exc}") from exc
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), _TIMEOUT_SECONDS)
+    except TimeoutError as exc:
+        proc.kill()
+        await proc.wait()
+        raise CecError(f"{command} did not finish") from exc
+    return proc.returncode or 0, out.decode(errors="replace")
+
+
+class CecTv:
+    def __init__(self, config: CecConfig, run: Runner | None = None):
+        self._config = config
+        self._run = run or (lambda args: _run(config.command, args))
+        # One conversation with the adapter at a time: a claim racing a send
+        # would have the send go out with no address.
+        self._lock = asyncio.Lock()
+
+    @property
+    def config(self) -> CecConfig:
+        return self._config
+
+    def _args(self, *rest: str) -> list[str]:
+        return ["-d", self._config.device, *rest]
+
+    async def _ready(self) -> str | None:
+        """Claim a logical address if there is none; the physical address."""
+        _, out = await self._run(self._args())
+        claimed, phys = parse_status(out)
+        if claimed:
+            return phys
+        code, out = await self._run(self._args("--playback", "--osd-name", self._config.osd_name))
+        if code != 0:
+            raise CecError(f"could not claim a CEC address: {out.strip()}")
+        _, out = await self._run(self._args())
+        claimed, phys = parse_status(out)
+        if not claimed:
+            raise CecError("the CEC adapter has no address after claiming one")
+        return phys
+
+    async def _send(self, *message: str) -> None:
+        code, out = await self._run(self._args("--to", "0", *message))
+        if code != 0 or any(f in out for f in _FAILED):
+            raise CecError(f"the TV did not take {message[0]}: {out.strip()}")
+
+    async def power(self, action: Literal["on", "off"]) -> None:
+        async with self._lock:
+            phys = await self._ready()
+            if action == "off":
+                await self._send("--standby")
+                return
+            await self._send("--image-view-on")
+            # Image View On wakes the TV; Active Source makes it show this box
+            # rather than whatever input it was last on.
+            # The TV is on by now, so a TV that ignores this is no failure.
+            if phys is not None:
+                try:
+                    await self._send("--active-source", f"phys-addr={phys}")
+                except CecError as exc:
+                    logger.warning("CEC: %s", exc)

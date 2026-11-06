@@ -25,6 +25,7 @@ from home_player.cache import RowCache
 from home_player.capabilities import parse_client_capabilities
 from home_player.config import AppConfig, load_config
 from home_player.gpu_manager import GpuManagerClient
+from home_player.cec import CecError, CecTv
 from home_player.home_assistant import (
     ENTITY_ID,
     HomeAssistantClient,
@@ -238,6 +239,7 @@ def create_app(
     sunshine_host: SunshineHost | None = None,
     art_cache_dir: Path | None = None,
     home_assistant: HomeAssistantClient | None = None,
+    cec_tv: CecTv | None = None,
 ) -> FastAPI:
     _cache = cache or RowCache()
     _config = config or AppConfig()
@@ -562,16 +564,35 @@ def create_app(
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         return {"ok": True}
 
+    _cec_tv = cec_tv or (CecTv(_config.cec) if _config.cec is not None else None)
+
+    # Under /home-assistant for the callers that already use it, but CEC goes
+    # first where it is set up: Home Assistant cannot wake every TV from
+    # standby, and CEC needs nothing off the box. Home Assistant is still
+    # asked when CEC fails, as it may reach a TV CEC cannot.
     @app.post("/home-assistant/tv/{action}")
     async def home_assistant_tv(action: Literal["on", "off"]):
-        ha = _require_home_assistant()
-        if not ha.config.tv:
+        cec_failure: str | None = None
+        if _cec_tv is not None:
+            try:
+                await _cec_tv.power(action)
+                return {"ok": True, "via": "cec"}
+            except CecError as exc:
+                logger.warning("TV %s over CEC failed: %s", action, exc)
+                cec_failure = str(exc)
+        ha_configured = _home_assistant["client"] is not None or _config.home_assistant is not None
+        ha = _require_home_assistant() if ha_configured else None
+        if ha is None or not ha.config.tv:
+            if cec_failure is not None:
+                raise HTTPException(status_code=502, detail=cec_failure)
+            if ha is None:
+                raise HTTPException(status_code=404, detail="Home Assistant is not configured")
             raise HTTPException(status_code=404, detail="No tv configured")
         try:
             await ha.call("media_player", f"turn_{action}", {"entity_id": ha.config.tv})
         except HomeAssistantError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
-        return {"ok": True}
+        return {"ok": True, "via": "home_assistant"}
 
     @app.get("/games/{item_id}/gpu-profile")
     async def get_gpu_profile(item_id: str) -> dict:

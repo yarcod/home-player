@@ -1,8 +1,8 @@
 """Home Assistant: a few household controls on the homescreen.
 
-The TV and receiver have no remote the box can drive (no CEC, see
-docs/tv-box-power.md), but Home Assistant already talks to both, so it is the
-one place power and volume can come from. The same connection lets the UI show
+Home Assistant already talks to the TV and the receiver, so it is where
+volume comes from, and TV power where CEC is not set up or fails (see
+home_player.cec and docs/tv-box-power.md). The same connection lets the UI show
 whatever lights and switches the household tagged for it.
 """
 
