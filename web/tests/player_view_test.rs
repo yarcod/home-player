@@ -367,3 +367,42 @@ async fn dom_player_view_reports_errors() {
     assert!(error.borrow().is_some(), "a failed negotiation must be reported");
     remove_container(&container);
 }
+
+// --- Auto-hiding the player chrome ------------------------------------------
+
+use home_player_web::components::player_view::{chrome_hidden, CHROME_IDLE_MS};
+
+/// Playing and left alone: the buttons and the pointer get out of the film.
+#[wasm_bindgen_test]
+fn chrome_hides_while_playing_and_idle() {
+    assert!(chrome_hidden(true, true, false, false));
+}
+
+/// Any recent input brings them back.
+#[wasm_bindgen_test]
+fn chrome_shows_after_input() {
+    assert!(!chrome_hidden(true, false, false, false));
+}
+
+/// Paused is when you want to see Close and the track menus.
+#[wasm_bindgen_test]
+fn chrome_stays_while_paused() {
+    assert!(!chrome_hidden(false, true, false, false));
+}
+
+/// An open subtitle or audio menu is never hidden from under the user.
+#[wasm_bindgen_test]
+fn chrome_stays_while_a_menu_is_open() {
+    assert!(!chrome_hidden(true, true, true, false));
+}
+
+/// The spinner and the error message are not chrome to tidy away.
+#[wasm_bindgen_test]
+fn chrome_stays_while_loading_or_failed() {
+    assert!(!chrome_hidden(true, true, false, true));
+}
+
+#[wasm_bindgen_test]
+fn chrome_idle_delay_is_a_few_seconds() {
+    assert!((2_000..=5_000).contains(&CHROME_IDLE_MS));
+}

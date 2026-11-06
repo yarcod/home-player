@@ -34,6 +34,18 @@ pub fn start_position(
     resume_override.or(resume)
 }
 
+/// How long the player waits without input before its buttons and the
+/// pointer get out of the film.
+pub const CHROME_IDLE_MS: u32 = 3_000;
+
+/// Whether the player's own buttons and the pointer are hidden. Only while
+/// the film is actually playing and nobody has touched anything for
+/// `CHROME_IDLE_MS`: paused, an open track menu, the spinner and an error all
+/// keep them up. The native video controls hide themselves on the same cue.
+pub fn chrome_hidden(playing: bool, idle: bool, menu_open: bool, busy: bool) -> bool {
+    playing && idle && !menu_open && !busy
+}
+
 #[component]
 pub fn PlayerView(
     url: String,
@@ -76,6 +88,8 @@ pub fn PlayerView(
     let last_position = Rc::new(Cell::new(0.0_f64));
 
     let status = create_rw_signal(PlayerStatus::Loading);
+    // Whether the film is running, from the video's own events.
+    let playing = create_rw_signal(false);
     let subtitles = create_rw_signal(Vec::<SubtitleTrack>::new());
     // Selected subtitle stream index (None = off). Text tracks toggle
     // locally; a bitmap index means the server is burning it in.
@@ -235,6 +249,7 @@ pub fn PlayerView(
         let session_alive = session_alive.clone();
         move |_| {
             status.set(PlayerStatus::Ready);
+            playing.set(true);
             if started_sent.get() {
                 return;
             }
@@ -421,7 +436,10 @@ pub fn PlayerView(
 
     let on_pause = {
         let progress_now = progress_now.clone();
-        move |_| progress_now()
+        move |_| {
+            playing.set(false);
+            progress_now()
+        }
     };
     let on_play = {
         let progress_now = progress_now.clone();
@@ -447,9 +465,69 @@ pub fn PlayerView(
         tick
     });
 
+    // Auto-hide. `playing` follows the video's own events; `idle` turns on
+    // CHROME_IDLE_MS after the last pointer move or key, so a remote switched
+    // from air mouse to d-pad mid-film no longer leaves the pointer and Close
+    // on top of it.
+    let idle = create_rw_signal(false);
+    let idle_timer: Rc<RefCell<Option<leptos::leptos_dom::helpers::TimeoutHandle>>> =
+        Rc::new(RefCell::new(None));
+    let wake: Rc<dyn Fn()> = {
+        let idle_timer = idle_timer.clone();
+        Rc::new(move || {
+            idle.set(false);
+            if let Some(old) = idle_timer.borrow_mut().take() {
+                old.clear();
+            }
+            if let Ok(handle) = leptos::leptos_dom::helpers::set_timeout_with_handle(
+                move || idle.set(true),
+                std::time::Duration::from_millis(CHROME_IDLE_MS as u64),
+            ) {
+                *idle_timer.borrow_mut() = Some(handle);
+            }
+        })
+    };
+    wake();
+    let key_listener = {
+        let wake = wake.clone();
+        window_event_listener(ev::keydown, move |_| wake())
+    };
+    // Same-position moves are the browser re-announcing a pointer nobody
+    // touched; they must not keep the chrome up.
+    let pointer_listener = {
+        let wake = wake.clone();
+        let last = store_value((i32::MIN, i32::MIN));
+        window_event_listener(ev::mousemove, move |ev| {
+            let at = (ev.client_x(), ev.client_y());
+            if last.get_value() != at {
+                last.set_value(at);
+                wake();
+            }
+        })
+    };
+    {
+        let idle_timer = idle_timer.clone();
+        on_cleanup(move || {
+            key_listener.remove();
+            pointer_listener.remove();
+            if let Some(handle) = idle_timer.borrow_mut().take() {
+                handle.clear();
+            }
+        });
+    }
+    let hide_chrome = move || {
+        chrome_hidden(
+            playing.get(),
+            idle.get(),
+            menu_open.get() || audio_menu_open.get(),
+            status.get() != PlayerStatus::Ready,
+        )
+    };
+
     let base_for_tracks = base.clone();
     view! {
         <div class="player-scrim" class:held=move || held.map(|h| h.get()).unwrap_or(false)
+            class:player-idle=hide_chrome
             data-testid="player">
             <video node_ref=video_ref class="player-video" controls
                 autoplay=move || !held.map(|h| h.get_untracked()).unwrap_or(false)
