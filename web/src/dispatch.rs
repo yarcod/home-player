@@ -33,7 +33,7 @@ pub async fn dispatch(action: &Action) -> Result<DispatchOutcome, String> {
         Intent::PlayVideo(url) => Ok(DispatchOutcome::Play(url)),
         Intent::OpenDetails(id) => Ok(DispatchOutcome::Details(id)),
         Intent::Native => {
-            bridge::launch(action).await?;
+            bridge::launch_unheld(action).await?;
             Ok(DispatchOutcome::Launched)
         }
     }

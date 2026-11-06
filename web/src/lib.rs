@@ -585,7 +585,8 @@ fn start_stream(action: Action, launch: RwSignal<Option<LaunchSession>>, held_fo
             }
             launcher.stream_spawned(token);
         }
-        if let Err(e) = bridge::launch(&action).await {
+        let started = if held_for.is_some() { bridge::launch(&action).await } else { bridge::launch_unheld(&action).await };
+        if let Err(e) = started {
             fail(format!("Moonlight didn't start: {e}"));
             return;
         }

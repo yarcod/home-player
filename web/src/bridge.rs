@@ -62,6 +62,14 @@ pub async fn launch(action: &Action) -> Result<(), String> {
     JsFuture::from(promise).await.map(|_| ()).map_err(|e| format!("{:?}", e))
 }
 
+/// Dispatch a native action nothing holds a window for. Backing out of a held
+/// launch leaves the window hold dismissing what opens for a while; this one
+/// must not open into that, unseen, so the hold is cleared first.
+pub async fn launch_unheld(action: &Action) -> Result<(), String> {
+    reveal().await;
+    launch(action).await
+}
+
 /// Whether this host can step aside for the desktop. A browser tab can't.
 pub fn can_show_desktop() -> bool {
     has_fn("showDesktop")
