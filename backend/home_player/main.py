@@ -227,9 +227,11 @@ def create_app(
     _sunshine_host = sunshine_host or SunshineHost(_config.sunshine)
     # What this backend last streamed, to tell a resume from a conflict and to
     # name it in the prompt. Empty after a restart, which only loses the name.
-    # `live` is whether this box is streaming it now: set by a launch, cleared
-    # when the shell says Moonlight ended or Sunshine is seen free. The rest is
-    # kept after that, so launching the same game again still resumes it.
+    # `live` is whether this box is streaming it now: set when the box says
+    # Moonlight's stream started (not by a launch, which a game page starts
+    # just to wake the PC), cleared when it says Moonlight ended or stopped, or
+    # Sunshine is seen free. The rest is kept after that, so launching the same
+    # game again still resumes it.
     _stream: dict[str, str | bool | None] = {
         "item_id": None, "title": None, "app": None, "vm_host": None, "live": False,
     }
@@ -393,6 +395,12 @@ def create_app(
             else:
                 reasons.append("stream")
         return {"busy": bool(reasons), "reasons": reasons}
+
+    @app.post("/system/stream-started", status_code=204)
+    async def system_stream_started() -> None:
+        """The shell's Moonlight is streaming what was last launched."""
+        if _stream["app"]:
+            _stream["live"] = True
 
     @app.post("/system/stream-ended", status_code=204)
     async def system_stream_ended() -> None:
@@ -587,7 +595,10 @@ def create_app(
                     status_code=502,
                     detail={"code": "close_failed", "message": "Couldn't stop what's running."},
                 )
-        _stream.update(item_id=item_id, title=title, app=app, vm_host=vm_host, live=True)
+        # Not live yet: that waits for the stream itself. Another app means
+        # what was streamed before is over (or was just closed).
+        live = bool(_stream["live"]) and _stream["app"] == app
+        _stream.update(item_id=item_id, title=title, app=app, vm_host=vm_host, live=live)
         await _launch_manager.start(item_id, vm_host, app, profile)
 
     app.state.start_stream = _start_stream

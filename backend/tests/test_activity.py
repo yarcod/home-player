@@ -182,13 +182,26 @@ async def test_stream_seen_ended_stays_ended(app, client, host):
     assert await activity(client) == {"busy": False, "reasons": []}
 
 
-async def test_launch_marks_the_stream_live(app, client, host):
+async def test_a_launch_alone_does_not_mark_the_stream_live(app, client, host):
+    # Opening a game's page starts its launch, to wake the PC; nobody is
+    # playing until Moonlight's stream is up, so nightly updates go ahead.
     host.is_busy = False
     app.state.stream["live"] = False
-    with_launch = app.state.start_stream
-    await with_launch("g1", "A Game", "gaming.example", "Steam", None, False)
+    await app.state.start_stream("g1", "A Game", "gaming.example", "Steam", None, False)
     host.is_busy = True
+    assert await activity(client) == {"busy": False, "reasons": []}
+    # Still remembered, so Play on it resumes rather than asks.
+    assert app.state.stream["app"] == "Steam"
+
+
+async def test_a_started_stream_is_live(app, client, host):
+    await app.state.start_stream("g1", "A Game", "gaming.example", "Steam", None, False)
+    host.is_busy = True
+    assert (await client.post("/system/stream-started")).status_code == 204
     assert await activity(client) == {"busy": True, "reasons": ["stream"]}
+    # Moonlight stopped by the box (Back on a launch) says it ended too.
+    assert (await client.post("/system/stream-ended")).status_code == 204
+    assert await activity(client) == {"busy": False, "reasons": []}
 
 
 async def test_sunshine_is_not_asked_when_nothing_was_streamed(client, host):
