@@ -1,4 +1,5 @@
 import asyncio
+import time
 
 import httpx
 import pytest
@@ -134,6 +135,8 @@ async def test_full_flow_pending_confirm_ready():
         "phase": "ready",
         "reason": None,
         "blocked_by": [],
+        "profile": "Q-12C",
+        "release_at": None,
         "action": {"type": "moonlight", "value": "gaming\tCyberpunk 2077"},
     }
     assert mgr.status("gamesync:7")["phase"] == "ready"
@@ -167,22 +170,65 @@ async def test_cancel():
     assert sent[-1]["phase"] == "failed" and sent[-1]["reason"] == "cancelled"
 
 
-async def test_cancel_after_ready_is_noop():
+async def ready_session(grace=0.05, vm="gaming-1"):
     sent, broadcast = collector()
     client = FakeClient()
-    mgr = LaunchManager(client, broadcast, vm_map={}, default_profile="Q-8C")
-    await mgr.start("gamesync:7", "gaming-1", "Elden Ring", None)
-    await asyncio.sleep(0)  # let the session task make its first put_claim call
+    mgr = LaunchManager(client, broadcast, vm_map={}, default_profile="Q-8C", grace=grace)
+    await mgr.start("gamesync:7", vm, "Elden Ring", None)
+    await asyncio.sleep(0)
     client.push(DOC_READY)
     await poll_until(lambda: sent and sent[-1]["phase"] == "ready")
-    sent_before = len(sent)
+    return mgr, client, sent
 
-    assert not await mgr.cancel("gamesync:7")
 
+async def test_cancel_after_ready_releases_now():
+    mgr, client, sent = await ready_session(grace=60)
+    assert await mgr.leave("gamesync:7")
+    assert sent[-1]["release_at"] is not None
+    assert await mgr.cancel("gamesync:7")
+    assert client.deleted == ["gaming-1"]
+    assert mgr._releases == {}
+    assert sent[-1]["phase"] == "ready" and sent[-1]["release_at"] is None
+
+
+async def test_leave_after_ready_keeps_claim_then_releases():
+    mgr, client, sent = await ready_session(grace=0.05)
+    assert await mgr.leave("gamesync:7")
     assert client.deleted == []
-    assert len(sent) == sent_before
-    assert sent[-1]["phase"] == "ready"
-    assert mgr.status("gamesync:7")["phase"] == "ready"
+    assert sent[-1]["release_at"] is not None
+    await poll_until(lambda: client.deleted == ["gaming-1"])
+    await poll_until(lambda: mgr._releases == {})
+
+
+async def test_leave_while_pending_confirmation_cancels():
+    sent, broadcast = collector()
+    client = FakeClient()
+    mgr = LaunchManager(client, broadcast, vm_map={}, default_profile="Q-8C", grace=60)
+    await mgr.start("gamesync:7", "gaming-1", "Elden Ring", None)
+    await asyncio.sleep(0)
+    assert sent[-1]["phase"] == "pending_confirmation"
+    assert not await mgr.leave("gamesync:7")
+    assert client.deleted == ["gaming-1"]
+    assert sent[-1]["reason"] == "cancelled"
+    assert mgr._releases == {}
+
+
+async def test_new_start_on_same_vm_cancels_pending_release():
+    mgr, client, sent = await ready_session(grace=0.05)
+    await mgr.leave("gamesync:7")
+    await mgr.start("gamesync:8", "gaming-1", "Other", None)
+    await asyncio.sleep(0.15)
+    assert client.deleted == []
+    assert mgr._releases == {}
+
+
+async def test_emit_carries_profile_and_release_at():
+    mgr, client, sent = await ready_session(grace=60)
+    assert sent[-1]["profile"] == "Q-8C" and sent[-1]["release_at"] is None
+    await mgr.leave("gamesync:7")
+    assert sent[-1]["release_at"] > time.time() + 50
+    await mgr.aclose()
+    assert mgr._releases == {}
 
 
 async def test_confirm_after_failed_is_noop():

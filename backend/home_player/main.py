@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 from typing import Literal
 
@@ -622,6 +622,14 @@ def create_app(
     async def launch_cancel(item_id: str) -> None:
         if not await _launch_manager.cancel(item_id):
             raise HTTPException(status_code=404, detail="no launch session")
+
+    @app.post("/games/{item_id}/launch/leave", status_code=204)
+    async def launch_leave(item_id: str) -> Response:
+        if _launch_manager.status(item_id) is None:
+            raise HTTPException(status_code=404, detail="no launch session")
+        if await _launch_manager.leave(item_id):
+            return Response(status_code=204)
+        return JSONResponse({"released": True})
 
     @app.get("/games/{item_id}/launch")
     async def launch_status(item_id: str) -> dict:

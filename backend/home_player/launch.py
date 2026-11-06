@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import time
 from dataclasses import dataclass, field
 
 import httpx
@@ -12,6 +13,10 @@ import httpx
 from home_player.gpu_manager import GpuManagerClient
 
 logger = logging.getLogger(__name__)
+
+# How long the claim outlives the player's last visit to a game page, so
+# picking another game doesn't mean waiting for the PC to spin up again.
+CLAIM_GRACE_S = 600.0
 
 _PHASE_MAP = {
     "displacing": "allocating",
@@ -57,13 +62,19 @@ class LaunchManager:
         vm_map: dict[str, str],
         default_profile: str,
         timeout: float = 360.0,
+        grace: float = CLAIM_GRACE_S,
     ) -> None:
         self._client = client
         self._broadcast = broadcast
         self._vm_map = vm_map
         self._default_profile = default_profile
         self._timeout = timeout
+        self._grace = grace
         self._sessions: dict[str, _Session] = {}
+        # Pending delayed releases, keyed by vm; the value carries the
+        # wall-clock epoch second the release fires at.
+        self._releases: dict[str, asyncio.Task] = {}
+        self._release_at: dict[str, float] = {}
 
     def status(self, item_id: str) -> dict | None:
         s = self._sessions.get(item_id)
@@ -83,6 +94,8 @@ class LaunchManager:
             "phase": phase,
             "reason": reason,
             "blocked_by": blocked,
+            "profile": s.profile,
+            "release_at": self._release_at.get(s.vm),
             "action": self._action(s) if phase == "ready" else None,
         }
         s.last = payload
@@ -94,9 +107,11 @@ class LaunchManager:
         old = self._sessions.get(item_id)
         if old and old.task:
             old.task.cancel()
+        vm = self._vm_map.get(vm_host, vm_host)
+        self._cancel_release(vm)
         s = _Session(
             item_id=item_id,
-            vm=self._vm_map.get(vm_host, vm_host),
+            vm=vm,
             vm_host=vm_host,
             sunshine_app=sunshine_app,
             profile=profile or self._default_profile,
@@ -122,21 +137,65 @@ class LaunchManager:
         already-closed client. `_sessions` is left intact - the status
         endpoint may still be queried while shutdown is in progress."""
         tasks = [s.task for s in self._sessions.values() if s.task and not s.task.done()]
+        tasks += [t for t in self._releases.values() if not t.done()]
+        self._releases.clear()
+        self._release_at.clear()
         for task in tasks:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
+    def _cancel_release(self, vm: str) -> None:
+        task = self._releases.pop(vm, None)
+        self._release_at.pop(vm, None)
+        if task and not task.done():
+            task.cancel()
+
+    async def _release_later(self, vm: str) -> None:
+        try:
+            await asyncio.sleep(self._grace)
+            assert self._client is not None
+            with contextlib.suppress(Exception):
+                await self._client.delete_claim(vm)
+        finally:
+            # Only forget our own entry; a newer release may have replaced it.
+            if self._releases.get(vm) is asyncio.current_task():
+                del self._releases[vm]
+                self._release_at.pop(vm, None)
+
+    async def leave(self, item_id: str) -> bool:
+        """The player backed out of the game page. A granted claim stays for
+        the grace period, then is released; anything earlier is a cancel."""
+        s = self._sessions.get(item_id)
+        if not s:
+            return False
+        phase = s.last["phase"] if s.last else None
+        if phase in (None, "pending_confirmation", "failed"):
+            await self.cancel(item_id)
+            return False
+        if self._client is not None:
+            self._cancel_release(s.vm)
+            self._release_at[s.vm] = time.time() + self._grace
+            self._releases[s.vm] = asyncio.create_task(self._release_later(s.vm))
+            await self._emit(s, phase, s.last["reason"], s.last["blocked_by"])
+        return True
+
     async def cancel(self, item_id: str) -> bool:
         s = self._sessions.get(item_id)
-        if not s or self._is_terminal(s):
+        if not s or (self._is_terminal(s) and s.last["phase"] == "failed"):
             return False
+        self._cancel_release(s.vm)
         if s.task:
             s.task.cancel()
         if self._client is not None:
             with contextlib.suppress(Exception):
                 await self._client.delete_claim(s.vm)
-        await self._emit(s, "failed", "cancelled", [])
+        # A ready session has already handed over Moonlight; it stays ready
+        # (minus its release countdown), only an unfinished one reads as cancelled.
+        if s.last is not None and s.last["phase"] == "ready":
+            await self._emit(s, "ready", None, [])
+        else:
+            await self._emit(s, "failed", "cancelled", [])
         return True
 
     async def _run(self, s: _Session) -> None:

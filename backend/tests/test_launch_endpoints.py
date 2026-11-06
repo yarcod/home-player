@@ -110,6 +110,12 @@ async def test_confirm_and_cancel_without_session_404(client):
     assert (await client.post("/games/gamesync:7/launch/cancel")).status_code == 404
 
 
+async def test_leave_route(client):
+    assert (await client.post("/games/gamesync:7/launch/leave")).status_code == 404
+    await client.post("/games/gamesync:7/launch", json={})
+    assert (await client.post("/games/gamesync:7/launch/leave")).status_code == 204
+
+
 async def test_launch_no_moonlight_candidate_409():
     manager = RecordingManager()
     app = create_app(cache=games_cache_without_moonlight_candidate(), launch_manager=manager)
