@@ -8,6 +8,8 @@ from home_player.config import AppConfig
 from home_player.main import create_app
 from home_player.providers import ProviderRegistry
 
+JF_ID = "0123456789abcdef0123456789abcdef"
+
 
 def _registry_with(provider) -> ProviderRegistry:
     reg = ProviderRegistry()
@@ -158,10 +160,10 @@ class TestReportEndpoint:
         provider = self._provider_with_report()
         app = create_app(config=AppConfig(), registry=_registry_with(provider))
         client = await _client(app)
-        resp = await client.post("/play/jellyfin/abc/report", json=REPORT_BODY)
+        resp = await client.post(f"/play/jellyfin/{JF_ID}/report", json=REPORT_BODY)
         assert resp.status_code == 204
         provider.report_playback.assert_awaited_once_with(
-            item_id="abc",
+            item_id=JF_ID,
             event="progress",
             position_ticks=3000000000,
             play_session_id="ps1",
@@ -190,12 +192,27 @@ class TestReportEndpoint:
         provider.report_playback = AsyncMock(side_effect=httpx.ConnectError("boom"))
         app = create_app(config=AppConfig(), registry=_registry_with(provider))
         client = await _client(app)
-        resp = await client.post("/play/jellyfin/abc/report", json=REPORT_BODY)
+        resp = await client.post(f"/play/jellyfin/{JF_ID}/report", json=REPORT_BODY)
         assert resp.status_code == 502
 
     async def test_report_invalid_event_422(self):
         provider = self._provider_with_report()
         app = create_app(config=AppConfig(), registry=_registry_with(provider))
         client = await _client(app)
-        resp = await client.post("/play/jellyfin/abc/report", json={**REPORT_BODY, "event": "bogus"})
+        resp = await client.post(f"/play/jellyfin/{JF_ID}/report", json={**REPORT_BODY, "event": "bogus"})
         assert resp.status_code == 422
+
+
+async def test_report_with_an_id_that_is_not_jellyfins_is_404():
+    provider = MagicMock(spec=["id", "report_playback"])
+    provider.id = "jellyfin"
+    provider.report_playback = AsyncMock(return_value=None)
+    registry = ProviderRegistry()
+    registry._providers["jellyfin"] = provider
+    app = create_app(config=AppConfig(), registry=registry)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post("/play/jellyfin/..%2FUsers/report", json=REPORT_BODY)
+        assert resp.status_code == 404
+        resp = await client.post("/play/jellyfin/abc/report", json=REPORT_BODY)
+        assert resp.status_code == 404
+    provider.report_playback.assert_not_awaited()

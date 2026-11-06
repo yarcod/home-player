@@ -8,6 +8,9 @@ from home_player.config import AppConfig
 from home_player.main import create_app
 from home_player.providers import ProviderRegistry
 
+JF_A = "0123456789abcdef0123456789abcdef"
+JF_B = "fedcba9876543210fedcba9876543210"
+
 
 class Clock:
     def __init__(self):
@@ -78,59 +81,59 @@ async def test_idle_when_nothing_has_happened(client):
 
 
 async def test_started_playback_is_busy(client):
-    await client.post("/play/jellyfin/abc/report", json=report("started"))
+    await client.post(f"/play/jellyfin/{JF_A}/report", json=report("started"))
     assert await activity(client) == {"busy": True, "reasons": ["playback"]}
 
 
 async def test_paused_playback_is_still_busy(client):
-    await client.post("/play/jellyfin/abc/report", json=report("progress", paused=True))
+    await client.post(f"/play/jellyfin/{JF_A}/report", json=report("progress", paused=True))
     assert (await activity(client))["busy"] is True
 
 
 async def test_playback_paused_for_ten_minutes_is_idle(client, clock):
     # A film left paused is not someone watching. The player keeps reporting,
     # so only how long it has been paused can say so.
-    await client.post("/play/jellyfin/abc/report", json=report("started"))
+    await client.post(f"/play/jellyfin/{JF_A}/report", json=report("started"))
     for _ in range(61):
-        await client.post("/play/jellyfin/abc/report", json=report("progress", paused=True))
+        await client.post(f"/play/jellyfin/{JF_A}/report", json=report("progress", paused=True))
         clock.now += 10
     assert await activity(client) == {"busy": False, "reasons": []}
 
 
 async def test_resuming_after_a_long_pause_is_busy_again(client, clock):
-    await client.post("/play/jellyfin/abc/report", json=report("progress", paused=True))
+    await client.post(f"/play/jellyfin/{JF_A}/report", json=report("progress", paused=True))
     clock.now += 601
-    await client.post("/play/jellyfin/abc/report", json=report("progress", paused=True))
+    await client.post(f"/play/jellyfin/{JF_A}/report", json=report("progress", paused=True))
     assert (await activity(client))["busy"] is False
-    await client.post("/play/jellyfin/abc/report", json=report("progress"))
+    await client.post(f"/play/jellyfin/{JF_A}/report", json=report("progress"))
     assert (await activity(client))["busy"] is True
 
 
 async def test_stopped_playback_is_idle(client):
-    await client.post("/play/jellyfin/abc/report", json=report("started"))
-    await client.post("/play/jellyfin/abc/report", json=report("stopped"))
+    await client.post(f"/play/jellyfin/{JF_A}/report", json=report("started"))
+    await client.post(f"/play/jellyfin/{JF_A}/report", json=report("stopped"))
     assert await activity(client) == {"busy": False, "reasons": []}
 
 
 async def test_silent_session_expires(client, clock):
     # Progress comes every 10 s; two minutes of silence is a player that is gone.
-    await client.post("/play/jellyfin/abc/report", json=report("started"))
+    await client.post(f"/play/jellyfin/{JF_A}/report", json=report("started"))
     clock.now += 121
     assert await activity(client) == {"busy": False, "reasons": []}
 
 
 async def test_progress_keeps_session_alive(client, clock):
-    await client.post("/play/jellyfin/abc/report", json=report("started"))
+    await client.post(f"/play/jellyfin/{JF_A}/report", json=report("started"))
     clock.now += 100
-    await client.post("/play/jellyfin/abc/report", json=report("progress"))
+    await client.post(f"/play/jellyfin/{JF_A}/report", json=report("progress"))
     clock.now += 100
     assert (await activity(client))["busy"] is True
 
 
 async def test_one_stopped_session_leaves_the_other_busy(client):
-    await client.post("/play/jellyfin/a/report", json=report("started", session="a"))
-    await client.post("/play/jellyfin/b/report", json=report("started", session="b"))
-    await client.post("/play/jellyfin/a/report", json=report("stopped", session="a"))
+    await client.post(f"/play/jellyfin/{JF_A}/report", json=report("started", session="a"))
+    await client.post(f"/play/jellyfin/{JF_B}/report", json=report("started", session="b"))
+    await client.post(f"/play/jellyfin/{JF_A}/report", json=report("stopped", session="a"))
     assert (await activity(client))["busy"] is True
 
 
@@ -212,6 +215,6 @@ async def test_sunshine_is_not_asked_when_nothing_was_streamed(client, host):
 
 async def test_report_counts_even_if_upstream_fails(client, provider):
     provider.report_playback.side_effect = httpx.ConnectError("down")
-    resp = await client.post("/play/jellyfin/abc/report", json=report("started"))
+    resp = await client.post(f"/play/jellyfin/{JF_A}/report", json=report("started"))
     assert resp.status_code == 502
     assert await activity(client) == {"busy": True, "reasons": ["playback"]}

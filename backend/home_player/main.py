@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -57,6 +58,16 @@ _background_tasks: set[asyncio.Task] = set()
 # regaining focus and a first keypress can all land at once; upstreams
 # should see one poll, not three.
 REFRESH_FLOOR_SECONDS = 30.0
+
+# A Jellyfin item id, as Jellyfin writes it: 32 hex digits, or the same as a
+# UUID. Only such an id may be put into a Jellyfin URL path.
+_JELLYFIN_ID = re.compile(
+    r"[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+)
+
+
+def is_jellyfin_id(item_id: str) -> bool:
+    return _JELLYFIN_ID.fullmatch(item_id) is not None
 
 
 class GpuProfileBody(BaseModel):
@@ -741,7 +752,7 @@ def create_app(
         """
         provider = registry.get("jellyfin") if registry else None
         parts = item_id.split(":", 2)
-        if provider is None or len(parts) != 3 or parts[0] != "jellyfin" or not parts[2]:
+        if provider is None or len(parts) != 3 or parts[0] != "jellyfin" or not is_jellyfin_id(parts[2]):
             raise HTTPException(status_code=404, detail="not a Jellyfin item")
         try:
             await getattr(provider, write)(parts[2], *args)
@@ -974,6 +985,8 @@ def create_app(
         forward = getattr(provider, "report_playback", None)
         if forward is None:
             raise HTTPException(status_code=404, detail=f"No playback reporting for provider {provider_id}")
+        if provider_id == "jellyfin" and not is_jellyfin_id(item_id):
+            raise HTTPException(status_code=404, detail="not a Jellyfin item")
         # Before forwarding: the TV is in use even when Jellyfin is unreachable.
         _playback.note(report.event, report.play_session_id, app.state.clock(),
                        paused=report.is_paused)
