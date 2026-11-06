@@ -27,7 +27,9 @@ pub mod transition;
 
 use crate::components::browse;
 use crate::components::browse::BrowseScreen;
-use crate::components::context_menu::{ContextMenu, CONTEXT_SCOPE};
+use crate::components::context_menu::{
+    has_resume_point, opens_menu, watched_target, ContextMenu, CONTEXT_SCOPE,
+};
 use crate::components::details_page::{self, DetailsPage, GameExtras, Opening, Picture, PlayFrom, Prompt, DETAILS_SCOPE};
 use crate::components::home_assistant::{HomeAssistantScreen, HA_COLUMNS, HA_SCOPE};
 use crate::components::settings::SettingsScreen;
@@ -35,7 +37,7 @@ use crate::components::update_notice::UpdateNotice;
 use crate::components::hero::{EdgeTurn, HeroBanner, Wall};
 use crate::components::launch_overlay::LaunchOverlay;
 use crate::components::overlay::{DetailOverlay, OVERLAY_SCOPE};
-use crate::components::pc_pill::{now_s, PcPill};
+use crate::components::pc_pill::{now_s, pill_shown, PcPill};
 use crate::components::player_view::PlayerView;
 use crate::components::rail::Rail;
 use crate::components::row::ContentRow;
@@ -1556,13 +1558,13 @@ pub fn App() -> impl IntoView {
                     return;
                 }
                 match dir {
-                    Direction::Select | Direction::Info => {
+                    Direction::Select => {
                         let idx = browse::flat_index(browse_focus.get_untracked());
                         if let Some(item) = items.get(idx).cloned() {
                             open_details(item);
                         }
                     }
-                    Direction::Menu => {
+                    d if opens_menu(d) => {
                         let idx = browse::flat_index(browse_focus.get_untracked());
                         context_item.set(items.get(idx).cloned());
                     }
@@ -1577,16 +1579,10 @@ pub fn App() -> impl IntoView {
             let f = focus.get_untracked();
             let slide = current_slide.get_untracked();
             match dir {
-                Direction::Menu => {
+                // ≡, Info, or Select held: the card's menu, which has its details.
+                d if opens_menu(d) => {
                     let current = shown_rows.get_untracked();
                     context_item.set(focused_item(&current, f, slide.as_ref()));
-                }
-                Direction::Info => {
-                    // Spec R7: open the detail overlay for the focused item.
-                    let current = shown_rows.get_untracked();
-                    if let Some(item) = focused_item(&current, f, slide.as_ref()) {
-                        open_details(item);
-                    }
                 }
                 Direction::Select => {
                     let current = shown_rows.get_untracked();
@@ -1902,6 +1898,20 @@ pub fn App() -> impl IntoView {
                     let active_launch = active_launch.clone();
                     let for_primary = item.clone();
                     let for_info = item.clone();
+                    let for_watched = item.clone();
+                    let for_resume = item.clone();
+                    let in_continue = rows.with_untracked(|rows| {
+                        rows.iter()
+                            .any(|r| r.id == "continue-watching" && r.items.iter().any(|i| i.id == item.id))
+                    });
+                    let base_for_watched = base.clone();
+                    let base_for_resume = base.clone();
+                    let base_for_cancel = base.clone();
+                    let active_launch_for_cancel = active_launch.clone();
+                    let pill_up = launch
+                        .get_untracked()
+                        .filter(|_| ui.quiet.get_untracked() && details.with_untracked(|d| d.is_none()))
+                        .is_some_and(|s| pill_shown(Some(&s), now_s(), launch_flow::waking_since()));
                     view! {
                         <ContextMenu
                             item
@@ -1933,6 +1943,28 @@ pub fn App() -> impl IntoView {
                                 open_details(for_info.clone());
                             })
                             on_close=Callback::new(move |_| context_item.set(None))
+                            on_watched=watched_target(&for_watched).map(|_| Callback::new(move |played: bool| {
+                                context_item.set(None);
+                                let (base, id) = (base_for_watched.clone(), for_watched.id.clone());
+                                spawn_local(async move {
+                                    if let Err(e) = api::set_played(&base, &id, played).await {
+                                        leptos::logging::error!("set_played failed: {e}");
+                                    }
+                                });
+                            }))
+                            on_remove_resume=has_resume_point(&for_resume, in_continue).then(|| Callback::new(move |_| {
+                                context_item.set(None);
+                                let (base, id) = (base_for_resume.clone(), for_resume.id.clone());
+                                spawn_local(async move {
+                                    if let Err(e) = api::reset_resume(&base, &id).await {
+                                        leptos::logging::error!("reset_resume failed: {e}");
+                                    }
+                                });
+                            }))
+                            on_cancel_waking=pill_up.then(|| Callback::new(move |_| {
+                                context_item.set(None);
+                                cancel_launch(&base_for_cancel, launch, active_launch_for_cancel.clone());
+                            }))
                         />
                     }
                 })

@@ -1,7 +1,11 @@
 //! The remote's ≡ key, the Home Assistant screen and the overlay window's menus.
 
 use home_player_web::api::HaEntity;
-use home_player_web::components::context_menu::{offers_info, primary_label};
+use home_player_web::components::context_menu::{
+    has_resume_point, offers_info, opens_menu, primary_label, watched_label, watched_target, ContextMenu,
+};
+use leptos::*;
+use wasm_bindgen::JsCast;
 use home_player_web::components::home_assistant::{replace_entity, state_label};
 use home_player_web::components::system_overlay::{overlay_input, OverlayInput, OverlayMode};
 use home_player_web::dom_nav::grid_index;
@@ -59,6 +63,81 @@ fn more_info_only_where_it_adds_something() {
     // A series opens onto its seasons, which are its details.
     assert!(!offers_info(&item(ItemType::Series)));
     assert!(!offers_info(&Item::browse_entry()));
+}
+
+#[wasm_bindgen_test]
+fn info_opens_menu() {
+    assert!(opens_menu(Direction::Info));
+    assert!(opens_menu(Direction::Menu));
+    assert!(!opens_menu(Direction::Select));
+}
+
+fn jelly(kind: ItemType, played: bool, progress: Option<f64>) -> Item {
+    Item {
+        id: "jellyfin:movie:abc".into(),
+        progress,
+        metadata: serde_json::json!({ "played": played }),
+        ..item(kind)
+    }
+}
+
+#[wasm_bindgen_test]
+fn watched_entry_flips_and_is_jellyfin_only() {
+    assert_eq!(watched_target(&jelly(ItemType::Movie, false, None)), Some(true));
+    assert_eq!(watched_target(&jelly(ItemType::Episode, true, None)), Some(false));
+    assert_eq!(watched_target(&jelly(ItemType::Series, false, None)), Some(true));
+    assert_eq!(watched_target(&item(ItemType::Movie)), None);
+    assert_eq!(watched_target(&jelly(ItemType::Game, false, None)), None);
+    assert_eq!(watched_label(true), "Mark as watched");
+    assert_eq!(watched_label(false), "Mark as unwatched");
+}
+
+#[wasm_bindgen_test]
+fn resume_entry_needs_a_resume_point() {
+    assert!(has_resume_point(&jelly(ItemType::Movie, false, None), true));
+    assert!(has_resume_point(&jelly(ItemType::Movie, false, Some(0.3)), false));
+    assert!(!has_resume_point(&jelly(ItemType::Movie, false, None), false));
+    assert!(!has_resume_point(&Item { progress: Some(0.3), ..item(ItemType::Movie) }, true));
+}
+
+fn menu_labels(on_watched: bool, on_resume: bool, on_cancel: bool) -> Vec<String> {
+    let doc = web_sys::window().unwrap().document().unwrap();
+    let container = doc.create_element("div").unwrap().dyn_into::<web_sys::HtmlElement>().unwrap();
+    doc.body().unwrap().append_child(&container).unwrap();
+    mount_to(container.clone(), move || {
+        view! {
+            <ContextMenu item=jelly(ItemType::Movie, false, Some(0.3))
+                on_primary=Callback::new(|_| {}) on_info=Callback::new(|_| {}) on_close=Callback::new(|_| {})
+                on_watched=on_watched.then(|| Callback::new(|_: bool| {}))
+                on_remove_resume=on_resume.then(|| Callback::new(|_| {}))
+                on_cancel_waking=on_cancel.then(|| Callback::new(|_| {})) />
+        }
+        .into_view()
+    });
+    let list = container.query_selector_all(".context-option").unwrap();
+    let labels = (0..list.length())
+        .filter_map(|i| list.item(i))
+        .map(|n| n.text_content().unwrap_or_default())
+        .collect();
+    container.remove();
+    labels
+}
+
+#[wasm_bindgen_test]
+fn menu_shows_watched_entries() {
+    let all = menu_labels(true, true, true);
+    assert_eq!(
+        all,
+        vec![
+            "Play",
+            "More info",
+            "Mark as watched",
+            "Remove from Continue Watching",
+            "Cancel waking the gaming PC",
+            "Close"
+        ]
+    );
+    assert_eq!(menu_labels(false, false, false), vec!["Play", "More info", "Close"]);
 }
 
 // --- Home Assistant ---------------------------------------------------------------

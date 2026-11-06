@@ -39,6 +39,11 @@ pub fn pill_text(session: Option<&LaunchSession>, now_s: f64, waking_since_s: Op
     }
 }
 
+/// Whether the pill is up for this session right now.
+pub fn pill_shown(session: Option<&LaunchSession>, now_s: f64, waking_since_s: Option<f64>) -> bool {
+    session.is_some_and(|s| s.release_at.is_some()) && pill_text(session, now_s, waking_since_s).is_some()
+}
+
 /// Only for a session kept after Back (it carries `release_at`). Takes no focus.
 #[component]
 pub fn PcPill(session: Signal<Option<LaunchSession>>) -> impl IntoView {

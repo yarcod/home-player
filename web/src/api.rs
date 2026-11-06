@@ -247,6 +247,27 @@ pub async fn report_stream_ended(base: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Mark an item watched or unwatched. The backend then refreshes the rows.
+pub async fn set_played(base: &str, item_id: &str, played: bool) -> Result<(), String> {
+    let url = format!("{}/items/{}/played", base.trim_end_matches('/'), item_id);
+    let req = if played { Request::post(&url) } else { Request::delete(&url) };
+    send_ok(&url, req).await
+}
+
+/// Drop an item's resume point, which takes it out of Continue Watching.
+pub async fn reset_resume(base: &str, item_id: &str) -> Result<(), String> {
+    let url = format!("{}/items/{}/resume/reset", base.trim_end_matches('/'), item_id);
+    send_ok(&url, Request::post(&url)).await
+}
+
+async fn send_ok(url: &str, req: gloo_net::http::RequestBuilder) -> Result<(), String> {
+    let resp = req.send().await.map_err(|e| format!("{url} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("{url} returned {}", resp.status()));
+    }
+    Ok(())
+}
+
 /// Leave a game's page: the backend keeps a granted claim (and the waking PC)
 /// for a while, and cancels anything earlier.
 pub async fn launch_leave(base: &str, item_id: &str) -> Result<(), String> {

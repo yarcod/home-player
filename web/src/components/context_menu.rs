@@ -3,6 +3,7 @@
 
 use crate::dom_nav;
 use crate::model::{Item, ItemType};
+use crate::nav::Direction;
 use leptos::*;
 
 /// The menu's root, for remote navigation.
@@ -28,16 +29,51 @@ pub fn offers_info(item: &Item) -> bool {
         || matches!(item.item_type, ItemType::Series | ItemType::Upcoming))
 }
 
+/// Whether a press opens a card's menu: ≡, Info, and Select held (which input
+/// turns into ≡).
+pub fn opens_menu(dir: Direction) -> bool {
+    matches!(dir, Direction::Menu | Direction::Info)
+}
+
+/// What marking this item would set `played` to, or None where it cannot be
+/// marked: only Jellyfin knows what has been watched.
+pub fn watched_target(item: &Item) -> Option<bool> {
+    let marked = item.id.starts_with("jellyfin:")
+        && matches!(item.item_type, ItemType::Movie | ItemType::Episode | ItemType::Series);
+    marked.then(|| !item.metadata.get("played").and_then(|v| v.as_bool()).unwrap_or(false))
+}
+
+/// "Mark as watched" or "Mark as unwatched": the opposite of how it stands.
+pub fn watched_label(mark_played: bool) -> &'static str {
+    if mark_played {
+        "Mark as watched"
+    } else {
+        "Mark as unwatched"
+    }
+}
+
+/// Whether the item has a resume point to remove: it is in the Continue Watching
+/// row or part watched.
+pub fn has_resume_point(item: &Item, in_continue_row: bool) -> bool {
+    item.id.starts_with("jellyfin:") && (in_continue_row || item.progress.unwrap_or(0.0) > 0.0)
+}
+
 #[component]
 pub fn ContextMenu(
     item: Item,
     on_primary: Callback<()>,
     on_info: Callback<()>,
     on_close: Callback<()>,
+    /// Sets the item watched (true) or unwatched (false). Offered when given.
+    #[prop(default = None)] on_watched: Option<Callback<bool>>,
+    #[prop(default = None)] on_remove_resume: Option<Callback<()>>,
+    /// Only while the gaming PC is being kept awake for a game.
+    #[prop(default = None)] on_cancel_waking: Option<Callback<()>>,
 ) -> impl IntoView {
     dom_nav::after_render(|| dom_nav::enter(CONTEXT_SCOPE, "context-menu"));
     let primary = primary_label(&item);
     let info = offers_info(&item);
+    let mark_played = watched_target(&item).unwrap_or(true);
     view! {
         <div class="context-menu" data-testid="context-menu" on:click=move |_| on_close.call(())>
             <div class="context-panel" on:click=|e| e.stop_propagation()>
@@ -49,6 +85,18 @@ pub fn ContextMenu(
                 {info.then(|| view! {
                     <button class="hero-btn context-option" data-nav="info" data-testid="context-info"
                             on:click=move |_| on_info.call(())>"More info"</button>
+                })}
+                {on_watched.map(|cb| view! {
+                    <button class="hero-btn context-option" data-nav="watched" data-testid="context-watched"
+                            on:click=move |_| cb.call(mark_played)>{watched_label(mark_played)}</button>
+                })}
+                {on_remove_resume.map(|cb| view! {
+                    <button class="hero-btn context-option" data-nav="resume" data-testid="context-remove-resume"
+                            on:click=move |_| cb.call(())>"Remove from Continue Watching"</button>
+                })}
+                {on_cancel_waking.map(|cb| view! {
+                    <button class="hero-btn context-option" data-nav="cancel-waking" data-testid="context-cancel-waking"
+                            on:click=move |_| cb.call(())>"Cancel waking the gaming PC"</button>
                 })}
                 <button class="hero-btn context-option" data-nav="close" data-testid="context-close"
                         on:click=move |_| on_close.call(())>"Close"</button>

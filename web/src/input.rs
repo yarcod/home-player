@@ -1,4 +1,8 @@
 use crate::nav::Direction;
+use leptos::leptos_dom::helpers::{set_timeout_with_handle, TimeoutHandle};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{KeyboardEvent, MouseEvent};
@@ -62,6 +66,33 @@ pub fn mouse_button_to_direction(button: i16) -> Option<Direction> {
     }
 }
 
+/// How long Select must stay down to count as a long press.
+pub const LONG_PRESS_MS: u32 = 500;
+
+/// What a Select held for `held_ms` is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Press {
+    Short,
+    Long,
+}
+
+pub fn classify_press(held_ms: u32) -> Press {
+    if held_ms >= LONG_PRESS_MS {
+        Press::Long
+    } else {
+        Press::Short
+    }
+}
+
+/// Where the Select key is in a press. Select acts on keyup so a hold can mean
+/// something else; a key held long enough opens the menu while still down, and
+/// its keyup is then spent.
+enum SelectKey {
+    Up,
+    Down(TimeoutHandle),
+    LongFired,
+}
+
 /// Install the input surface: the global the shell calls, plus keyboard and
 /// mouse-button fallbacks.
 pub fn register_input<F>(on_dir: F)
@@ -84,17 +115,63 @@ where
     input_fn.forget();
 
     // keydown fallback
+    let select_key = Rc::new(RefCell::new(SelectKey::Up));
     let cb2 = on_dir.clone();
+    let select_down = select_key.clone();
     let key_fn = Closure::<dyn Fn(KeyboardEvent)>::new(move |e: KeyboardEvent| {
         if let Some(dir) = key_to_direction(&e.key()) {
             // Also stops BrowserBack navigating and the Menu key opening a
             // context menu on top of the one press we act on.
             e.prevent_default();
+            if dir == Direction::Select {
+                // Typematic repeats of a held key are part of the one press.
+                if e.repeat() && !matches!(*select_down.borrow(), SelectKey::Up) {
+                    return;
+                }
+                if let SelectKey::Down(old) = &*select_down.borrow() {
+                    old.clear();
+                }
+                let (state, cb) = (select_down.clone(), cb2.clone());
+                let timer = set_timeout_with_handle(
+                    move || {
+                        *state.borrow_mut() = SelectKey::LongFired;
+                        cb(Direction::Menu);
+                    },
+                    Duration::from_millis(LONG_PRESS_MS as u64),
+                );
+                *select_down.borrow_mut() = match timer {
+                    Ok(h) => SelectKey::Down(h),
+                    // No timer, no long press: act at once as before.
+                    Err(_) => {
+                        cb2(dir);
+                        SelectKey::Up
+                    }
+                };
+                return;
+            }
             cb2(dir);
         }
     });
     let _ = win.add_event_listener_with_callback("keydown", key_fn.as_ref().unchecked_ref());
     key_fn.forget();
+
+    let cb_up = on_dir.clone();
+    let keyup_fn = Closure::<dyn Fn(KeyboardEvent)>::new(move |e: KeyboardEvent| {
+        if key_to_direction(&e.key()) != Some(Direction::Select) {
+            return;
+        }
+        e.prevent_default();
+        match std::mem::replace(&mut *select_key.borrow_mut(), SelectKey::Up) {
+            SelectKey::Down(timer) => {
+                timer.clear();
+                cb_up(Direction::Select);
+            }
+            // The menu already opened; this release is not a Select.
+            SelectKey::LongFired | SelectKey::Up => {}
+        }
+    });
+    let _ = win.add_event_listener_with_callback("keyup", keyup_fn.as_ref().unchecked_ref());
+    keyup_fn.forget();
 
     // Right-click. `contextmenu` rather than `mousedown`: it fires once per
     // click on every platform, and cancelling it is what keeps the browser's
