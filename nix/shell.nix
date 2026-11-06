@@ -1,4 +1,5 @@
 {
+  dbus,
   glib-networking,
   gst_all_1,
   gtk3,
@@ -125,6 +126,9 @@ rustPlatform.buildRustPackage {
       # this is what decides which Moonlight streams, and with which
       # preferences. Swap it with .override { home-player-moonlight = …; }.
       --prefix PATH : "${lib.makeBinPath [ home-player-moonlight ]}"
+      # dbus-send asks KWin's hold script to keep a new app's window back
+      # until it is ready. Only a fallback: any session already has one.
+      --suffix PATH : "${lib.makeBinPath [ dbus ]}"
     )
   '';
 

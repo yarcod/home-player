@@ -1,0 +1,17 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Home Player"
+            }
+        ],
+        "Description": "Keeps an Android app or game stream that Home Player opens out of sight, with the remote on Home Player, until it is ready to show",
+        "EnabledByDefault": false,
+        "Id": "homeplayerhold",
+        "Name": "Home Player: hold launched windows",
+        "Version": "1"
+    },
+    "X-Plasma-API": "javascript",
+    "X-Plasma-MainScript": "code/main.js"
+}

@@ -14,6 +14,10 @@
 #   - Android and Moonlight windows open fullscreen and in front. KWin otherwise
 #     puts a new window behind the kiosk if the remote was just used, which is
 #     always the case here, and Android apps would leave the panel showing.
+#   - The homeplayerhold KWin script is enabled. While Home Player launches an
+#     Android app or a game stream it keeps the new window invisible, with the
+#     remote on Home Player, until Home Player reveals it. The Nix module
+#     installs it; otherwise it is copied from scripts/kwin next to this file.
 #   - No screen lock, dimming or automatic suspend. Nobody is at a keyboard to
 #     unlock it, and sleeping is Home Player's power menu's job.
 #
@@ -85,9 +89,20 @@ add_rule home-player-moonlight \
   fullscreen true fullscreenrule 2 \
   fsplevel 0 fsplevelrule 2
 
+# --- hold script -------------------------------------------------------------------
+scripts=${XDG_DATA_HOME:-$HOME/.local/share}/kwin/scripts
+bundled=$(dirname "$(readlink -f "$0")")/kwin/homeplayerhold
+if [ ! -e "$scripts/homeplayerhold" ] && [ -d "$bundled" ]; then
+  mkdir -p "$scripts"
+  cp -r "$bundled" "$scripts/"
+fi
+"$kw" --file kwinrc --group Plugins --key homeplayerholdEnabled true
+
 # Reload what can be reloaded now.
 if command -v qdbus6 >/dev/null || command -v qdbus >/dev/null; then
   q=$(command -v qdbus6 || command -v qdbus)
   "$q" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
+  # Loads enabled scripts that are not running yet; a running one is left be.
+  "$q" org.kde.KWin /Scripting org.kde.kwin.Scripting.start >/dev/null 2>&1 || true
 fi
 echo "Done. Log out and back in for the Power and volume key changes to apply."
