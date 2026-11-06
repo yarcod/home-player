@@ -362,6 +362,25 @@ class TestVolume:
             resp = client.post("/home-assistant/receiver/volume", json={"step": "up"})
         assert resp.status_code == 502
 
+    def test_a_press_reaches_the_ui(self, ha):
+        ha.states["media_player.receiver"]["attributes"]["volume_level"] = 0.45
+        sent: list = []
+
+        class _FakeWS:
+            async def send_json(self, data):
+                sent.append(data)
+
+        with _client(ha, receiver="media_player.receiver") as client:
+            client.app.state.ws_manager._connections.append(_FakeWS())
+            client.post("/home-assistant/receiver/volume", json={"step": "up"})
+            # The read-back runs after the response; give it time.
+            import time
+
+            deadline = time.monotonic() + 3
+            while not sent and time.monotonic() < deadline:
+                time.sleep(0.05)
+        assert {"type": "receiver_volume", "level": 0.45, "muted": False} in sent
+
 
 class TestTv:
     @pytest.mark.parametrize("action", ["on", "off"])
@@ -415,3 +434,76 @@ class TestOwnClient:
         with TestClient(app) as client:
             assert client.get("/home-assistant").json() == {"configured": True, "entities": []}
         assert seen == ["http://ha.local:8123"]
+
+
+class TestReceiverVolumeShown:
+    """The UI draws a volume bar from what the backend tells it over /ws."""
+
+    def _receiver(self, ha: FakeHA, published: list, **kwargs):
+        from home_player.home_assistant import ReceiverVolume
+
+        client = HomeAssistantClient(
+            _config(receiver="media_player.receiver"),
+            client=httpx.AsyncClient(transport=httpx.MockTransport(ha)),
+        )
+
+        async def publish(msg: dict) -> None:
+            published.append(msg)
+
+        return ReceiverVolume(client, "media_player.receiver", publish, delays=(0,), **kwargs)
+
+    def test_reading_the_state(self):
+        from home_player.home_assistant import volume_from_state
+
+        on = _state("media_player.r", "on", volume_level=0.45, is_volume_muted=False)
+        assert volume_from_state(on) == {"type": "receiver_volume", "level": 0.45, "muted": False}
+        # An off receiver has no level to show.
+        assert volume_from_state(_state("media_player.r", "off")) is None
+
+    async def test_a_step_shows_the_confirmed_level(self, ha):
+        ha.states["media_player.receiver"]["attributes"]["volume_level"] = 0.45
+        published: list = []
+        rv = self._receiver(ha, published)
+        await rv.step("up")
+        await rv.settled()
+        assert published[-1] == {"type": "receiver_volume", "level": 0.45, "muted": False}
+
+    async def test_a_known_level_is_shown_at_once(self, ha):
+        # Home Assistant takes a moment to report the new level; the bar
+        # should move on the key press, not after it.
+        ha.states["media_player.receiver"]["attributes"]["volume_level"] = 0.45
+        published: list = []
+        rv = self._receiver(ha, published)
+        await rv.step("up")
+        await rv.settled()
+        published.clear()
+        await rv.step("up")
+        assert published[0] == {"type": "receiver_volume", "level": 0.455, "muted": False}
+        await rv.settled()
+
+    async def test_mute_is_shown_at_once(self, ha):
+        ha.states["media_player.receiver"]["attributes"]["volume_level"] = 0.45
+        published: list = []
+        rv = self._receiver(ha, published)
+        await rv.step("up")
+        await rv.settled()
+        published.clear()
+        await rv.step("mute")
+        assert published[0]["muted"] is True
+
+    async def test_an_off_receiver_shows_nothing(self, ha):
+        ha.states["media_player.receiver"]["state"] = "off"
+        published: list = []
+        rv = self._receiver(ha, published)
+        await rv.step("up")
+        await rv.settled()
+        assert published == []
+
+    async def test_the_same_level_is_not_sent_twice(self, ha):
+        ha.states["media_player.receiver"]["attributes"]["volume_level"] = 0.45
+        published: list = []
+        rv = self._receiver(ha, published)
+        await rv.step("up")
+        await rv.settled()
+        await rv.settled()
+        assert len(published) == 1

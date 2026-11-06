@@ -28,6 +28,7 @@ from home_player.home_assistant import (
     ENTITY_ID,
     HomeAssistantClient,
     HomeAssistantError,
+    ReceiverVolume,
     UnknownEntity,
     is_actionable,
 )
@@ -252,6 +253,9 @@ def create_app(
     # lifespan (as some tests do) still has one, and shutdown closes only what
     # this app made.
     _home_assistant: dict[str, HomeAssistantClient | None] = {"client": home_assistant}
+    # Built on the first volume press; it remembers the level the UI was last
+    # shown, so the next press can move the bar before HA reports back.
+    _receiver_volume: dict[str, ReceiverVolume | None] = {"rv": None}
     gm_cfg = _config.gpu_manager
     _launch_manager = launch_manager or LaunchManager(
         gpu_client,
@@ -504,8 +508,10 @@ def create_app(
         ha = _require_home_assistant()
         if not ha.config.receiver:
             raise HTTPException(status_code=404, detail="No receiver configured")
+        if _receiver_volume["rv"] is None:
+            _receiver_volume["rv"] = ReceiverVolume(ha, ha.config.receiver, _ws_manager.broadcast)
         try:
-            await ha.volume(ha.config.receiver, body.step)
+            await _receiver_volume["rv"].step(body.step)
         except UnknownEntity as exc:
             raise HTTPException(
                 status_code=502, detail="Home Assistant does not know the receiver"

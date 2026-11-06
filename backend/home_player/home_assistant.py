@@ -8,9 +8,12 @@ whatever lights and switches the household tagged for it.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import logging
 import re
+from collections.abc import Awaitable, Callable, Sequence
 
 import httpx
 from pydantic import BaseModel, Field
@@ -196,3 +199,89 @@ class HomeAssistantClient:
 
     async def aclose(self) -> None:
         await self._client.aclose()
+
+
+def volume_from_state(state: dict) -> dict | None:
+    """The receiver's volume as the UI's volume bar takes it, or None while the
+    receiver is off and has no level to show. `level` is Home Assistant's 0-1;
+    for a Denon/Marantz that is the front panel's 0-98 scale divided by 100."""
+    attrs = state.get("attributes") or {}
+    level = attrs.get("volume_level")
+    if state.get("state") in ("off", "unavailable", "unknown") or not isinstance(level, int | float):
+        return None
+    return {
+        "type": "receiver_volume",
+        "level": round(float(level), 4),
+        "muted": bool(attrs.get("is_volume_muted")),
+    }
+
+
+class ReceiverVolume:
+    """Steps the receiver's volume and tells the UI where it ended up.
+
+    Home Assistant reports the new level a moment after the step, so the bar
+    is moved at once by one step from the last known level, then corrected
+    from what the receiver reports. Only changes are published.
+    """
+
+    # One press on a Denon/Marantz is 0.5 dB, which HA reports as 0.005.
+    STEP = 0.005
+    # When to read the receiver back after a press, in seconds from the press.
+    DELAYS = (0.3, 0.8, 1.6)
+
+    def __init__(
+        self,
+        client: HomeAssistantClient,
+        receiver: str,
+        publish: Callable[[dict], Awaitable[None]],
+        *,
+        delays: Sequence[float] = DELAYS,
+    ) -> None:
+        self._client = client
+        self._receiver = receiver
+        self._publish = publish
+        self._delays = tuple(delays)
+        self._shown: dict | None = None
+        self._confirm: asyncio.Task | None = None
+
+    async def step(self, step: str) -> None:
+        if self._shown is not None:
+            guess = dict(self._shown)
+            if step == "mute":
+                guess["muted"] = not guess["muted"]
+            else:
+                change = self.STEP if step == "up" else -self.STEP
+                guess["level"] = round(min(max(guess["level"] + change, 0.0), 1.0), 4)
+                guess["muted"] = False
+            await self._show(guess)
+        await self._client.volume(self._receiver, step)
+        if self._confirm is not None:
+            self._confirm.cancel()
+        self._confirm = asyncio.create_task(self._read_back())
+
+    async def settled(self) -> None:
+        """Wait for the read-back after the last press (for tests)."""
+        if self._confirm is not None:
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._confirm
+
+    async def _read_back(self) -> None:
+        waited = 0.0
+        for at in self._delays:
+            await asyncio.sleep(max(at - waited, 0))
+            waited = at
+            try:
+                current = volume_from_state(await self._client.state(self._receiver))
+            except (HomeAssistantError, UnknownEntity) as exc:
+                logger.debug("could not read the receiver back: %s", exc)
+                return
+            if current is None:
+                self._shown = None
+                return
+            await self._show(current)
+
+    async def _show(self, msg: dict) -> None:
+        if msg == self._shown:
+            return
+        self._shown = msg
+        await self._publish(msg)
