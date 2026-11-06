@@ -379,7 +379,11 @@ class TestVolume:
             deadline = time.monotonic() + 3
             while not sent and time.monotonic() < deadline:
                 time.sleep(0.05)
-        assert {"type": "receiver_volume", "level": 0.45, "muted": False} in sent
+        assert any(
+            m["type"] == "receiver_volume" and m["level"] == 0.45 and m["muted"] is False
+            and m["limit"] == 0.60 and m["at_limit"] is False
+            for m in sent
+        )
 
 
 class TestTv:
@@ -507,3 +511,121 @@ class TestReceiverVolumeShown:
         await rv.settled()
         await rv.settled()
         assert len(published) == 1
+
+
+class TestReceiverVolumeSafety:
+    """Nothing — a stuck key, a hung shell, a loop — may drive the receiver
+    loud without someone saying so."""
+
+    def _receiver(self, ha: FakeHA, published: list, **kwargs):
+        from home_player.home_assistant import ReceiverVolume
+
+        client = HomeAssistantClient(
+            _config(receiver="media_player.receiver"),
+            client=httpx.AsyncClient(transport=httpx.MockTransport(ha)),
+        )
+
+        async def publish(msg: dict) -> None:
+            published.append(msg)
+
+        kwargs.setdefault("delays", (0,))
+        return ReceiverVolume(client, "media_player.receiver", publish, **kwargs)
+
+    def _ups(self, ha):
+        return [c for c in ha.service_calls if c[0] == "media_player/volume_up"]
+
+    async def test_muted_shows_only_after_a_mute_press(self, ha):
+        # A Marantz reports itself muted while nothing is playing; that is
+        # not something the bar should shout about on a volume press.
+        attrs = ha.states["media_player.receiver"]["attributes"]
+        attrs.update(volume_level=0.45, is_volume_muted=True)
+        published: list = []
+        rv = self._receiver(ha, published)
+        await rv.step("up")
+        await rv.settled()
+        assert published[-1]["muted"] is False
+        await rv.step("mute")
+        await rv.settled()
+        assert published[-1]["muted"] is True
+
+    async def test_up_stops_at_the_limit(self, ha):
+        from home_player.home_assistant import VolumeAboveLimit
+
+        ha.states["media_player.receiver"]["attributes"]["volume_level"] = 0.60
+        published: list = []
+        rv = self._receiver(ha, published, limit=0.60)
+        with pytest.raises(VolumeAboveLimit):
+            await rv.step("up")
+        assert self._ups(ha) == []
+        assert published[-1]["at_limit"] is True
+        assert published[-1]["limit"] == 0.60
+
+    async def test_down_is_always_allowed(self, ha):
+        ha.states["media_player.receiver"]["attributes"]["volume_level"] = 0.70
+        published: list = []
+        rv = self._receiver(ha, published, limit=0.60)
+        await rv.step("down")
+        assert ha.service_calls[-1][0] == "media_player/volume_down"
+
+    async def test_unlock_lets_it_past_until_it_comes_back_down(self, ha):
+        from home_player.home_assistant import VolumeAboveLimit
+
+        attrs = ha.states["media_player.receiver"]["attributes"]
+        attrs["volume_level"] = 0.60
+        published: list = []
+        rv = self._receiver(ha, published, limit=0.60)
+        rv.unlock()
+        await rv.step("up")
+        assert len(self._ups(ha)) == 1
+        # Back under the limit, the next time over it asks again.
+        attrs["volume_level"] = 0.55
+        await rv.step("down")
+        await rv.settled()
+        attrs["volume_level"] = 0.60
+        with pytest.raises(VolumeAboveLimit):
+            await rv.step("up")
+
+    async def test_rapid_ups_are_capped(self, ha):
+        from home_player.home_assistant import VolumeTooFast
+
+        ha.states["media_player.receiver"]["attributes"]["volume_level"] = 0.20
+        published: list = []
+        rv = self._receiver(ha, published, limit=None)
+        with pytest.raises(VolumeTooFast):
+            for _ in range(rv.MAX_UPS + 5):
+                await rv.step("up")
+        assert len(self._ups(ha)) == rv.MAX_UPS
+
+    async def test_the_limit_is_checked_against_what_the_receiver_says(self, ha):
+        # Turned up elsewhere (the receiver's own knob): the box must not
+        # trust a stale level and step past the limit.
+        from home_player.home_assistant import VolumeAboveLimit
+
+        attrs = ha.states["media_player.receiver"]["attributes"]
+        attrs["volume_level"] = 0.30
+        published: list = []
+        rv = self._receiver(ha, published, limit=0.60)
+        await rv.step("up")
+        await rv.settled()
+        attrs["volume_level"] = 0.62
+        with pytest.raises(VolumeAboveLimit):
+            await rv.step("up")
+
+
+class TestVolumeLimitEndpoints:
+    def test_above_the_limit_is_409(self, ha):
+        ha.states["media_player.receiver"]["attributes"]["volume_level"] = 0.60
+        with _client(ha, receiver="media_player.receiver", volume_limit=60) as client:
+            resp = client.post("/home-assistant/receiver/volume", json={"step": "up"})
+        assert resp.status_code == 409
+        assert not [c for c in ha.service_calls if c[0] == "media_player/volume_up"]
+
+    def test_unlock_then_up(self, ha):
+        ha.states["media_player.receiver"]["attributes"]["volume_level"] = 0.60
+        with _client(ha, receiver="media_player.receiver", volume_limit=60) as client:
+            resp = client.post("/home-assistant/receiver/volume/unlock")
+            assert resp.status_code == 200
+        assert [c for c in ha.service_calls if c[0] == "media_player/volume_up"]
+
+    def test_the_default_limit_is_60(self):
+        assert _config().volume_limit == 60
