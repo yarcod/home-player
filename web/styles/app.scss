@@ -66,6 +66,8 @@ body.keys .browse-grid, body.keys .alpha-rail, body.keys .series-body { pointer-
 // A slow push-in, drifting a different way each slide.
 .wall img.drift-a { transform-origin: 70% 40%; animation: drift-a 20s linear forwards; }
 .wall img.drift-b { transform-origin: 35% 55%; animation: drift-b 20s linear forwards; }
+// Covered or unwatched: hold the drift where it is, rather than drawing frames nobody sees.
+.wall.held img { animation-play-state: paused; }
 @keyframes drift-a { from { transform: scale(1.02); } to { transform: scale(1.17) translateX(-1%); } }
 @keyframes drift-b { from { transform: scale(1.02); } to { transform: scale(1.17) translateX(1%); } }
 

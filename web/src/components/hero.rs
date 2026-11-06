@@ -154,8 +154,14 @@ pub fn HeroBanner(
 
 /// The art behind everything. It never meets an edge: a mask fades it left and down
 /// into the room. Old layers stay until the new one has loaded, then cross-fade out.
+///
+/// `held` stops the drift while the wall is covered or nobody is watching: each
+/// frame of it repaints every frosted panel over it.
 #[component]
-pub fn Wall(#[prop(into)] art: Signal<Option<String>>) -> impl IntoView {
+pub fn Wall(
+    #[prop(into)] art: Signal<Option<String>>,
+    #[prop(optional, into)] held: Option<Signal<bool>>,
+) -> impl IntoView {
     let layers = create_rw_signal(Vec::<(u32, String)>::new());
     let next_id = store_value(0u32);
     create_effect(move |_| {
@@ -171,7 +177,7 @@ pub fn Wall(#[prop(into)] art: Signal<Option<String>>) -> impl IntoView {
         layers.update(|l| l.push((id, url)));
     });
     view! {
-        <div class="wall" data-testid="wall">
+        <div class="wall" class:held=move || held.map(|h| h.get()).unwrap_or(false) data-testid="wall">
             <For each=move || layers.get() key=|(id, _)| *id
                  children=move |(id, url)| {
                      let shown = create_rw_signal(false);

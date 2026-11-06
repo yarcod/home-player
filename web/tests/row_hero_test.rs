@@ -1,7 +1,7 @@
 use home_player_web::components::hero::{HeroBanner, Wall};
 use home_player_web::components::row::ContentRow;
 use home_player_web::nav::Focus;
-use leptos::Signal;
+use leptos::{Signal, SignalSet};
 use home_player_web::model::{Action, ActionType, CardStyle, Item, ItemType, Row};
 use leptos::Callback;
 use std::cell::Cell;
@@ -506,6 +506,45 @@ async fn dom_wall_shows_the_art_it_is_given() {
     let img = container.query_selector(".wall img").unwrap().expect("the wall must show the art");
     assert_eq!(img.get_attribute("src").unwrap(), "http://base/proxy/j/Backdrop");
 
+    remove_container(&container);
+}
+
+/// The drift holds while the wall is out of sight, so a covered or unwatched page
+/// draws no frames for it.
+#[wasm_bindgen_test]
+async fn dom_wall_holds_its_drift_when_held() {
+    let container = mount_container();
+    let held = leptos::create_rw_signal(false);
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! { <Wall art=Signal::derive(|| Some("http://base/proxy/j/Backdrop".to_string()))
+                              held=Signal::from(held) /> }
+    });
+    gloo_timers::future::TimeoutFuture::new(0).await;
+    let wall = container.query_selector(".wall").unwrap().unwrap();
+    assert!(!wall.class_list().contains("held"));
+    held.set(true);
+    assert!(wall.class_list().contains("held"), "a held wall must say so");
+    held.set(false);
+    assert!(!wall.class_list().contains("held"));
+    remove_container(&container);
+}
+
+/// The same art again is not a new picture: no new <img> to fetch, decode and drift.
+#[wasm_bindgen_test]
+async fn dom_wall_keeps_its_img_for_the_same_art() {
+    let container = mount_container();
+    let art = leptos::create_rw_signal(Some("http://base/proxy/j/Backdrop".to_string()));
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! { <Wall art=Signal::from(art) /> }
+    });
+    gloo_timers::future::TimeoutFuture::new(0).await;
+    let before = container.query_selector(".wall img").unwrap().unwrap();
+    art.set(Some("http://base/proxy/j/Backdrop".to_string()));
+    gloo_timers::future::TimeoutFuture::new(0).await;
+    let imgs = container.query_selector_all(".wall img").unwrap();
+    assert_eq!(imgs.length(), 1);
+    let after = container.query_selector(".wall img").unwrap().unwrap();
+    assert!(before.is_same_node(Some(&after)), "the same art must keep its <img>");
     remove_container(&container);
 }
 

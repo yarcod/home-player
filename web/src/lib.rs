@@ -3,6 +3,7 @@ use leptos::*;
 pub mod api;
 pub mod app_events;
 pub mod art;
+pub mod attention;
 pub mod bridge;
 pub mod components;
 pub mod config;
@@ -1841,6 +1842,16 @@ pub fn App() -> impl IntoView {
             on_cleanup(move || handle.clear());
         }
     }
+    // Nobody can see the hero: motion behind a game, an app or another screen
+    // still costs the TV a repaint of every frosted panel, each frame.
+    let away = attention::away();
+    let hero_covered = Signal::derive(move || {
+        overlay.with(|o| o.is_some()) || settings_open.get() || ha_open.get()
+            || playing.with(|p| p.is_some()) || browsing.get()
+            || series.with(|s| s.is_some())
+            || (launch.with(|l| l.is_some()) && !ui.quiet.get())
+            || details.with(|d| d.is_some()) || launcher.phase.get() != Phase::Idle
+    });
     let base_for_details = base.clone();
     let active_launch_for_details = active_launch.clone();
     view! {
@@ -1864,7 +1875,7 @@ pub fn App() -> impl IntoView {
             })}
             <div class="room"></div>
             <UpdateNotice notice=update_notice.into() />
-            <Wall art=Signal::derive({
+            <Wall held=Signal::derive(move || away.get() || hero_covered.get()) art=Signal::derive({
                 let base = base_for_view.clone();
                 move || current_slide.with(|s| {
                     s.as_ref().and_then(|i| i.image_url.as_ref()).map(|u| resolve_image_url(&base, u))
@@ -1935,11 +1946,7 @@ pub fn App() -> impl IntoView {
                                 paused=Signal::derive(move || {
                                     input_recent.get() || pointer_on_control.get()
                                         || scrolled.get() || rail_open.get()
-                                        || overlay.get().is_some() || settings_open.get()
-                                        || playing.get().is_some() || browsing.get()
-                                        || series.get().is_some()
-                                        || (launch.get().is_some() && !ui.quiet.get())
-                                        || details.get().is_some() || launcher.phase.get() != Phase::Idle
+                                        || away.get() || hero_covered.get()
                                 })
                                 on_slide_end=Callback::new(move |_| turn_slide(1))
                                 on_slide_pick=Callback::new(move |picked: usize| {
