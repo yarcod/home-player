@@ -124,6 +124,7 @@ pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>) {
             commands::bridge_power,
             commands::bridge_hold_front,
             commands::bridge_reveal,
+            commands::bridge_stop_stream,
         ])
         .setup(move |app| {
             use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};

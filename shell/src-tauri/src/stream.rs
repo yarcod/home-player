@@ -2,13 +2,21 @@
 
 use std::io::{BufRead, BufReader, Read};
 use std::process::Child;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use home_player_shell_core::bridge::stream::{line_means_started, StreamEvent};
 
 static LIVE: AtomicBool = AtomicBool::new(false);
 static LISTENER: OnceLock<Box<dyn Fn(StreamEvent) + Send + Sync>> = OnceLock::new();
+/// The stream being watched: its number and its process. Only the current one
+/// may say it started or ended; one stopped or replaced says nothing more.
+static CURRENT: Mutex<Option<(u64, Arc<Mutex<Child>>)>> = Mutex::new(None);
+static NEXT: AtomicU64 = AtomicU64::new(1);
+/// How often the watcher looks whether the process has exited. Polled rather
+/// than waited on, so `stop` can take the process to kill it meanwhile.
+const EXIT_POLL: Duration = Duration::from_millis(100);
 
 /// Whether a stream is on screen. Input must not reach the hidden UI meanwhile:
 /// a press meant for the game could launch something behind it. Until the first
@@ -28,10 +36,14 @@ fn emit(event: StreamEvent) {
     }
 }
 
-fn scan_output(pipe: impl Read + Send + 'static, started: Arc<AtomicBool>) {
+fn is_current(id: u64) -> bool {
+    CURRENT.lock().unwrap().as_ref().is_some_and(|(current, _)| *current == id)
+}
+
+fn scan_output(pipe: impl Read + Send + 'static, id: u64, started: Arc<AtomicBool>) {
     std::thread::spawn(move || {
         for line in BufReader::new(pipe).lines().map_while(Result::ok) {
-            if line_means_started(&line) && !started.swap(true, Ordering::SeqCst) {
+            if line_means_started(&line) && is_current(id) && !started.swap(true, Ordering::SeqCst) {
                 LIVE.store(true, Ordering::SeqCst);
                 emit(StreamEvent::Started);
             }
@@ -40,18 +52,48 @@ fn scan_output(pipe: impl Read + Send + 'static, started: Arc<AtomicBool>) {
 }
 
 pub fn watch(mut child: Child) {
+    let id = NEXT.fetch_add(1, Ordering::SeqCst);
     let started = Arc::new(AtomicBool::new(false));
     if let Some(out) = child.stdout.take() {
-        scan_output(out, started.clone());
+        scan_output(out, id, started.clone());
     }
     if let Some(err) = child.stderr.take() {
-        scan_output(err, started.clone());
+        scan_output(err, id, started.clone());
     }
+    let child = Arc::new(Mutex::new(child));
+    *CURRENT.lock().unwrap() = Some((id, child.clone()));
     std::thread::spawn(move || {
-        let code = child.wait().ok().and_then(|status| status.code());
-        LIVE.store(false, Ordering::SeqCst);
-        emit(StreamEvent::Ended { code, started: started.load(Ordering::SeqCst) });
+        let code = loop {
+            match child.lock().unwrap().try_wait() {
+                Ok(Some(status)) => break status.code(),
+                Ok(None) => {}
+                Err(_) => break None,
+            }
+            std::thread::sleep(EXIT_POLL);
+        };
+        let mut current = CURRENT.lock().unwrap();
+        if current.as_ref().is_some_and(|(c, _)| *c == id) {
+            *current = None;
+            drop(current);
+            LIVE.store(false, Ordering::SeqCst);
+            emit(StreamEvent::Ended { code, started: started.load(Ordering::SeqCst) });
+        }
     });
+}
+
+/// Kill the stream being watched, as when its launch is backed out of before
+/// it showed. It ends quietly: the UI asked for it, so no `Ended` follows.
+/// Nothing happens when there is no stream.
+pub fn stop() {
+    let Some((_, child)) = CURRENT.lock().unwrap().take() else {
+        return;
+    };
+    LIVE.store(false, Ordering::SeqCst);
+    let mut child = child.lock().unwrap();
+    if let Err(e) = child.kill() {
+        eprintln!("stream: kill: {e}");
+    }
+    // Reaped by the watcher's next look.
 }
 
 #[cfg(test)]
@@ -60,8 +102,12 @@ mod tests {
     use std::process::{Command, Stdio};
     use std::time::Duration;
 
+    /// The stream is global: one test at a time.
+    static SERIAL: Mutex<()> = Mutex::new(());
+
     #[test]
     fn not_live_until_started() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let child = Command::new("sh")
             .args(["-c", r#"sleep 0.2; echo "Received first video packet"; sleep 0.2"#])
             .stdout(Stdio::piped())
@@ -73,5 +119,20 @@ mod tests {
         assert!(is_live(), "the first video packet puts the stream on screen");
         std::thread::sleep(Duration::from_millis(400));
         assert!(!is_live(), "the process exiting ends the stream");
+    }
+
+    #[test]
+    fn stop_kills_the_stream_and_is_harmless_twice() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let child = Command::new("sleep").arg("30").stdout(Stdio::piped()).spawn().unwrap();
+        let pid = child.id();
+        watch(child);
+        stop();
+        assert!(!is_live());
+        std::thread::sleep(Duration::from_millis(300));
+        // Gone: not even a zombie, as the watcher reaped it.
+        assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists(), "the stream was not killed");
+        stop();
+        assert!(CURRENT.lock().unwrap().is_none());
     }
 }

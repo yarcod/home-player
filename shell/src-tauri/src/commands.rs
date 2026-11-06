@@ -42,6 +42,13 @@ pub fn bridge_reveal() -> Result<(), String> {
     crate::hold::invoke_logged(crate::hold::REVEAL)
 }
 
+/// Kill the game stream that is starting, as when its launch is backed out of.
+/// Nothing happens when there is none.
+#[tauri::command]
+pub fn bridge_stop_stream() {
+    crate::stream::stop();
+}
+
 /// Close the overlay, back to whatever was in front of it.
 #[tauri::command]
 pub fn bridge_hide_overlay(app: tauri::AppHandle) {

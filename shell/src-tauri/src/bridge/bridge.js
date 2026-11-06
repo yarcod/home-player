@@ -44,6 +44,10 @@
     reveal: function () {
       return getInvoke()("bridge_reveal");
     },
+    // Kill the game stream that is starting (the way back from a launch).
+    stopStream: function () {
+      return getInvoke()("bridge_stop_stream");
+    },
     // action: "suspend" | "reboot" | "poweroff"
     power: function (action) {
       return getInvoke()("bridge_power", { action: action });
