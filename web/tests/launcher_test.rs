@@ -115,6 +115,23 @@ async fn a_game_waits_in_the_spotlight_until_the_stream_starts() {
     let details = create_rw_signal(None::<Opening>);
     let launcher = Launcher::new(playing, details);
     let container = mount_stage(launcher);
+    // A shell bridge that only records, so no stream or window is touched.
+    js_sys::eval(
+        r#"
+        window.__bridgeCalls = [];
+        window.__HOMEPLAYER_BRIDGE__ = {
+            capabilities: () => [],
+            stopStream: () => { window.__bridgeCalls.push("stopStream"); return Promise.resolve(); },
+            holdFront: (hold) => { window.__bridgeCalls.push("holdFront " + hold); return Promise.resolve(); },
+            reveal: () => { window.__bridgeCalls.push("reveal"); return Promise.resolve(); },
+        };
+        "#,
+    )
+    .unwrap();
+    let calls = || -> Vec<String> {
+        let list = js_sys::eval("window.__bridgeCalls.splice(0)").unwrap();
+        js_sys::Array::from(&list).iter().filter_map(|v| v.as_string()).collect()
+    };
     let abandoned = Rc::new(Cell::new(0));
     let let_go = || {
         let count = abandoned.clone();
@@ -129,7 +146,12 @@ async fn a_game_waits_in_the_spotlight_until_the_stream_starts() {
     assert_eq!(launcher.phase.get_untracked(), Phase::Holding);
     assert_eq!(launcher.spotlight.get_untracked().as_deref(), Some(PIXEL));
 
-    launcher.send(Event::Ready);
+    // A stream nobody started for this launch (a stale Moonlight) doesn't take it in.
+    launcher.stream_started();
+    assert_eq!(launcher.phase.get_untracked(), Phase::Holding);
+    let token = launcher.stream_dispatched();
+    assert!(launcher.still_launching(token));
+    launcher.stream_started();
     assert_eq!(launcher.phase.get_untracked(), Phase::Committing);
     assert_eq!(launcher.spotlight.get_untracked(), None);
     TimeoutFuture::new(900).await;
@@ -137,9 +159,25 @@ async fn a_game_waits_in_the_spotlight_until_the_stream_starts() {
     // In, so nothing to let go of.
     assert_eq!(abandoned.get(), 0);
 
-    // The game quit: home comes back.
+    assert!(calls().contains(&"reveal".to_string()));
+
+    // The in-game menu brought the kiosk home: off the black, the game still on.
+    launcher.came_home();
+    assert_eq!(launcher.phase.get_untracked(), Phase::Idle);
+    // Its end later changes nothing.
     launcher.stream_ended(true);
     assert_eq!(launcher.phase.get_untracked(), Phase::Idle);
+    TimeoutFuture::new(400).await;
+
+    // Back once Moonlight was started for it: the stream is stopped, its window
+    // no longer held, and a hold finishing late finds the launch gone.
+    launcher.play_game(page_source(), let_go());
+    let token = launcher.stream_dispatched();
+    launcher.send(Event::Back);
+    TimeoutFuture::new(20).await;
+    assert_eq!(calls(), vec!["stopStream".to_string(), "holdFront false".to_string()]);
+    assert!(!launcher.still_launching(token));
+    assert_eq!(abandoned.get(), 1);
     TimeoutFuture::new(400).await;
 
     // Back while waiting lets the launch go.
@@ -147,19 +185,23 @@ async fn a_game_waits_in_the_spotlight_until_the_stream_starts() {
     TimeoutFuture::new(50).await;
     launcher.send(Event::Back);
     assert_eq!(launcher.phase.get_untracked(), Phase::Idle);
-    assert_eq!(abandoned.get(), 1);
+    assert_eq!(abandoned.get(), 2);
     assert_eq!(launcher.spotlight.get_untracked(), None);
+    // Nothing was started, so nothing to stop.
+    TimeoutFuture::new(20).await;
+    assert_eq!(calls(), vec!["holdFront false".to_string()]);
     TimeoutFuture::new(400).await;
 
     // A failure lets it go at once and says why; Back afterwards only goes home.
     launcher.play_game(page_source(), let_go());
     launcher.send(Event::Failed("The stream stopped before the game started.".into()));
-    assert_eq!(abandoned.get(), 2);
+    assert_eq!(abandoned.get(), 3);
     let note = launcher.note.get_untracked().expect("the reason");
     assert_eq!(note.text, "The stream stopped before the game started. Press Back to go home.");
     launcher.send(Event::Back);
     assert_eq!(launcher.phase.get_untracked(), Phase::Idle);
-    assert_eq!(abandoned.get(), 2);
+    assert_eq!(abandoned.get(), 3);
     TimeoutFuture::new(400).await;
+    js_sys::eval("delete window.__HOMEPLAYER_BRIDGE__").unwrap();
     container.remove();
 }

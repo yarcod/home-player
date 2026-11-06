@@ -350,3 +350,18 @@ fn spotlight_keeps_the_prompts() {
     session.set(Some(game_session("failed")));
     assert!(guard.element().query_selector("[data-nav=\"cancel\"]").unwrap().is_some());
 }
+
+#[wasm_bindgen_test]
+fn a_game_with_no_picture_waits_without_one() {
+    let session = create_rw_signal(Some(game_session("waking_vm")));
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        view! {
+            <LaunchOverlay session poster=String::new()
+                on_confirm=Callback::new(|_| {}) on_cancel=Callback::new(|_| {}) />
+        }
+    });
+    let guard = ContainerGuard::new(container);
+    assert!(guard.element().query_selector(".launch-overlay.spotlight").unwrap().is_some());
+    assert!(guard.element().query_selector("img").unwrap().is_none());
+}

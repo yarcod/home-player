@@ -376,7 +376,7 @@ body:not(.keys) .player-audio:hover {
 .launch-confirm { background: var(--paper); color: var(--ink); }
 // A game going in from its page: the room dark, the poster lit on the left where the
 // launch stage brought it, and the steps beside it.
-.launch-overlay.spotlight { display: block; }
+.launch-overlay.spotlight { display: block; animation: scrim-in .2s ease-out; }
 .launch-overlay.spotlight::after { content: none; }
 .launch-poster { position: absolute; left: 34rem; top: 24rem; width: 40rem; height: 60rem; object-fit: cover;
                  border-radius: 1.8rem; box-shadow: 0 0 14em #fff9ec26; }

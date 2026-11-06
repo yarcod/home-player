@@ -82,6 +82,8 @@ pub fn LaunchOverlay(
             view! {
                 <div class="launch-overlay" class:spotlight=spotlight data-testid="launch-overlay">
                     {match (&poster, backdrop) {
+                        // A game with no picture waits with none.
+                        (Some(src), _) if src.is_empty() => ().into_view(),
                         (Some(src), _) => view! {
                             <img class="launch-poster" data-testid="launch-poster" src=src.clone() alt="" />
                         }.into_view(),

@@ -28,6 +28,8 @@ const DRIFT_MS: u32 = 9_000;
 const RADIUS_REM: f64 = 1.8;
 /// A game's poster glides to the spotlight this long, once the lights are down.
 const SPOT_MS: u32 = 520;
+/// The spotlight's words fade in and out this long.
+const SPOT_FADE_MS: u32 = 200;
 
 /// Where a game's poster waits for its stream, on a screen `width` wide: the
 /// same spot whichever game it is, so the wait always looks the same.
@@ -116,6 +118,8 @@ pub struct Launcher {
     /// Lets a game's launch go when it is abandoned or fails: keeps or cancels
     /// its claim, and stops holding the stream's window. Taken, so once.
     abandon: StoredValue<Option<Rc<dyn Fn()>>>,
+    /// Moonlight was started for this game's launch.
+    dispatched: StoredValue<bool>,
     /// Bumped per launch and on abandoning one, so a motion finishing late for
     /// an abandoned launch can't step the next.
     run: StoredValue<u32>,
@@ -137,6 +141,7 @@ impl Launcher {
             flight: store_value(None),
             spotlight: create_rw_signal(None),
             abandon: store_value(None),
+            dispatched: store_value(false),
             run: store_value(0),
             timer: store_value(0),
         };
@@ -200,13 +205,48 @@ impl Launcher {
             wait: spot,
         }));
         self.abandon.set_value(Some(abandon));
+        self.dispatched.set_value(false);
         self.run.update_value(|r| *r = r.wrapping_add(1));
         self.send(Event::Pressed(Kind::Game));
     }
 
-    /// A game's launch is between Play and its stream showing.
+    /// A game's launch is between Play and its stream showing, or failed to.
     pub fn game_waiting(&self) -> bool {
         self.kind() == Kind::Game && self.active()
+    }
+
+    /// A game's launch is on its way to the spotlight or waiting there: one a
+    /// stream may still be started for.
+    pub fn game_holding(&self) -> bool {
+        self.kind() == Kind::Game && matches!(self.phase.get_untracked(), Phase::Lifting | Phase::Holding)
+    }
+
+    /// Moonlight is being started for the game waiting. Returns the launch's
+    /// token, for `still_launching`.
+    pub fn stream_dispatched(&self) -> u32 {
+        self.dispatched.set_value(true);
+        self.run.get_value()
+    }
+
+    /// The launch a stream was dispatched for (`token`) is still waiting for it.
+    pub fn still_launching(&self, token: u32) -> bool {
+        self.run.get_value() == token && self.game_holding()
+    }
+
+    /// Moonlight says its stream started. Only one started for this launch
+    /// takes it in.
+    pub fn stream_started(&self) {
+        if self.game_holding() && self.dispatched.get_value() {
+            self.send(Event::Ready);
+        }
+    }
+
+    /// The kiosk was brought home, as from the in-game menu. A game shown over
+    /// it left it on black; home comes back up.
+    pub fn came_home(&self) {
+        if self.kind() == Kind::Game && self.phase.get_untracked() == Phase::Content {
+            self.lights_up();
+        }
     }
 
     /// The game's stream ended. Once it had been revealed, home comes back up
@@ -218,13 +258,15 @@ impl Launcher {
             return;
         }
         match self.phase.get_untracked() {
-            Phase::Content => {}
-            Phase::Lifting | Phase::Holding | Phase::Committing if started => {
-                self.send(Event::Back);
-                return;
-            }
-            _ => return,
+            Phase::Content => self.lights_up(),
+            Phase::Lifting | Phase::Holding | Phase::Committing if started => self.send(Event::Back),
+            _ => {}
         }
+    }
+
+    /// Out of a game shown over the kiosk: back to idle, and the dark and the
+    /// black it was left on fade away to home.
+    fn lights_up(&self) {
         self.transition.set(Transition::idle());
         self.run.update_value(|r| *r = r.wrapping_add(1));
         let run = self.run.get_value();
@@ -244,12 +286,46 @@ impl Launcher {
         self.transition.with_untracked(|t| t.kind)
     }
 
-    /// Let a game's launch go, at most once.
+    /// Let a game's launch go, at most once: stop a stream started for it,
+    /// stop holding its window, and keep or cancel its claim (`abandon`).
     fn let_go(&self) {
         let abandon = self.abandon.try_update_value(|a| a.take()).flatten();
         if let Some(abandon) = abandon {
+            if self.dispatched.get_value() {
+                self.dispatched.set_value(false);
+                spawn_local(bridge::stop_stream());
+            }
+            spawn_local(bridge::hold_front(false));
             abandon();
         }
+    }
+
+    /// The spotlight's words fade rather than cut as it goes. The overlay is
+    /// taken down at once (its session may already be gone), so a copy of
+    /// what it showed fades in its place, over whatever happens beneath.
+    fn fade_spotlight(&self) {
+        if self.spotlight.get_untracked().is_none() {
+            return;
+        }
+        if let Some(overlay) = stage_el(".launch-overlay.spotlight") {
+            if let Some(copy) = overlay.clone_node_with_deep(true).ok().and_then(|n| n.dyn_into::<web_sys::HtmlElement>().ok()) {
+                // Only the words: the poster under it is the flyer's to move.
+                if let Ok(Some(poster)) = copy.query_selector(".launch-poster") {
+                    poster.remove();
+                }
+                let _ = copy.style().set_property("background", "transparent");
+                let _ = copy.style().set_property("pointer-events", "none");
+                copy.remove_attribute("data-testid").ok();
+                if let Some(parent) = overlay.parent_node() {
+                    let _ = parent.append_child(&copy);
+                    spawn_local(async move {
+                        motion::animate(&copy, &[&[("opacity", "1")], &[("opacity", "0")]], SPOT_FADE_MS, "ease").await;
+                        copy.remove();
+                    });
+                }
+            }
+        }
+        self.spotlight.set(None);
     }
 
     /// The held player gave up: the launch fails now rather than at its timeout.
@@ -319,7 +395,7 @@ impl Launcher {
             }
             Effect::StartCommit => {
                 self.note.set(None);
-                self.spotlight.set(None);
+                self.fade_spotlight();
                 spawn_local(async move { this.rush(run).await });
             }
             Effect::RevealContent if self.kind() == Kind::Game => {
@@ -352,17 +428,20 @@ impl Launcher {
                     });
                 }
             }
-            Effect::AbortLoad if self.kind() == Kind::Game => self.let_go(),
+            Effect::AbortLoad if self.kind() == Kind::Game => {
+                self.fade_spotlight();
+                self.let_go();
+            }
             Effect::AbortLoad => {
                 self.playing.set(None);
                 self.held.set(false);
                 self.from_start.set(false);
             }
             Effect::ReturnHome => {
+                self.fade_spotlight();
                 if self.kind() == Kind::Game {
                     self.let_go();
                 }
-                self.spotlight.set(None);
                 self.run.update_value(|r| *r = r.wrapping_add(1));
                 let run = self.run.get_value();
                 // After a timeout nothing aborted the load.
@@ -429,7 +508,7 @@ impl Launcher {
                 let game = self.kind() == Kind::Game;
                 if game {
                     // The poster comes back from behind the overlay to say why.
-                    self.spotlight.set(None);
+                    self.fade_spotlight();
                     spawn_local(bridge::hold_front(false));
                 }
                 // Stop any rush where it is and bring the picture back, so the

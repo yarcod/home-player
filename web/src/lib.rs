@@ -403,8 +403,9 @@ fn begin_stream(
     // Cleared first so a duplicate `ready` classifies as Ignore rather than
     // dispatching twice.
     *active_launch.borrow_mut() = None;
-    if launcher.game_waiting() {
-        start_stream(action, launch, true);
+    if launcher.game_holding() {
+        let token = launcher.stream_dispatched();
+        start_stream(action, launch, Some((launcher, token)));
         return;
     }
     let item_id = launch.get_untracked().map(|s| s.item_id);
@@ -414,7 +415,7 @@ fn begin_stream(
             details.set(None);
         }
     });
-    start_stream(action, launch, false);
+    start_stream(action, launch, None);
 }
 
 /// Play on a game's page. If the PC is ready, in; otherwise the launch goes in
@@ -443,6 +444,45 @@ fn play_game_page(
             ui.play_pressed.set(true);
         }
     }
+}
+
+/// What lets a game's spotlight launch go (see `Launcher::play_game`): as Back on
+/// its page, keeping a granted claim or cancelling a prompt. A stream already
+/// starting was stopped by the launcher, so its `connecting` is dropped too.
+fn game_abandon(base: &str, item: &Item, launch: RwSignal<Option<LaunchSession>>, ui: LaunchUi, active_launch: ActiveLaunch) -> Rc<dyn Fn()> {
+    let (base, item) = (base.to_string(), item.clone());
+    Rc::new(move || {
+        leave_game_page(&base, &item, launch, ui, active_launch.clone());
+        if launch.with_untracked(|s| s.as_ref().is_some_and(|s| s.item_id == item.id && s.phase == "connecting")) {
+            launch.set(None);
+        }
+    })
+}
+
+/// Play on a game, from its page, the hero or a card's menu: the lights go
+/// down, its picture (from `source`) waits in the spotlight, and it goes in when
+/// its stream starts. Getting the PC ready starts now if it hadn't. False for
+/// anything but a game that streams.
+#[allow(clippy::too_many_arguments)]
+fn play_game_spotlight(
+    base: &str,
+    item: &Item,
+    source: Source,
+    launch: RwSignal<Option<LaunchSession>>,
+    ui: LaunchUi,
+    details: RwSignal<Option<Opening>>,
+    active_launch: ActiveLaunch,
+    launcher: Launcher,
+) -> bool {
+    if !is_launchable_game(item) {
+        return false;
+    }
+    if launcher.phase.get_untracked() != Phase::Idle {
+        return true;
+    }
+    launcher.play_game(source, game_abandon(base, item, launch, ui, active_launch.clone()));
+    play_game_page(base, item, launch, ui, details, active_launch, launcher);
+    true
 }
 
 /// Leaving a game's page, however: a granted claim is kept, with the waking PC,
@@ -498,17 +538,25 @@ fn start_store_launch(
 
 /// A Moonlight launch the backend has cleared: start it, and hold the loading
 /// screen until the stream is really up, or the home screen would flash in between.
-/// `hold` keeps Moonlight's window out of sight behind the kiosk until revealed.
-fn start_stream(action: Action, launch: RwSignal<Option<LaunchSession>>, hold: bool) {
+/// `held_for` is a game in the spotlight and its launch's token: Moonlight's
+/// window is kept out of sight behind the kiosk until revealed, and isn't
+/// started at all if that launch was let go while the hold was being set up.
+fn start_stream(action: Action, launch: RwSignal<Option<LaunchSession>>, held_for: Option<(Launcher, u32)>) {
     let Some(item_id) = launch.get_untracked().map(|s| s.item_id) else { return };
     launch.set(Some(launch_message(&item_id, "connecting", None)));
+    let launching = item_id.clone();
     let fail = move |reason: String| {
         launch.set(Some(launch_message(&item_id, "failed", Some(reason))));
     };
     let fail_for_timeout = fail.clone();
     spawn_local(async move {
-        if hold {
+        if let Some((launcher, token)) = held_for {
             bridge::hold_front(true).await;
+            let same = launch.with_untracked(|s| s.as_ref().map(|s| s.item_id == launching)) == Some(true);
+            if !(same && launcher.still_launching(token)) {
+                bridge::hold_front(false).await;
+                return;
+            }
         }
         if let Err(e) = bridge::launch(&action).await {
             fail(format!("Moonlight didn't start: {e}"));
@@ -954,12 +1002,11 @@ pub fn App() -> impl IntoView {
         let waiting = launch.get_untracked();
         match event {
             StreamEvent::Started => {
+                // A game waiting in the spotlight goes in, if this is its stream.
+                // First, so the spotlight's words can fade from what they said.
+                launcher.stream_started();
                 if is_connecting(waiting.as_ref()) {
                     launch.set(None);
-                }
-                // A game waiting in the spotlight goes in.
-                if launcher.game_waiting() {
-                    launcher.send(Event::Ready);
                 }
             }
             StreamEvent::Ended { clean, started } => {
@@ -1336,6 +1383,16 @@ pub fn App() -> impl IntoView {
         launcher.play_film(item, PlayFrom::Resume, source);
         true
     };
+    // The hero's Play on a game goes into the spotlight from the hero's picture.
+    let active_launch_for_hero = store_value(active_launch.clone());
+    let play_hero_game = move |item: &Item| -> bool {
+        let base = base_for_hero.get_value();
+        let source = match hero_art_on_screen() {
+            Some((rect, picture, img)) => Source { picture, rect: Some(rect), hide: Some(img), ..Default::default() },
+            None => card_source(item, &base),
+        };
+        play_game_spotlight(&base, item, source, launch, ui, details, active_launch_for_hero.get_value(), launcher)
+    };
 
     // Input handling.
     {
@@ -1367,6 +1424,11 @@ pub fn App() -> impl IntoView {
             // back to the device; an active session never triggers this.
             if idle_for_input.note_input() {
                 freshness::refresh_after_idle(&base_for_input);
+            }
+            // Home brings the kiosk back over a game still running, as the
+            // in-game menu does: off the black the game was revealed over.
+            if matches!(dir, Direction::Home) {
+                launcher.came_home();
             }
             // The launch overlay owns input exclusively while visible: its
             // buttons are otherwise unreachable on a remote/gamepad-only TV,
@@ -1645,14 +1707,7 @@ pub fn App() -> impl IntoView {
                         if f.on_hero && play_hero_film(&item) {
                             return;
                         }
-                        if f.on_hero
-                            && try_start_game_launch(
-                                &base_for_input,
-                                &item,
-                                launch,
-                                ui,
-                                active_launch_for_input.clone(),
-                            )
+                        if f.on_hero && play_hero_game(&item)
                         {
                             return;
                         }
@@ -1699,7 +1754,6 @@ pub fn App() -> impl IntoView {
     let base_for_settings = base.clone();
     let base_for_launch = base.clone();
     let active_launch_for_browse = active_launch.clone();
-    let active_launch_for_rows = active_launch.clone();
     let base_for_browse = base.clone();
     let caps_for_browse = caps.clone();
     let base_for_series = base.clone();
@@ -1811,15 +1865,12 @@ pub fn App() -> impl IntoView {
                  }>
                 {
                     let base = base_for_view.clone();
-                    let active_launch = active_launch_for_rows.clone();
                     move || current_slide.get().map(|hi| {
                         let index = slide_index.get_untracked();
                         let count = slides.with_untracked(|s| s.len());
                         // Spec R7: hero "Details" button opens the detail overlay.
                         let hi_for_details = hi.clone();
                         let hi_for_play = hi.clone();
-                        let base_for_play = base.clone();
-                        let active_launch_for_play = active_launch.clone();
                         view! {
                             <HeroBanner item=hi base=base.clone()
                                 focused=Signal::derive(move || focus.get().on_hero)
@@ -1847,13 +1898,7 @@ pub fn App() -> impl IntoView {
                                     }
                                     // Spec: GPU orchestration — Play on a game shows launch
                                     // progress instead of dispatching Moonlight blind.
-                                    let started_game_launch = try_start_game_launch(
-                                        &base_for_play,
-                                        &hi_for_play,
-                                        launch,
-                                        ui,
-                                        active_launch_for_play.clone(),
-                                    );
+                                    let started_game_launch = play_hero_game(&hi_for_play);
                                     if !started_game_launch {
                                         let action = hi_for_play.action.clone();
                                         spawn_local(async move {
@@ -1965,7 +2010,8 @@ pub fn App() -> impl IntoView {
                                 context_item.set(None);
                                 let it = for_primary.clone();
                                 // What the hero's Play does: straight in, details skipped.
-                                if try_start_game_launch(&base, &it, launch, ui, active_launch.clone()) {
+                                let source = card_source(&it, &base);
+                                if play_game_spotlight(&base, &it, source, launch, ui, details, active_launch.clone(), launcher) {
                                     return;
                                 }
                                 if it.item_type == ItemType::Game {
@@ -2186,18 +2232,8 @@ pub fn App() -> impl IntoView {
                                 on_play=Callback::new(move |_| {
                                     let item = fresh_game.get_untracked().filter(|f| f.id == for_play.id);
                                     let item = item.unwrap_or_else(|| for_play.clone());
-                                    // The lights go down and the poster waits in the
-                                    // spotlight; backing out or failing lets the launch
-                                    // go as Back on the page does.
-                                    let abandon: Rc<dyn Fn()> = {
-                                        let (base, item, active_launch) = (base_for_play.clone(), item.clone(), active_launch.clone());
-                                        Rc::new(move || {
-                                            leave_game_page(&base, &item, launch, ui, active_launch.clone());
-                                            spawn_local(bridge::hold_front(false));
-                                        })
-                                    };
-                                    launcher.play_game(page_source(picture.as_ref()), abandon);
-                                    play_game_page(&base_for_play, &item, launch, ui, details, active_launch.clone(), launcher)
+                                    let source = page_source(picture.as_ref());
+                                    play_game_spotlight(&base_for_play, &item, source, launch, ui, details, active_launch.clone(), launcher);
                                 })
                                 on_close on_series />
                         };

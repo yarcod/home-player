@@ -114,6 +114,17 @@ pub async fn reveal() {
     }
 }
 
+/// Kill the game stream that is starting, as when its launch is backed out of.
+/// Nothing happens on a host without a shell, or with no stream.
+pub async fn stop_stream() {
+    if !has_fn("stopStream") {
+        return;
+    }
+    if let Err(e) = call_async("stopStream", &js_sys::Array::new()).await {
+        web_sys::console::warn_1(&format!("home-player: stopStream failed: {e}").into());
+    }
+}
+
 fn has_fn(name: &str) -> bool {
     bridge_obj()
         .and_then(|obj| js_sys::Reflect::get(&obj, &name.into()).ok())
