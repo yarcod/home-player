@@ -127,15 +127,18 @@ class TestCommands:
         with pytest.raises(CecError):
             await _tv(FakeCecCtl(reply=(1, "No such device"))).power("off")
 
-    async def test_a_claim_that_does_not_take_is_an_error(self):
-        fake = FakeCecCtl(status=UNCLAIMED)
+    async def test_a_claim_that_does_not_take_still_tries_the_tv(self):
+        # Some TVs give up their physical address in standby, so no address
+        # can be claimed; whether the message gets through is the real test.
+        calls = []
 
         async def never_claims(args):
-            fake.calls.append(args)
-            return (0, UNCLAIMED) if len(args) == 2 else (0, "")
+            calls.append(args)
+            return (0, UNCLAIMED) if len(args) == 2 else (1, "Network is down")
 
         with pytest.raises(CecError):
             await CecTv(CecConfig(device="/dev/cec0"), run=never_claims).power("on")
+        assert calls[-1] == ["-d", "/dev/cec0", "--to", "0", "--image-view-on"]
 
     async def test_cec_ctl_missing_is_an_error(self):
         tv = CecTv(CecConfig(device="/dev/cec0", command="/nonexistent/cec-ctl"))

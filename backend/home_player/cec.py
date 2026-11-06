@@ -92,11 +92,13 @@ class CecTv:
             return phys
         code, out = await self._run(self._args("--playback", "--osd-name", self._config.osd_name))
         if code != 0:
-            raise CecError(f"could not claim a CEC address: {out.strip()}")
+            logger.warning("CEC: claiming an address failed: %s", out.strip())
         _, out = await self._run(self._args())
         claimed, phys = parse_status(out)
         if not claimed:
-            raise CecError("the CEC adapter has no address after claiming one")
+            # No address while the TV holds no physical address, as some do in
+            # standby. Still try: whether the message goes out is the test.
+            logger.warning("CEC: the adapter has no address after claiming one")
         return phys
 
     async def _send(self, *message: str) -> None:
