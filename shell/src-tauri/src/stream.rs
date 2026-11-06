@@ -11,7 +11,9 @@ static LIVE: AtomicBool = AtomicBool::new(false);
 static LISTENER: OnceLock<Box<dyn Fn(StreamEvent) + Send + Sync>> = OnceLock::new();
 
 /// Whether a stream is on screen. Input must not reach the hidden UI meanwhile:
-/// a press meant for the game could launch something behind it.
+/// a press meant for the game could launch something behind it. Until the first
+/// video arrives the kiosk is still in front, showing the launch, and keeps the
+/// remote so Back can still leave it.
 pub fn is_live() -> bool {
     LIVE.load(Ordering::SeqCst)
 }
@@ -30,6 +32,7 @@ fn scan_output(pipe: impl Read + Send + 'static, started: Arc<AtomicBool>) {
     std::thread::spawn(move || {
         for line in BufReader::new(pipe).lines().map_while(Result::ok) {
             if line_means_started(&line) && !started.swap(true, Ordering::SeqCst) {
+                LIVE.store(true, Ordering::SeqCst);
                 emit(StreamEvent::Started);
             }
         }
@@ -37,7 +40,6 @@ fn scan_output(pipe: impl Read + Send + 'static, started: Arc<AtomicBool>) {
 }
 
 pub fn watch(mut child: Child) {
-    LIVE.store(true, Ordering::SeqCst);
     let started = Arc::new(AtomicBool::new(false));
     if let Some(out) = child.stdout.take() {
         scan_output(out, started.clone());
@@ -50,4 +52,26 @@ pub fn watch(mut child: Child) {
         LIVE.store(false, Ordering::SeqCst);
         emit(StreamEvent::Ended { code, started: started.load(Ordering::SeqCst) });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    #[test]
+    fn not_live_until_started() {
+        let child = Command::new("sh")
+            .args(["-c", r#"sleep 0.2; echo "Received first video packet"; sleep 0.2"#])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        watch(child);
+        assert!(!is_live(), "a stream still connecting must leave the remote with the kiosk");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(is_live(), "the first video packet puts the stream on screen");
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(!is_live(), "the process exiting ends the stream");
+    }
 }
