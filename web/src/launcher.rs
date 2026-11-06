@@ -1,14 +1,18 @@
 //! Runs the launch transitions: steps the state machine (see `transition`) and
 //! carries out what it asks for, in order, on the stage above everything.
 //!
-//! The stage is a flyer (the picture being launched), a line beneath it while
-//! waiting, and a black that the rush ends on. Films for now.
+//! The stage is a dark the lights go down to, a flyer (the picture being
+//! launched), a line beneath it while waiting, and a black that the rush ends on.
+//! Films wait under their picture; games wait in the spotlight, which the launch
+//! overlay draws beside the flyer.
 
+use crate::bridge;
 use crate::components::details_page::{self, Opening, PlayFrom};
 use crate::model::Item;
 use crate::motion::{self, Level, Rect};
 use crate::transition::{timeout_ms, Effect, Event, Kind, Phase, Transition};
 use leptos::*;
+use std::rc::Rc;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 
@@ -22,6 +26,15 @@ const HOME_IN_MS: u32 = 300;
 const DRIFT_MS: u32 = 9_000;
 /// The flyer's corners, as a card's, in rem.
 const RADIUS_REM: f64 = 1.8;
+/// A game's poster glides to the spotlight this long, once the lights are down.
+const SPOT_MS: u32 = 520;
+
+/// Where a game's poster waits for its stream, on a screen `width` wide: the
+/// same spot whichever game it is, so the wait always looks the same.
+pub fn spot_rect(width: f64) -> Rect {
+    let rem = width / 192.0;
+    Rect { left: 34.0 * rem, top: 24.0 * rem, width: 40.0 * rem, height: 60.0 * rem }
+}
 
 pub fn home_layers() -> Vec<web_sys::Element> {
     let Ok(list) = gloo_utils::document().query_selector_all(HOME_LAYERS) else {
@@ -46,9 +59,11 @@ fn stage_el(selector: &str) -> Option<web_sys::HtmlElement> {
 pub struct Note {
     pub text: String,
     pub error: bool,
-    /// Its top edge and horizontal centre, in px.
+    /// Its top edge and horizontal centre (its left edge when `beside`), in px.
     pub top: f64,
     pub centre: f64,
+    /// Beside a game's poster rather than under the picture, so aligned left.
+    pub beside: bool,
 }
 
 /// Where a launch's picture is on screen when Play is pressed.
@@ -67,10 +82,12 @@ pub struct Source {
     pub hide: Option<web_sys::HtmlElement>,
 }
 
+/// What a launch carries across the stage, and where to.
 #[derive(Clone)]
-struct Film {
-    url: String,
-    from_start: bool,
+struct Flight {
+    /// The film to load under the transition, and whether from the start. A
+    /// game has none: its launch is already under way.
+    film: Option<(String, bool)>,
     picture: Option<String>,
     /// The box the flyer is laid out in, and the pose it starts in there.
     start: Rect,
@@ -93,7 +110,12 @@ pub struct Launcher {
     pub from_start: RwSignal<bool>,
     details: RwSignal<Option<Opening>>,
     pub note: RwSignal<Option<Note>>,
-    film: StoredValue<Option<Film>>,
+    flight: StoredValue<Option<Flight>>,
+    /// A game waiting in the spotlight: its picture, for the launch overlay.
+    pub spotlight: RwSignal<Option<String>>,
+    /// Lets a game's launch go when it is abandoned or fails: keeps or cancels
+    /// its claim, and stops holding the stream's window. Taken, so once.
+    abandon: StoredValue<Option<Rc<dyn Fn()>>>,
     /// Bumped per launch and on abandoning one, so a motion finishing late for
     /// an abandoned launch can't step the next.
     run: StoredValue<u32>,
@@ -112,13 +134,16 @@ impl Launcher {
             from_start: create_rw_signal(false),
             details,
             note: create_rw_signal(None),
-            film: store_value(None),
+            flight: store_value(None),
+            spotlight: create_rw_signal(None),
+            abandon: store_value(None),
             run: store_value(0),
             timer: store_value(0),
         };
-        // The film was closed: the launch is over.
+        // The film was closed: the launch is over. A game's ends with its stream.
         create_effect(move |_| {
-            if playing.get().is_none() && phase.get_untracked() == Phase::Content {
+            let film = transition.with_untracked(|t| t.kind == Kind::Film);
+            if playing.get().is_none() && film && phase.get_untracked() == Phase::Content {
                 transition.set(Transition::idle());
                 launcher.from_start.set(false);
             }
@@ -144,9 +169,8 @@ impl Launcher {
             None => 2.0 / 3.0,
         };
         let wait = motion::wait_spot(aspect, width, height);
-        self.film.set_value(Some(Film {
-            url: item.action.value.clone(),
-            from_start: from == PlayFrom::Start,
+        self.flight.set_value(Some(Flight {
+            film: Some((item.action.value.clone(), from == PlayFrom::Start)),
             picture: source.picture,
             start: source.rect.unwrap_or(wait),
             pose: source.pose,
@@ -156,6 +180,76 @@ impl Launcher {
         }));
         self.run.update_value(|r| *r = r.wrapping_add(1));
         self.send(Event::Pressed(Kind::Film));
+    }
+
+    /// Go into a game from its page: the lights go down around its picture,
+    /// which glides to the spotlight to wait for the stream (`Event::Ready`).
+    /// `abandon` lets the launch go if it is backed out of or fails.
+    pub fn play_game(&self, source: Source, abandon: Rc<dyn Fn()>) {
+        if self.phase.get_untracked() != Phase::Idle {
+            return;
+        }
+        let spot = spot_rect(motion::viewport().0);
+        self.flight.set_value(Some(Flight {
+            film: None,
+            picture: source.picture,
+            start: source.rect.unwrap_or(spot),
+            pose: source.pose,
+            appear: source.rect.is_none(),
+            hide: source.hide,
+            wait: spot,
+        }));
+        self.abandon.set_value(Some(abandon));
+        self.run.update_value(|r| *r = r.wrapping_add(1));
+        self.send(Event::Pressed(Kind::Game));
+    }
+
+    /// A game's launch is between Play and its stream showing.
+    pub fn game_waiting(&self) -> bool {
+        self.kind() == Kind::Game && self.active()
+    }
+
+    /// The game's stream ended. Once it had been revealed, home comes back up
+    /// from the black the kiosk was left on; one that started and ended before
+    /// it could be revealed goes home as Back does. One that never started is a
+    /// failure, and says so (see `Event::Failed`).
+    pub fn stream_ended(&self, started: bool) {
+        if self.kind() != Kind::Game {
+            return;
+        }
+        match self.phase.get_untracked() {
+            Phase::Content => {}
+            Phase::Lifting | Phase::Holding | Phase::Committing if started => {
+                self.send(Event::Back);
+                return;
+            }
+            _ => return,
+        }
+        self.transition.set(Transition::idle());
+        self.run.update_value(|r| *r = r.wrapping_add(1));
+        let run = self.run.get_value();
+        for selector in [".launch-dark", ".launch-black"] {
+            let Some(el) = stage_el(selector) else { continue };
+            let this = *self;
+            spawn_local(async move {
+                motion::animate(&el, &[&[("opacity", "1")], &[("opacity", "0")]], HOME_IN_MS, "ease").await;
+                if this.run.get_value() == run {
+                    motion::cancel_all(&el);
+                }
+            });
+        }
+    }
+
+    fn kind(&self) -> Kind {
+        self.transition.with_untracked(|t| t.kind)
+    }
+
+    /// Let a game's launch go, at most once.
+    fn let_go(&self) {
+        let abandon = self.abandon.try_update_value(|a| a.take()).flatten();
+        if let Some(abandon) = abandon {
+            abandon();
+        }
     }
 
     /// The held player gave up: the launch fails now rather than at its timeout.
@@ -189,15 +283,22 @@ impl Launcher {
         let run = self.run.get_value();
         match effect {
             Effect::StartLoad => {
-                let Some(film) = self.film.get_value() else { return };
+                let Some((url, from_start)) = self.flight.get_value().and_then(|f| f.film) else { return };
                 self.held.set(true);
-                self.from_start.set(film.from_start);
-                self.playing.set(Some(film.url));
+                self.from_start.set(from_start);
+                self.playing.set(Some(url));
             }
             Effect::StartLift => spawn_local(async move { this.lift(run).await }),
+            Effect::ShowWaiting if self.kind() == Kind::Game => {
+                // The overlay takes over the spotlight, with the launch's real
+                // steps. No timer: waking and resizing take as long as they take,
+                // and the stream's own start has its timeout (see `start_stream`).
+                let Some(flight) = self.flight.get_value() else { return };
+                self.spotlight.set(Some(flight.picture.unwrap_or_default()));
+            }
             Effect::ShowWaiting => {
-                let Some(film) = self.film.get_value() else { return };
-                self.note.set(Some(note_under(film.wait, "Starting", false)));
+                let Some(flight) = self.flight.get_value() else { return };
+                self.note.set(Some(note_under(flight.wait, "Starting", false)));
                 if motion::level() == Level::Full {
                     if let Some(img) = stage_el(".launch-flyer img") {
                         spawn_local(async move {
@@ -218,7 +319,20 @@ impl Launcher {
             }
             Effect::StartCommit => {
                 self.note.set(None);
+                self.spotlight.set(None);
                 spawn_local(async move { this.rush(run).await });
+            }
+            Effect::RevealContent if self.kind() == Kind::Game => {
+                // The stream comes forward over the black; the kiosk stays on it
+                // underneath, with home put back behind it for when the game ends.
+                self.abandon.set_value(None);
+                self.details.set(None);
+                for layer in home_layers() {
+                    motion::cancel_all(&layer);
+                }
+                self.show_source();
+                hide_flyer();
+                spawn_local(bridge::reveal());
             }
             Effect::RevealContent => {
                 // Under the black: the page and the flyer go, home comes back
@@ -238,12 +352,17 @@ impl Launcher {
                     });
                 }
             }
+            Effect::AbortLoad if self.kind() == Kind::Game => self.let_go(),
             Effect::AbortLoad => {
                 self.playing.set(None);
                 self.held.set(false);
                 self.from_start.set(false);
             }
             Effect::ReturnHome => {
+                if self.kind() == Kind::Game {
+                    self.let_go();
+                }
+                self.spotlight.set(None);
                 self.run.update_value(|r| *r = r.wrapping_add(1));
                 let run = self.run.get_value();
                 // After a timeout nothing aborted the load.
@@ -271,11 +390,11 @@ impl Launcher {
                         }
                     });
                 }
-                // The flyer and any black fade with it rather than cutting.
-                for selector in [".launch-flyer", ".launch-black"] {
+                // The flyer and any dark or black fade with it rather than cutting.
+                for selector in [".launch-flyer", ".launch-dark", ".launch-black"] {
                     let Some(el) = stage_el(selector) else { continue };
                     let seen = motion::computed(&el, "opacity").unwrap_or_else(|| "0".into());
-                    let shown = selector == ".launch-black" || el.style().get_property_value("display").ok().as_deref() == Some("block");
+                    let shown = selector != ".launch-flyer" || el.style().get_property_value("display").ok().as_deref() == Some("block");
                     let base = if selector == ".launch-flyer" {
                         motion::computed(&el, "transform").map(|t| (t, motion::computed(&el, "clip-path")))
                     } else {
@@ -306,7 +425,13 @@ impl Launcher {
                 }
             }
             Effect::ShowError(msg) => {
-                let Some(film) = self.film.get_value() else { return };
+                let Some(flight) = self.flight.get_value() else { return };
+                let game = self.kind() == Kind::Game;
+                if game {
+                    // The poster comes back from behind the overlay to say why.
+                    self.spotlight.set(None);
+                    spawn_local(bridge::hold_front(false));
+                }
                 // Stop any rush where it is and bring the picture back, so the
                 // reason shows beside it rather than under a black screen.
                 self.run.update_value(|r| *r = r.wrapping_add(1));
@@ -314,7 +439,7 @@ impl Launcher {
                 if let Some(flyer) = stage_el(".launch-flyer") {
                     let seen = motion::computed(&flyer, "transform");
                     motion::cancel_all(&flyer);
-                    let wait = motion::pose(film.start, film.wait, radius, 1.0);
+                    let wait = motion::pose(flight.start, flight.wait, radius, 1.0);
                     let _ = flyer.style().set_property("transform", &wait.0);
                     let _ = flyer.style().set_property("clip-path", &wait.1);
                     if let Some(seen) = seen.filter(|_| flyer.style().get_property_value("display").ok().as_deref() == Some("block")) {
@@ -333,18 +458,19 @@ impl Launcher {
                         }
                     });
                 }
-                self.note.set(Some(note_under(film.wait, &error_note(&msg), true)));
+                let text = error_note(&msg);
+                self.note.set(Some(if game { note_beside(flight.wait, &text) } else { note_under(flight.wait, &text, true) }));
             }
         }
     }
 
     /// The picture lifts from where it is to the middle, as the page or home fades.
     async fn lift(self, run: u32) {
-        let Some(film) = self.film.get_value() else { return };
+        let Some(flight) = self.flight.get_value() else { return };
         let (Some(flyer), Some(img)) = (stage_el(".launch-flyer"), stage_el(".launch-flyer img")) else {
             return;
         };
-        if let Some(src) = &film.picture {
+        if let Some(src) = &flight.picture {
             motion::decoded(src).await;
             if self.run.get_value() != run {
                 return;
@@ -353,21 +479,25 @@ impl Launcher {
         }
         let radius = RADIUS_REM * motion::viewport().0 / 192.0;
         // With nowhere to fly from, the picture fades in where it will wait.
-        let full = motion::level() == Level::Full && !film.appear;
-        let rest = film
+        let full = motion::level() == Level::Full && !flight.appear;
+        // A game's poster waits for the lights to go down, then glides to the spotlight.
+        let game = self.kind() == Kind::Game;
+        let (ms, delay, easing) =
+            if game { (SPOT_MS, motion::LIGHTS_MS, motion::EASE_INOUT) } else { (motion::LIFT_MS, 0, motion::EASE_OUT) };
+        let rest = flight
             .pose
             .clone()
-            .unwrap_or_else(|| motion::pose(film.start, film.start, radius, 1.0));
-        let wait = motion::pose(film.start, film.wait, radius, 1.0);
+            .unwrap_or_else(|| motion::pose(flight.start, flight.start, radius, 1.0));
+        let wait = motion::pose(flight.start, flight.wait, radius, 1.0);
         // A launch abandoned a moment ago may still be fading its flyer out, or
         // have left the shade dark: start clean.
         reset_stage();
         let style = flyer.style();
         for (prop, value) in [
-            ("left", format!("{}px", film.start.left)),
-            ("top", format!("{}px", film.start.top)),
-            ("width", format!("{}px", film.start.width)),
-            ("height", format!("{}px", film.start.height)),
+            ("left", format!("{}px", flight.start.left)),
+            ("top", format!("{}px", flight.start.top)),
+            ("width", format!("{}px", flight.start.width)),
+            ("height", format!("{}px", flight.start.height)),
             ("transform", if full { rest.0.clone() } else { wait.0.clone() }),
             ("clip-path", if full { rest.1.clone() } else { wait.1.clone() }),
             ("opacity", "1".to_string()),
@@ -376,11 +506,21 @@ impl Launcher {
             let _ = style.set_property(prop, &value);
         }
         // The flyer now carries the picture; what it came from goes.
-        if let Some(source) = &film.hide {
+        if let Some(source) = &flight.hide {
             let _ = source.style().set_property("visibility", "hidden");
         }
         let from_page = self.details.with_untracked(|d| d.is_some());
-        if from_page {
+        if game {
+            // Lights down: everything but the poster goes, to black.
+            if from_page {
+                details_page::fade_for_launch(motion::LIGHTS_MS);
+            }
+            if let Some(dark) = stage_el(".launch-dark") {
+                spawn_local(async move {
+                    motion::animate(&dark, &[&[("opacity", "0")], &[("opacity", "1")]], motion::LIGHTS_MS, "ease").await;
+                });
+            }
+        } else if from_page {
             details_page::fade_for_launch(PAGE_OUT_MS);
         } else {
             for layer in home_layers() {
@@ -392,15 +532,16 @@ impl Launcher {
             }
         }
         let done = if full {
-            motion::animate(
+            motion::animate_after(
                 &flyer,
                 &[&[("transform", &rest.0), ("clip-path", &rest.1)], &[("transform", &wait.0), ("clip-path", &wait.1)]],
-                motion::LIFT_MS,
-                motion::EASE_OUT,
+                ms,
+                delay,
+                easing,
             )
             .await
         } else {
-            motion::animate(&flyer, &[&[("opacity", "0")], &[("opacity", "1")]], motion::LIFT_MS, "ease").await
+            motion::animate_after(&flyer, &[&[("opacity", "0")], &[("opacity", "1")]], ms, delay, "ease").await
         };
         if !done || self.run.get_value() != run {
             return;
@@ -415,7 +556,7 @@ impl Launcher {
     /// Into the picture: it grows past every edge and a shade over it darkens it
     /// as the black comes up. Transform and opacity only.
     async fn rush(self, run: u32) {
-        let Some(film) = self.film.get_value() else { return };
+        let Some(flight) = self.flight.get_value() else { return };
         let (Some(flyer), Some(shade), Some(black)) =
             (stage_el(".launch-flyer"), stage_el(".launch-shade"), stage_el(".launch-black"))
         else {
@@ -424,9 +565,9 @@ impl Launcher {
         if motion::level() == Level::Full {
             let radius = RADIUS_REM * motion::viewport().0 / 192.0;
             let (width, height) = motion::viewport();
-            let zoom = motion::rush_zoom(film.wait, width, height);
-            let (t0, _) = motion::pose(film.start, film.wait, radius, 1.0);
-            let (t1, _) = motion::pose(film.start, film.wait, radius, zoom);
+            let zoom = motion::rush_zoom(flight.wait, width, height);
+            let (t0, _) = motion::pose(flight.start, flight.wait, radius, 1.0);
+            let (t1, _) = motion::pose(flight.start, flight.wait, radius, zoom);
             spawn_local(async move {
                 motion::animate(&flyer, &[&[("transform", &t0)], &[("transform", &t1)]], motion::RUSH_MS, motion::EASE_IN).await;
             });
@@ -443,7 +584,7 @@ impl Launcher {
 
     /// Put back what the flyer took its picture from.
     fn show_source(&self) {
-        if let Some(source) = self.film.get_value().and_then(|f| f.hide) {
+        if let Some(source) = self.flight.get_value().and_then(|f| f.hide) {
             let _ = source.style().remove_property("visibility");
         }
     }
@@ -464,7 +605,7 @@ pub fn error_note(why: &str) -> String {
 
 /// Cancel everything left on the stage and put its inline styles back.
 fn reset_stage() {
-    for part in [".launch-flyer", ".launch-flyer img", ".launch-shade", ".launch-black"] {
+    for part in [".launch-dark", ".launch-flyer", ".launch-flyer img", ".launch-shade", ".launch-black"] {
         if let Some(el) = stage_el(part) {
             motion::cancel_all(&el);
         }
@@ -476,7 +617,13 @@ fn reset_stage() {
 
 fn note_under(at: Rect, text: &str, error: bool) -> Note {
     let rem = motion::viewport().0 / 192.0;
-    Note { text: text.to_string(), error, top: at.top + at.height + 2.6 * rem, centre: at.left + at.width / 2.0 }
+    Note { text: text.to_string(), error, top: at.top + at.height + 2.6 * rem, centre: at.left + at.width / 2.0, beside: false }
+}
+
+/// Why a game couldn't go in, where its steps were beside the spotlight.
+fn note_beside(at: Rect, text: &str) -> Note {
+    let rem = motion::viewport().0 / 192.0;
+    Note { text: text.to_string(), error: true, top: at.top + 2.0 * rem, centre: at.left + at.width + 6.0 * rem, beside: true }
 }
 
 fn hide_flyer() {
@@ -496,9 +643,10 @@ fn hide_flyer() {
 pub fn LaunchStage(launcher: Launcher) -> impl IntoView {
     view! {
         <div class="launch-stage" data-testid="launch-stage">
+            <div class="launch-dark"></div>
             <div class="launch-flyer"><img alt="" /><div class="launch-shade"></div></div>
             {move || launcher.note.get().map(|n| view! {
-                <p class="launch-note" class:error=n.error
+                <p class="launch-note" class:error=n.error class:beside=n.beside
                     style=format!("top:{}px;left:{}px", n.top, n.centre)>
                     {n.text}
                 </p>

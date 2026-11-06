@@ -82,3 +82,84 @@ async fn a_launch_right_after_backing_out_shows_its_picture() {
     assert_eq!(left_over.as_f64(), Some(0.0));
     container.remove();
 }
+
+fn mount_stage(launcher: Launcher) -> web_sys::HtmlElement {
+    use wasm_bindgen::JsCast;
+    let doc = web_sys::window().unwrap().document().unwrap();
+    let container = doc.create_element("div").unwrap().dyn_into::<web_sys::HtmlElement>().unwrap();
+    doc.body().unwrap().append_child(&container).unwrap();
+    leptos::mount_to(container.clone(), move || view! { <LaunchStage launcher /> });
+    container
+}
+
+/// A picture that decodes at once, so the lift isn't waiting on a network.
+const PIXEL: &str = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
+fn page_source() -> Source {
+    Source {
+        picture: Some(PIXEL.into()),
+        rect: Some(Rect { left: 100.0, top: 100.0, width: 200.0, height: 300.0 }),
+        ..Default::default()
+    }
+}
+
+/// Play on a game's page: the poster waits in the spotlight until the stream
+/// starts, then goes in. Backing out or failing lets the launch go, once.
+/// One test, as the stage is found by selector and tests run side by side.
+#[wasm_bindgen_test]
+async fn a_game_waits_in_the_spotlight_until_the_stream_starts() {
+    use gloo_timers::future::TimeoutFuture;
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let playing = create_rw_signal(None::<String>);
+    let details = create_rw_signal(None::<Opening>);
+    let launcher = Launcher::new(playing, details);
+    let container = mount_stage(launcher);
+    let abandoned = Rc::new(Cell::new(0));
+    let let_go = || {
+        let count = abandoned.clone();
+        Rc::new(move || count.set(count.get() + 1)) as Rc<dyn Fn()>
+    };
+
+    launcher.play_game(page_source(), let_go());
+    assert_eq!(launcher.phase.get_untracked(), Phase::Lifting);
+    // Nothing loads in the player for a game.
+    assert_eq!(playing.get_untracked(), None);
+    TimeoutFuture::new(1_300).await;
+    assert_eq!(launcher.phase.get_untracked(), Phase::Holding);
+    assert_eq!(launcher.spotlight.get_untracked().as_deref(), Some(PIXEL));
+
+    launcher.send(Event::Ready);
+    assert_eq!(launcher.phase.get_untracked(), Phase::Committing);
+    assert_eq!(launcher.spotlight.get_untracked(), None);
+    TimeoutFuture::new(900).await;
+    assert_eq!(launcher.phase.get_untracked(), Phase::Content);
+    // In, so nothing to let go of.
+    assert_eq!(abandoned.get(), 0);
+
+    // The game quit: home comes back.
+    launcher.stream_ended(true);
+    assert_eq!(launcher.phase.get_untracked(), Phase::Idle);
+    TimeoutFuture::new(400).await;
+
+    // Back while waiting lets the launch go.
+    launcher.play_game(page_source(), let_go());
+    TimeoutFuture::new(50).await;
+    launcher.send(Event::Back);
+    assert_eq!(launcher.phase.get_untracked(), Phase::Idle);
+    assert_eq!(abandoned.get(), 1);
+    assert_eq!(launcher.spotlight.get_untracked(), None);
+    TimeoutFuture::new(400).await;
+
+    // A failure lets it go at once and says why; Back afterwards only goes home.
+    launcher.play_game(page_source(), let_go());
+    launcher.send(Event::Failed("The stream stopped before the game started.".into()));
+    assert_eq!(abandoned.get(), 2);
+    let note = launcher.note.get_untracked().expect("the reason");
+    assert_eq!(note.text, "The stream stopped before the game started. Press Back to go home.");
+    launcher.send(Event::Back);
+    assert_eq!(launcher.phase.get_untracked(), Phase::Idle);
+    assert_eq!(abandoned.get(), 2);
+    TimeoutFuture::new(400).await;
+    container.remove();
+}

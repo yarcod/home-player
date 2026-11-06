@@ -322,11 +322,14 @@ body:not(.keys) .player-audio:hover {
 .launch-flyer { position: absolute; display: none; overflow: hidden; background: #000; transform-origin: center;
   will-change: transform; }
 .launch-shade { position: absolute; inset: 0; background: #000; opacity: 0; }
+// Under the flyer: the lights going down around a game's poster.
+.launch-dark { position: absolute; inset: 0; background: #000; opacity: 0; }
 .launch-flyer img { width: 100%; height: 100%; object-fit: cover; display: block; transform-origin: center; }
 // Above the black, so a failure mid-rush is never hidden by it.
 .launch-note { position: absolute; z-index: 1; width: 80rem; margin-left: -40rem; text-align: center; color: var(--text-dim);
   animation: scrim-in .3s; }
 .launch-note.error { color: var(--paper); font-weight: 600; }
+.launch-note.beside { margin-left: 0; text-align: left; }
 .launch-black { position: absolute; inset: 0; z-index: 0; background: #000; opacity: 0; }
 
 // --- player -------------------------------------------------------------------
@@ -371,6 +374,18 @@ body:not(.keys) .player-audio:hover {
 .launch-confirm, .launch-cancel { height: 6.2rem; padding: 0 3rem; border-radius: 99rem; font-weight: 600; outline: none;
                                   background: var(--glass); border: .15rem solid var(--hair); transition: transform .18s ease; }
 .launch-confirm { background: var(--paper); color: var(--ink); }
+// A game going in from its page: the room dark, the poster lit on the left where the
+// launch stage brought it, and the steps beside it.
+.launch-overlay.spotlight { display: block; }
+.launch-overlay.spotlight::after { content: none; }
+.launch-poster { position: absolute; left: 34rem; top: 24rem; width: 40rem; height: 60rem; object-fit: cover;
+                 border-radius: 1.8rem; box-shadow: 0 0 14em #fff9ec26; }
+.launch-overlay.spotlight .launch-panel { position: absolute; left: 80rem; top: 26rem; width: 80rem; max-width: none; padding: 0; }
+.launch-overlay.spotlight .launch-title { font-size: 7rem; }
+.launch-line { height: .5rem; width: 46rem; margin-top: 1rem; border-radius: 1rem; overflow: hidden; background: #fff9ec26; }
+.launch-line b { display: block; height: 100%; background: var(--paper); transform-origin: left; transition: transform 1s linear; }
+.launch-eta { margin: 0; font-size: 2.4rem; color: #fff9ecb0; font-variant-numeric: tabular-nums; }
+.launch-hint { margin: 4rem 0 0; font-size: 2.3rem; color: #fff9ec99; }
 
 // --- library ------------------------------------------------------------------
 // Opaque room rather than glass: a grid of posters over a moving film is unreadable.
@@ -457,7 +472,7 @@ body:not(.keys) .player-audio:hover {
   .rows, .hero-copy, .overlay-panel, .overlay-scrim { animation: none; }
   .hero-btn, .card, .rail, .edge-turn { transition-duration: .01s; }
   .hero-btn.focused, .hero-btn:focus, .card.focused { transform: none; }
-  .launch-art { transition: none; }
+  .launch-art, .launch-line b { transition: none; }
   .card.poster.celebrating { animation: arrival-collapse 200ms linear forwards; }
 }
 

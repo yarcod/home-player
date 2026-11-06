@@ -280,3 +280,73 @@ fn app_running_with_nothing_known_is_still_clear() {
     }));
     assert!(guard.element().text_content().unwrap().contains("Something is still running."));
 }
+
+fn game_session(phase: &str) -> LaunchSession {
+    LaunchSession {
+        msg_type: "launch_session".into(),
+        item_id: "gamesync:1".into(),
+        phase: phase.into(),
+        reason: Some("blocked by active session on gaming-2".into()),
+        blocked_by: vec!["gaming-2".into()],
+        action: None,
+        profile: None,
+        release_at: None,
+    }
+}
+
+/// Mounts the overlay in its spotlight layout, as a game's page goes in.
+fn mount_spotlight(session: RwSignal<Option<LaunchSession>>) -> ContainerGuard {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        view! {
+            <LaunchOverlay session poster="http://p/poster.jpg".to_string()
+                on_confirm=Callback::new(|_| {}) on_cancel=Callback::new(|_| {}) />
+        }
+    });
+    ContainerGuard::new(container)
+}
+
+#[wasm_bindgen_test]
+fn spotlight_shows_poster_and_waking_hint() {
+    use home_player_web::launch_flow::{set_launch_target, LaunchTarget};
+    set_launch_target(LaunchTarget { item_id: "gamesync:1".into(), title: "Portal".into(), ..Default::default() });
+    let session = create_rw_signal(Some(game_session("waking_vm")));
+    let guard = mount_spotlight(session);
+    let overlay = guard.element().query_selector(".launch-overlay.spotlight").unwrap().expect("the spotlight layout");
+    let poster = overlay.query_selector("[data-testid=\"launch-poster\"]").unwrap().expect("the poster");
+    assert_eq!(poster.get_attribute("src").as_deref(), Some("http://p/poster.jpg"));
+    // No blurred backdrop behind it: the room is dark.
+    assert!(overlay.query_selector("[data-testid=\"launch-art\"]").unwrap().is_none());
+    let text = overlay.text_content().unwrap();
+    assert!(text.contains("Portal"));
+    assert!(text.contains("Waking the gaming PC"));
+    assert!(text.contains("s left"), "waking counts down: {text}");
+    let hint = overlay.query_selector("[data-testid=\"launch-hint\"]").unwrap().expect("the hint");
+    assert_eq!(hint.text_content().as_deref(), Some("Back to pick another game. The PC keeps waking."));
+    set_launch_target(LaunchTarget::default());
+}
+
+#[wasm_bindgen_test]
+fn no_hint_after_waking() {
+    let session = create_rw_signal(Some(game_session("connecting")));
+    let guard = mount_spotlight(session);
+    let text = guard.element().text_content().unwrap();
+    assert!(text.contains("Starting the stream"), "{text}");
+    assert!(guard.element().query_selector("[data-testid=\"launch-hint\"]").unwrap().is_none());
+    // Only waking has a known length.
+    assert!(!text.contains("s left"));
+    session.set(Some(game_session("starting_stream")));
+    assert!(guard.element().query_selector("[data-testid=\"launch-hint\"]").unwrap().is_none());
+}
+
+#[wasm_bindgen_test]
+fn spotlight_keeps_the_prompts() {
+    let session = create_rw_signal(Some(game_session("pending_confirmation")));
+    let guard = mount_spotlight(session);
+    let overlay = guard.element().query_selector(".launch-overlay.spotlight").unwrap().unwrap();
+    assert!(overlay.query_selector("[data-nav=\"confirm\"]").unwrap().is_some());
+    assert!(overlay.query_selector("[data-nav=\"cancel\"]").unwrap().is_some());
+    assert!(overlay.text_content().unwrap().contains("In use by gaming-2"));
+    session.set(Some(game_session("failed")));
+    assert!(guard.element().query_selector("[data-nav=\"cancel\"]").unwrap().is_some());
+}

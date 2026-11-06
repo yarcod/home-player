@@ -224,6 +224,15 @@ fn card_source(item: &Item, base: &str) -> Source {
     }
 }
 
+/// Where the open page's picture is, exactly as drawn, for Play to take it from.
+fn page_source(picture: Option<&Picture>) -> Source {
+    let (slot, pose) = details_page::picture_pose().unwrap_or_else(|| {
+        let landscape = picture.map(|p| p.landscape).unwrap_or(false);
+        (details_page::slot_rect(landscape, motion::viewport().0), None)
+    });
+    Source { picture: picture.map(|p| p.src.clone()), rect: Some(slot), pose, ..Default::default() }
+}
+
 /// The hero's picture as it's drawn now (drift included) and its source, for Play
 /// to go straight into it.
 fn hero_art_on_screen() -> Option<(Rect, Option<String>, web_sys::HtmlElement)> {
@@ -380,17 +389,24 @@ fn claim_for_page(
 }
 
 /// The launch is cleared to stream: the loading screen takes over from the game's
-/// page, which goes underneath it, and Moonlight starts.
+/// page, which goes underneath it, and Moonlight starts. A game going in from its
+/// page is already in the spotlight: Moonlight opens held behind the kiosk, and
+/// the launcher goes in when the stream starts.
 fn begin_stream(
     action: Action,
     launch: RwSignal<Option<LaunchSession>>,
     ui: LaunchUi,
     details: RwSignal<Option<Opening>>,
     active_launch: &ActiveLaunch,
+    launcher: Launcher,
 ) {
     // Cleared first so a duplicate `ready` classifies as Ignore rather than
     // dispatching twice.
     *active_launch.borrow_mut() = None;
+    if launcher.game_waiting() {
+        start_stream(action, launch, true);
+        return;
+    }
     let item_id = launch.get_untracked().map(|s| s.item_id);
     batch(|| {
         ui.quiet.set(false);
@@ -398,7 +414,7 @@ fn begin_stream(
             details.set(None);
         }
     });
-    start_stream(action, launch);
+    start_stream(action, launch, false);
 }
 
 /// Play on a game's page. If the PC is ready, in; otherwise the launch goes in
@@ -410,6 +426,7 @@ fn play_game_page(
     ui: LaunchUi,
     details: RwSignal<Option<Opening>>,
     active_launch: ActiveLaunch,
+    launcher: Launcher,
 ) {
     let mine = launch.get_untracked().filter(|s| s.item_id == item.id);
     let active = active_launch.borrow().as_deref() == Some(item.id.as_str());
@@ -417,7 +434,7 @@ fn play_game_page(
         Some(s) if active && s.phase == "ready" && s.action.is_some() => {
             ui.play_pressed.set(true);
             if let Some(action) = s.action {
-                begin_stream(action, launch, ui, details, &active_launch);
+                begin_stream(action, launch, ui, details, &active_launch, launcher);
             }
         }
         Some(s) if active && s.phase != "failed" => ui.play_pressed.set(true),
@@ -481,7 +498,8 @@ fn start_store_launch(
 
 /// A Moonlight launch the backend has cleared: start it, and hold the loading
 /// screen until the stream is really up, or the home screen would flash in between.
-fn start_stream(action: Action, launch: RwSignal<Option<LaunchSession>>) {
+/// `hold` keeps Moonlight's window out of sight behind the kiosk until revealed.
+fn start_stream(action: Action, launch: RwSignal<Option<LaunchSession>>, hold: bool) {
     let Some(item_id) = launch.get_untracked().map(|s| s.item_id) else { return };
     launch.set(Some(launch_message(&item_id, "connecting", None)));
     let fail = move |reason: String| {
@@ -489,6 +507,9 @@ fn start_stream(action: Action, launch: RwSignal<Option<LaunchSession>>) {
     };
     let fail_for_timeout = fail.clone();
     spawn_local(async move {
+        if hold {
+            bridge::hold_front(true).await;
+        }
         if let Err(e) = bridge::launch(&action).await {
             fail(format!("Moonlight didn't start: {e}"));
             return;
@@ -936,6 +957,10 @@ pub fn App() -> impl IntoView {
                 if is_connecting(waiting.as_ref()) {
                     launch.set(None);
                 }
+                // A game waiting in the spotlight goes in.
+                if launcher.game_waiting() {
+                    launcher.send(Event::Ready);
+                }
             }
             StreamEvent::Ended { clean, started } => {
                 let base = base_for_stream_end.clone();
@@ -955,12 +980,23 @@ pub fn App() -> impl IntoView {
                         )));
                     }
                 }
+                launcher.stream_ended(started);
+            }
+        }
+    });
+    // A game in the spotlight that can't go in says why there, however its
+    // launch failed: refused, the stream stopping, or never starting.
+    create_effect(move |_| {
+        let failed = launch.with(|s| s.as_ref().filter(|s| s.phase == "failed").map(|s| s.reason.clone().unwrap_or_default()));
+        if let Some(reason) = failed {
+            if launcher.game_waiting() {
+                launcher.send(Event::Failed(reason));
             }
         }
     });
     // A prompt or failure takes the remote's focus, so Select acts on its buttons.
     create_effect(move |_| {
-        if !ui.quiet.get()
+        if (!ui.quiet.get() || launcher.spotlight.get().is_some())
             && launch.with(|s| s.as_ref().map(|s| s.phase == "app_running" || s.phase == "failed" || s.phase == "pending_confirmation")) == Some(true)
         {
             let key = launch.with_untracked(|s| s.as_ref().map(|s| format!("{}{}", s.item_id, s.phase))).unwrap_or_default();
@@ -1022,7 +1058,7 @@ pub fn App() -> impl IntoView {
                     // up, and Play has been pressed.
                     if let Some(action) = session.action.clone() {
                         launch.set(Some(session));
-                        begin_stream(action, launch, ui, details, &active_launch);
+                        begin_stream(action, launch, ui, details, &active_launch, launcher);
                     }
                 }
             }
@@ -1335,8 +1371,10 @@ pub fn App() -> impl IntoView {
             // The launch overlay owns input exclusively while visible: its
             // buttons are otherwise unreachable on a remote/gamepad-only TV,
             // and focus must not move under the opaque overlay. Checked first,
-            // before any playing/overlay/focus handling below.
-            if let Some(session) = launch.get_untracked().filter(|_| !ui.quiet.get_untracked()) {
+            // before any playing/overlay/focus handling below. A game waiting in
+            // the spotlight shows its launch there, so the same goes for it.
+            let spotlight = launcher.spotlight.get_untracked().is_some();
+            if let Some(session) = launch.get_untracked().filter(|_| !ui.quiet.get_untracked() || spotlight) {
                 if matches!(dir, Direction::Left | Direction::Right | Direction::Up | Direction::Down) {
                     dom_nav::step(LAUNCH_SCOPE, dir);
                     return;
@@ -1346,6 +1384,14 @@ pub fn App() -> impl IntoView {
                 }
                 match launch_input_action(&session.phase, dir) {
                     LaunchInputAction::Confirm => confirm_launch(&base_for_input, launch),
+                    // The launcher lets it go as Back on its page would, then home.
+                    LaunchInputAction::Cancel if launcher.game_waiting() => {
+                        if matches!(dir, Direction::Home) {
+                            go_home();
+                        } else {
+                            launcher.send(Event::Back);
+                        }
+                    }
                     LaunchInputAction::Cancel => {
                         cancel_launch(&base_for_input, launch, active_launch_for_input.clone());
                         if matches!(dir, Direction::Home) {
@@ -2139,8 +2185,19 @@ pub fn App() -> impl IntoView {
                             <DetailsPage item base=base.clone() from picture=shown game=extras
                                 on_play=Callback::new(move |_| {
                                     let item = fresh_game.get_untracked().filter(|f| f.id == for_play.id);
-                                    let item = item.as_ref().unwrap_or(&for_play);
-                                    play_game_page(&base_for_play, item, launch, ui, details, active_launch.clone())
+                                    let item = item.unwrap_or_else(|| for_play.clone());
+                                    // The lights go down and the poster waits in the
+                                    // spotlight; backing out or failing lets the launch
+                                    // go as Back on the page does.
+                                    let abandon: Rc<dyn Fn()> = {
+                                        let (base, item, active_launch) = (base_for_play.clone(), item.clone(), active_launch.clone());
+                                        Rc::new(move || {
+                                            leave_game_page(&base, &item, launch, ui, active_launch.clone());
+                                            spawn_local(bridge::hold_front(false));
+                                        })
+                                    };
+                                    launcher.play_game(page_source(picture.as_ref()), abandon);
+                                    play_game_page(&base_for_play, &item, launch, ui, details, active_launch.clone(), launcher)
                                 })
                                 on_close on_series />
                         };
@@ -2148,18 +2205,7 @@ pub fn App() -> impl IntoView {
                     view! {
                         <DetailsPage item base=base.clone() from picture=shown
                             on_play=Callback::new(move |from: PlayFrom| {
-                                // The flyer takes the page's picture exactly as drawn.
-                                let (slot, pose) = details_page::picture_pose().unwrap_or_else(|| {
-                                    let landscape = picture.as_ref().map(|p| p.landscape).unwrap_or(false);
-                                    (details_page::slot_rect(landscape, motion::viewport().0), None)
-                                });
-                                let source = Source {
-                                    picture: picture.as_ref().map(|p| p.src.clone()),
-                                    rect: Some(slot),
-                                    pose,
-                                    ..Default::default()
-                                };
-                                launcher.play_film(&for_play, from, source);
+                                launcher.play_film(&for_play, from, page_source(picture.as_ref()));
                             })
                             on_close on_series />
                     }
@@ -2167,7 +2213,7 @@ pub fn App() -> impl IntoView {
             }
             // How the gaming PC is getting on, after Back on a game's page.
             <PcPill session=Signal::derive(move || {
-                launch.get().filter(|_| ui.quiet.get() && details.with(|d| d.is_none()))
+                launch.get().filter(|_| ui.quiet.get() && details.with(|d| d.is_none()) && launcher.phase.get() == Phase::Idle)
             }) />
             {move || playing.get().map(|url| view! {
                 <PlayerView url base=backend_base_url() play_pause
@@ -2184,41 +2230,62 @@ pub fn App() -> impl IntoView {
                 let active_launch_for_replace = active_launch.clone();
                 let base_for_cancel = base_for_launch;
                 let active_launch_for_cancel = active_launch.clone();
-                view! {
-                    <LaunchOverlay
-                        // A game page's launch is on its page, or the pill's.
-                        session=Signal::derive(move || launch.get().filter(|_| !ui.quiet.get()))
-                        on_confirm=Callback::new(move |_| confirm_launch(&base_for_confirm, launch))
-                        on_replace=Callback::new({
-                            let base = base_for_replace.clone();
-                            let active_launch = active_launch_for_replace.clone();
-                            move |_| {
-                                if let Some(target) = launch_target() {
-                                    start_launch(&base, target, None, true, true, launch, ui, active_launch.clone());
-                                }
+                let on_confirm = Callback::new(move |_| confirm_launch(&base_for_confirm, launch));
+                let on_replace = Callback::new({
+                    let base = base_for_replace.clone();
+                    let active_launch = active_launch_for_replace.clone();
+                    move |_| {
+                        let Some(target) = launch_target() else { return };
+                        if launcher.game_waiting() {
+                            // Still the page's launch, which Back can keep.
+                            start_launch(&base, target, None, true, false, launch, ui, active_launch.clone());
+                            ui.play_pressed.set(true);
+                        } else {
+                            start_launch(&base, target, None, true, true, launch, ui, active_launch.clone());
+                        }
+                    }
+                });
+                let on_resume = Callback::new({
+                    let base = base_for_replace.clone();
+                    let active_launch = active_launch_for_replace.clone();
+                    move |_| {
+                        // Only a game this backend started can be named.
+                        let running = take_running_app().and_then(|id| {
+                            rows.with_untracked(|rows| {
+                                rows.iter().flat_map(|r| r.items.iter()).find(|i| i.id == id).cloned()
+                            })
+                        });
+                        // Out of the spotlight first, letting this launch go.
+                        if launcher.game_waiting() {
+                            launcher.send(Event::Back);
+                        }
+                        match running {
+                            Some(item) => {
+                                try_start_game_launch(&base, &item, launch, ui, active_launch.clone());
                             }
-                        })
-                        on_resume=Callback::new({
-                            let base = base_for_replace.clone();
-                            let active_launch = active_launch_for_replace.clone();
-                            move |_| {
-                                // Only a game this backend started can be named.
-                                let running = take_running_app().and_then(|id| {
-                                    rows.with_untracked(|rows| {
-                                        rows.iter().flat_map(|r| r.items.iter()).find(|i| i.id == id).cloned()
-                                    })
-                                });
-                                match running {
-                                    Some(item) => {
-                                        try_start_game_launch(&base, &item, launch, ui, active_launch.clone());
-                                    }
-                                    None => launch.set(None),
-                                }
-                            }
-                        })
-                        on_cancel=Callback::new(move |_| {
-                            cancel_launch(&base_for_cancel, launch, active_launch_for_cancel.clone())
-                        }) />
+                            None => launch.set(None),
+                        }
+                    }
+                });
+                let on_cancel = Callback::new(move |_| {
+                    if launcher.game_waiting() {
+                        launcher.send(Event::Back);
+                    } else {
+                        cancel_launch(&base_for_cancel, launch, active_launch_for_cancel.clone())
+                    }
+                });
+                // A game page's launch is on its page, or the pill's, until Play
+                // puts it in the spotlight.
+                let session = Signal::derive(move || {
+                    launch.get().filter(|_| !ui.quiet.get() || launcher.spotlight.get().is_some())
+                });
+                move || match launcher.spotlight.get() {
+                    Some(poster) => view! {
+                        <LaunchOverlay session poster on_confirm on_replace on_resume on_cancel />
+                    },
+                    None => view! {
+                        <LaunchOverlay session on_confirm on_replace on_resume on_cancel />
+                    },
                 }
             }
         </main>

@@ -1,4 +1,5 @@
-use crate::launch_flow::{blur_for_phase, launch_target};
+use crate::components::pc_pill::{clock, now_s};
+use crate::launch_flow::{blur_for_phase, launch_target, waking_left, waking_since, WAKING_S};
 use crate::model::LaunchSession;
 use leptos::*;
 
@@ -15,12 +16,43 @@ fn step_label(phase: &str) -> &'static str {
     }
 }
 
+/// The same steps beside the spotlight, where waking counts down on its own line
+/// and the last step is named for what you're waiting for.
+fn spot_label(phase: &str) -> &'static str {
+    match phase {
+        "waking_vm" => "Waking the gaming PC",
+        "starting_stream" | "connecting" => "Starting the stream",
+        p => step_label(p),
+    }
+}
+
+/// Waking's countdown beside the spotlight: a bar filling up, the seconds left,
+/// and the way out that keeps the PC waking.
+fn waking_view() -> View {
+    let now = clock();
+    let left = move || {
+        now.track();
+        waking_left(now_s(), waking_since())
+    };
+    let done = move || 1.0 - left() as f64 / WAKING_S;
+    view! {
+        <div class="launch-line"><b style=move || format!("transform:scaleX({:.3})", done())></b></div>
+        <p class="launch-eta">{move || format!("About {} s left", left())}</p>
+        <p class="launch-hint" data-testid="launch-hint">"Back to pick another game. The PC keeps waking."</p>
+    }
+    .into_view()
+}
+
 /// Full-screen launch screen, driven entirely by `session`.
 ///
 /// The game's art starts out of focus and sharpens as each phase passes, so the
 /// wait itself shows how far along things are and ends on the game. Prompts and
 /// failures keep the art soft behind them. Their buttons use `data-nav`, so the
 /// remote reaches them the same way the mouse does.
+///
+/// With a `poster` it's the spotlight instead, for a game going in from its
+/// page: the room is dark, the poster waits lit on the left (the launch stage
+/// brought it there), and the same steps and prompts sit beside it.
 #[component]
 pub fn LaunchOverlay(
     #[prop(into)]
@@ -33,6 +65,9 @@ pub fn LaunchOverlay(
     /// Go back to what's running. Absent when it isn't known what that is.
     #[prop(optional)]
     on_resume: Option<Callback<()>>,
+    /// The game's picture, for the spotlight layout.
+    #[prop(optional)]
+    poster: Option<String>,
 ) -> impl IntoView {
     move || {
         session.get().map(|s| {
@@ -43,14 +78,18 @@ pub fn LaunchOverlay(
             let backdrop = target.as_ref().and_then(|t| t.backdrop.clone());
             let logo = target.as_ref().and_then(|t| t.logo.clone());
             let blur = blur_for_phase(&phase);
+            let spotlight = poster.is_some();
             view! {
-                <div class="launch-overlay" data-testid="launch-overlay">
-                    {match backdrop {
-                        Some(src) => view! {
+                <div class="launch-overlay" class:spotlight=spotlight data-testid="launch-overlay">
+                    {match (&poster, backdrop) {
+                        (Some(src), _) => view! {
+                            <img class="launch-poster" data-testid="launch-poster" src=src.clone() alt="" />
+                        }.into_view(),
+                        (None, Some(src)) => view! {
                             <img class="launch-art" data-testid="launch-art" src=src
                                  style=format!("filter: blur({blur}px)") />
                         }.into_view(),
-                        None => view! { <div class="launch-art launch-art-empty" /> }.into_view(),
+                        (None, None) => view! { <div class="launch-art launch-art-empty" /> }.into_view(),
                     }}
                     <div class="launch-panel">
                         {match logo {
@@ -106,6 +145,10 @@ pub fn LaunchOverlay(
                                     <button class="launch-cancel" data-testid="launch-cancel" data-nav="cancel"
                                         on:click=move |_| on_cancel.call(())>"Close"</button>
                                 </div>
+                            }.into_view(),
+                            p if spotlight => view! {
+                                <p class="launch-step" data-testid="launch-spinner">{spot_label(p)}</p>
+                                {(p == "waking_vm").then(waking_view)}
                             }.into_view(),
                             p => view! {
                                 <p class="launch-step" data-testid="launch-spinner">{step_label(p)}</p>
