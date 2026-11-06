@@ -15,6 +15,13 @@ from home_player.providers import Provider
 
 logger = logging.getLogger(__name__)
 
+# Art is asked for at the size the TV shows it, not as stored: originals run to
+# 4K backdrops and 2000x3000 posters, and on an iGPU box every decoded image is
+# held in system RAM. The TV draws at 1920x1080; the backdrop fills it.
+BACKDROP_WIDTH = 1920
+POSTER_WIDTH = 600
+LOGO_WIDTH = 800
+
 # Bitrate ceiling sent in PlaybackInfo. LAN-sized: high enough that no local
 # source ever gets quality-capped, low enough to be a sane remote default.
 _MAX_STREAMING_BITRATE = 120_000_000
@@ -649,22 +656,22 @@ class JellyfinProvider(Provider):
         # fall back to that rather than to a still frame.
         image_url = None
         if raw.get("BackdropImageTags"):
-            image_url = f"/proxy/jellyfin/Items/{item_id}/Images/Backdrop"
+            image_url = f"/proxy/jellyfin/Items/{item_id}/Images/Backdrop?maxWidth={BACKDROP_WIDTH}"
         elif raw.get("ParentBackdropImageTags") and raw.get("ParentBackdropItemId"):
             parent = raw["ParentBackdropItemId"]
-            image_url = f"/proxy/jellyfin/Items/{parent}/Images/Backdrop"
+            image_url = f"/proxy/jellyfin/Items/{parent}/Images/Backdrop?maxWidth={BACKDROP_WIDTH}"
 
         poster_url = None
         if raw.get("ImageTags", {}).get("Primary"):
-            poster_url = f"/proxy/jellyfin/Items/{item_id}/Images/Primary"
+            poster_url = f"/proxy/jellyfin/Items/{item_id}/Images/Primary?maxWidth={POSTER_WIDTH}"
 
         # Same reasoning for the logo: an episode has none, the series does,
         # and the hero renders a logo in place of a title when it has one.
         logo_url = None
         if raw.get("ImageTags", {}).get("Logo"):
-            logo_url = f"/proxy/jellyfin/Items/{item_id}/Images/Logo"
+            logo_url = f"/proxy/jellyfin/Items/{item_id}/Images/Logo?maxWidth={LOGO_WIDTH}"
         elif raw.get("ParentLogoImageTags") and raw.get("ParentLogoItemId"):
-            logo_url = f"/proxy/jellyfin/Items/{raw['ParentLogoItemId']}/Images/Logo"
+            logo_url = f"/proxy/jellyfin/Items/{raw['ParentLogoItemId']}/Images/Logo?maxWidth={LOGO_WIDTH}"
 
         metadata = {}
         if runtime_min:

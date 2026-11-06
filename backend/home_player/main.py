@@ -10,6 +10,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import urlencode
 
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
@@ -209,6 +210,15 @@ def _upstream_auth(provider_config: dict) -> dict[str, str]:
         "Authorization": f'MediaBrowser Token="{api_token}"',
         "X-Api-Key": api_token,  # Sonarr/Radarr
     }
+
+
+# The only query a proxied image request may carry upstream: Jellyfin's image
+# sizing, as plain numbers. Anything else (a credential above all) is dropped.
+IMAGE_SIZING_PARAMS = ("maxWidth", "maxHeight", "fillWidth", "fillHeight", "width", "height", "quality")
+
+
+def _image_sizing(params) -> str:
+    return urlencode([(k, params[k]) for k in IMAGE_SIZING_PARAMS if params.get(k, "").isdigit()])
 
 
 def create_app(
@@ -1039,7 +1049,7 @@ def create_app(
         )
 
     @app.get("/proxy/{provider_id}/{path:path}")
-    async def proxy_image(provider_id: str, path: str):
+    async def proxy_image(provider_id: str, path: str, request: Request):
         # SSRF protection: reject path traversal
         if ".." in path.split("/"):
             raise HTTPException(status_code=400, detail="Invalid path")
@@ -1060,6 +1070,9 @@ def create_app(
             )
 
         target = f"{base_url}/{path}"
+        sizing = _image_sizing(request.query_params)
+        if sizing:
+            target = f"{target}?{sizing}"
         headers = _upstream_auth(provider_config)
 
         # Stream the response to enforce size limit without buffering entire body

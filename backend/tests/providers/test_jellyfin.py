@@ -737,7 +737,7 @@ class TestEpisodeArtFallsBackToTheSeries:
             "ParentBackdropItemId": "series1",
             "ImageTags": {"Primary": "p"},
         })
-        assert item.image_url == "/proxy/jellyfin/Items/series1/Images/Backdrop"
+        assert item.image_url == "/proxy/jellyfin/Items/series1/Images/Backdrop?maxWidth=1920"
 
     async def test_episode_uses_the_series_logo(self, mapper):
         item = mapper({
@@ -745,7 +745,7 @@ class TestEpisodeArtFallsBackToTheSeries:
             "ParentLogoImageTags": ["tag"], "ParentLogoItemId": "series1",
             "ImageTags": {},
         })
-        assert item.logo_url == "/proxy/jellyfin/Items/series1/Images/Logo"
+        assert item.logo_url == "/proxy/jellyfin/Items/series1/Images/Logo?maxWidth=800"
 
     async def test_an_items_own_backdrop_still_wins(self, mapper):
         item = mapper({
@@ -754,7 +754,13 @@ class TestEpisodeArtFallsBackToTheSeries:
             "ParentBackdropImageTags": ["other"], "ParentBackdropItemId": "nope",
             "ImageTags": {},
         })
-        assert item.image_url == "/proxy/jellyfin/Items/m1/Images/Backdrop"
+        assert item.image_url == "/proxy/jellyfin/Items/m1/Images/Backdrop?maxWidth=1920"
+
+    async def test_poster_is_screen_sized(self, mapper):
+        # Originals run to 2000x3000 for a card a few hundred pixels wide; on
+        # an 8 GB iGPU box the decoded originals starved the whole system.
+        item = mapper({"Id": "m1", "Name": "Dune", "Type": "Movie", "ImageTags": {"Primary": "p"}})
+        assert item.poster_url == "/proxy/jellyfin/Items/m1/Images/Primary?maxWidth=600"
 
     async def test_no_art_anywhere_leaves_it_none(self, mapper):
         item = mapper({"Id": "x", "Name": "N", "Type": "Movie", "ImageTags": {}})
