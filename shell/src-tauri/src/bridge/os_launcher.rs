@@ -82,11 +82,20 @@ pub struct SystemLauncher;
 impl OsLauncher for SystemLauncher {
     fn exec(&self, value: &str) -> Result<(), BridgeError> {
         let (prog, args) = parse_exec_value(value)?;
-        Command::new(&prog)
-            .args(&args)
+        let mut command = Command::new(&prog);
+        command.args(&args);
+        // The Android launcher answers once the app has drawn; listen for it.
+        let android = crate::android::is_launcher(&prog);
+        if android {
+            command.stdout(Stdio::piped());
+        }
+        let child = command
             .spawn()
             .map_err(|e| BridgeError::Failed(format!("exec {prog}: {e}")))?;
         crate::android::note_launch(&prog);
+        if android {
+            crate::android::watch(child);
+        }
         Ok(())
     }
 

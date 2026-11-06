@@ -35,6 +35,15 @@
     goHome: function () {
       return getInvoke()("bridge_go_home");
     },
+    // true: keep the homescreen in front while an app or stream opens;
+    // false: stop holding without showing it (the way back).
+    holdFront: function (hold) {
+      return getInvoke()("bridge_hold_front", { hold: hold });
+    },
+    // Bring what opened behind the homescreen to the front.
+    reveal: function () {
+      return getInvoke()("bridge_reveal");
+    },
     // action: "suspend" | "reboot" | "poweroff"
     power: function (action) {
       return getInvoke()("bridge_power", { action: action });

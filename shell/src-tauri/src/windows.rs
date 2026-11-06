@@ -93,6 +93,8 @@ pub fn hide_overlay(app: &AppHandle) {
 /// send it home.
 pub fn go_home(app: &AppHandle) {
     hide_overlay(app);
+    // Nothing that was opening may stay held out of sight.
+    let _ = crate::hold::invoke_logged(crate::hold::RELEASE);
     crate::android::leave();
     if let Some(w) = main_window(app) {
         let _ = w.unminimize();

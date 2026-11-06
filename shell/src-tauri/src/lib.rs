@@ -2,6 +2,7 @@ mod android;
 pub mod backend_http;
 pub mod bridge;
 pub mod commands;
+pub mod hold;
 pub mod input;
 pub mod ipid;
 pub mod ipid_real;
@@ -121,6 +122,8 @@ pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>) {
             commands::bridge_hide_overlay,
             commands::bridge_go_home,
             commands::bridge_power,
+            commands::bridge_hold_front,
+            commands::bridge_reveal,
         ])
         .setup(move |app| {
             use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
@@ -168,6 +171,14 @@ pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>) {
                     if matches!(event, StreamEvent::Ended { .. }) {
                         let _ = window.set_focus();
                     }
+                }
+            });
+
+            let app_handle = handle.clone();
+            android::set_listener(move |event| {
+                use home_player_shell_core::bridge::app_ready::app_js_call;
+                if let Some(window) = app_handle.get_webview_window("main") {
+                    let _ = window.eval(&app_js_call(&event));
                 }
             });
 

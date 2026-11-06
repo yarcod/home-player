@@ -64,9 +64,7 @@ pub async fn launch(action: &Action) -> Result<(), String> {
 
 /// Whether this host can step aside for the desktop. A browser tab can't.
 pub fn can_show_desktop() -> bool {
-    bridge_obj()
-        .and_then(|obj| js_sys::Reflect::get(&obj, &"showDesktop".into()).ok())
-        .is_some_and(|f| f.is_function())
+    has_fn("showDesktop")
 }
 
 /// Step aside for the desktop.
@@ -92,6 +90,34 @@ pub async fn hide_overlay() -> Result<(), String> {
 /// Bring the homescreen forward from wherever, and send it home.
 pub async fn go_home() -> Result<(), String> {
     call_async("goHome", &js_sys::Array::new()).await
+}
+
+/// Keep the homescreen in front while an app or stream opens behind it, so the
+/// transition plays out over it (`true`), or stop holding without showing what
+/// opened (`false`, the way back). Nothing happens on a host without a shell.
+pub async fn hold_front(hold: bool) {
+    if !has_fn("holdFront") {
+        return;
+    }
+    if let Err(e) = call_async("holdFront", &js_sys::Array::of1(&JsValue::from_bool(hold))).await {
+        web_sys::console::warn_1(&format!("home-player: holdFront failed: {e}").into());
+    }
+}
+
+/// Bring what opened behind the homescreen to the front.
+pub async fn reveal() {
+    if !has_fn("reveal") {
+        return;
+    }
+    if let Err(e) = call_async("reveal", &js_sys::Array::new()).await {
+        web_sys::console::warn_1(&format!("home-player: reveal failed: {e}").into());
+    }
+}
+
+fn has_fn(name: &str) -> bool {
+    bridge_obj()
+        .and_then(|obj| js_sys::Reflect::get(&obj, &name.into()).ok())
+        .is_some_and(|f| f.is_function())
 }
 
 /// "suspend", "reboot" or "poweroff" the box.

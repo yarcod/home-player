@@ -23,3 +23,63 @@ async fn stub_launch_rejects() {
     let action = Action { action_type: ActionType::Exec, value: "firefox".into() };
     assert!(launch(&action).await.is_err());
 }
+
+#[wasm_bindgen_test]
+fn app_event_parsed() {
+    use home_player_web::app_events::{parse_app_event, register_app_events, AppEvent};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let ready = js_sys::JSON::parse(r#"{"event":"ready"}"#).unwrap();
+    assert_eq!(parse_app_event(&ready), Some(AppEvent::Ready));
+    let failed = js_sys::JSON::parse(r#"{"event":"failed","reason":"boot-timeout"}"#).unwrap();
+    assert_eq!(parse_app_event(&failed), Some(AppEvent::Failed("boot-timeout".into())));
+    let bare = js_sys::JSON::parse(r#"{"event":"failed"}"#).unwrap();
+    assert_eq!(parse_app_event(&bare), Some(AppEvent::Failed(String::new())));
+    let other = js_sys::JSON::parse(r#"{"event":"started"}"#).unwrap();
+    assert_eq!(parse_app_event(&other), None);
+
+    // The shell calls the global it installs.
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let sink = seen.clone();
+    register_app_events(move |ev| sink.borrow_mut().push(ev));
+    let win = web_sys::window().unwrap();
+    let f: js_sys::Function = js_sys::Reflect::get(&win, &"__HOMEPLAYER_APP__".into())
+        .unwrap()
+        .into();
+    f.call1(&wasm_bindgen::JsValue::NULL, &ready).unwrap();
+    f.call1(&wasm_bindgen::JsValue::NULL, &failed).unwrap();
+    assert_eq!(
+        *seen.borrow(),
+        vec![AppEvent::Ready, AppEvent::Failed("boot-timeout".into())]
+    );
+}
+
+#[wasm_bindgen_test]
+async fn hold_and_reveal_reach_the_bridge_and_are_harmless_without_one() {
+    use home_player_web::bridge::{hold_front, reveal};
+    let win = web_sys::window().unwrap();
+    // A browser tab has neither; nothing happens and nothing throws.
+    let _ = js_sys::Reflect::delete_property(&win, &"__HOMEPLAYER_BRIDGE__".into());
+    install_browser_stub_if_absent();
+    hold_front(true).await;
+    reveal().await;
+
+    let calls = js_sys::Array::new();
+    js_sys::Reflect::set(&win, &"__hpCalls".into(), &calls).unwrap();
+    let shell = js_sys::Function::new_no_args(
+        "return {
+            holdFront: function (hold) { window.__hpCalls.push('hold:' + hold); return Promise.resolve(); },
+            reveal: function () { window.__hpCalls.push('reveal'); return Promise.resolve(); },
+        };",
+    )
+    .call0(&wasm_bindgen::JsValue::NULL)
+    .unwrap();
+    js_sys::Reflect::set(&win, &"__HOMEPLAYER_BRIDGE__".into(), &shell).unwrap();
+    hold_front(true).await;
+    hold_front(false).await;
+    reveal().await;
+    let got: Vec<String> = calls.iter().filter_map(|v| v.as_string()).collect();
+    assert_eq!(got, vec!["hold:true", "hold:false", "reveal"]);
+    let _ = js_sys::Reflect::delete_property(&win, &"__HOMEPLAYER_BRIDGE__".into());
+}

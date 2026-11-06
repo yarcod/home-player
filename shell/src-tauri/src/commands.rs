@@ -28,6 +28,20 @@ pub fn bridge_launch(
     state.bridge.launch(action).map_err(|e| e.to_string())
 }
 
+/// Keep the homescreen in front while an app or stream opens behind it
+/// (`hold`), or stop holding without showing it, as on the way back.
+#[tauri::command(async)]
+pub fn bridge_hold_front(hold: bool) -> Result<(), String> {
+    crate::hold::invoke_logged(if hold { crate::hold::HOLD } else { crate::hold::RELEASE })
+}
+
+/// Bring what opened behind the homescreen to the front, focused. The
+/// homescreen stays where it is, underneath.
+#[tauri::command(async)]
+pub fn bridge_reveal() -> Result<(), String> {
+    crate::hold::invoke_logged(crate::hold::REVEAL)
+}
+
 /// Close the overlay, back to whatever was in front of it.
 #[tauri::command]
 pub fn bridge_hide_overlay(app: tauri::AppHandle) {
