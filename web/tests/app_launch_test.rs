@@ -91,7 +91,7 @@ async fn app_launch_failed_shows_error() {
     // No icon: the title's tile goes to the middle instead.
     assert!(find(&container, ".app-icon .card-art-tile").is_some());
 
-    launcher.app_event(AppEvent::Failed("draw-timeout".into()));
+    launcher.app_event(AppEvent::Failed("draw-timeout".into()), None);
     assert!(matches!(launcher.phase.get_untracked(), Phase::Failed(_)));
     TimeoutFuture::new(20).await;
     // A window that turns up now must stay out of sight.
@@ -125,7 +125,7 @@ async fn an_app_floods_from_its_card_and_is_revealed_once_drawn() {
     .unwrap();
 
     // An app event with no app launch waiting means nothing.
-    launcher.app_event(AppEvent::Ready);
+    launcher.app_event(AppEvent::Ready, None);
     assert_eq!(launcher.phase.get_untracked(), Phase::Idle);
 
     launcher.play_app(&svt_play(), Some(CARD), Some(icon.clone()));
@@ -134,7 +134,7 @@ async fn an_app_floods_from_its_card_and_is_revealed_once_drawn() {
     assert_eq!(flood.style().get_property_value("background-color").unwrap(), "rgb(29, 77, 51)");
     assert_eq!(find(&container, ".app-icon img").unwrap().get_attribute("src").as_deref(), Some(icon.as_str()));
     // Drawn before the flood is over: in once it is, with no rush.
-    launcher.app_event(AppEvent::Ready);
+    launcher.app_event(AppEvent::Ready, None);
     assert_eq!(launcher.phase.get_untracked(), Phase::Lifting);
     TimeoutFuture::new(700).await;
     assert_eq!(launcher.phase.get_untracked(), Phase::Content);
@@ -157,7 +157,7 @@ async fn an_app_floods_from_its_card_and_is_revealed_once_drawn() {
     assert!(find(&container, ".app-spinner").is_some());
     launcher.send(Event::Back);
     assert_eq!(launcher.phase.get_untracked(), Phase::Idle);
-    launcher.app_event(AppEvent::Ready);
+    launcher.app_event(AppEvent::Ready, None);
     TimeoutFuture::new(400).await;
     assert_eq!(launcher.phase.get_untracked(), Phase::Idle);
     assert_eq!(
@@ -209,6 +209,33 @@ async fn a_flood_cut_short_still_goes_on_to_wait() {
     let flood = find(&container, ".app-flood").unwrap();
     let clip = flood.style().get_property_value("clip-path").unwrap();
     assert!(clip.starts_with("inset(0px"), "{clip}");
+
+    launcher.send(Event::Back);
+    TimeoutFuture::new(400).await;
+    calls();
+    js_sys::eval("delete window.__HOMEPLAYER_BRIDGE__").unwrap();
+    container.remove();
+}
+
+/// A, Back, then B while A's launcher is still answering: A's answer, named
+/// for A, is not B's, so B neither shows unready nor fails for it.
+#[wasm_bindgen_test]
+async fn an_answer_for_an_app_backed_out_of_is_not_the_next_one_s() {
+    install_bridge();
+    let (launcher, container) = mount_stage();
+    let other = "android-launch com.netflix.mediaclient";
+    let svt = "android-launch se.svt.android.svtplay";
+
+    launcher.play_app(&svt_play(), Some(CARD), None);
+    TimeoutFuture::new(900).await;
+    assert_eq!(launcher.phase.get_untracked(), Phase::Holding);
+    launcher.app_event(AppEvent::Ready, Some(other));
+    assert_eq!(launcher.phase.get_untracked(), Phase::Holding);
+    launcher.app_event(AppEvent::Failed("boot-timeout".into()), Some(other));
+    assert_eq!(launcher.phase.get_untracked(), Phase::Holding);
+    // Its own answer counts.
+    launcher.app_event(AppEvent::Ready, Some(svt));
+    assert_ne!(launcher.phase.get_untracked(), Phase::Holding);
 
     launcher.send(Event::Back);
     TimeoutFuture::new(400).await;

@@ -1031,7 +1031,7 @@ pub fn App() -> impl IntoView {
         });
     }
     // An Android app is revealed once it has drawn, or says it couldn't open.
-    app_events::register_app_events(move |event| launcher.app_event(event));
+    app_events::register_app_events(move |event, launch| launcher.app_event(event, launch.as_deref()));
     // An app that closes itself hands the kiosk the screen back without a word;
     // its colour, left under it, must not be what's waiting.
     {

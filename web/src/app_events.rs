@@ -21,12 +21,18 @@ pub fn parse_app_event(evt: &JsValue) -> Option<AppEvent> {
     }
 }
 
-/// Install window.__HOMEPLAYER_APP__, which the shell calls.
-pub fn register_app_events(on_event: impl Fn(AppEvent) + 'static) {
+/// The launch an event answers: the `exec` value the app was started with.
+pub fn parse_app_launch(evt: &JsValue) -> Option<String> {
+    js_sys::Reflect::get(evt, &JsValue::from_str("launch")).ok()?.as_string()
+}
+
+/// Install window.__HOMEPLAYER_APP__, which the shell calls, handing on each
+/// event with the launch it answers, if it says.
+pub fn register_app_events(on_event: impl Fn(AppEvent, Option<String>) + 'static) {
     let Some(win) = web_sys::window() else { return };
     let cb = Closure::<dyn Fn(JsValue)>::new(move |evt: JsValue| {
         if let Some(event) = parse_app_event(&evt) {
-            on_event(event);
+            on_event(event, parse_app_launch(&evt));
         }
     });
     let _ = js_sys::Reflect::set(&win, &"__HOMEPLAYER_APP__".into(), cb.as_ref());

@@ -26,7 +26,7 @@ async fn stub_launch_rejects() {
 
 #[wasm_bindgen_test]
 fn app_event_parsed() {
-    use home_player_web::app_events::{parse_app_event, register_app_events, AppEvent};
+    use home_player_web::app_events::{parse_app_event, parse_app_launch, register_app_events, AppEvent};
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -38,20 +38,27 @@ fn app_event_parsed() {
     assert_eq!(parse_app_event(&bare), Some(AppEvent::Failed(String::new())));
     let other = js_sys::JSON::parse(r#"{"event":"started"}"#).unwrap();
     assert_eq!(parse_app_event(&other), None);
+    // It names the launch it answers, if the shell says.
+    let named = js_sys::JSON::parse(r#"{"event":"ready","launch":"android-launch se.svt.android.svtplay"}"#).unwrap();
+    assert_eq!(parse_app_launch(&named).as_deref(), Some("android-launch se.svt.android.svtplay"));
+    assert_eq!(parse_app_launch(&ready), None);
 
     // The shell calls the global it installs.
     let seen = Rc::new(RefCell::new(Vec::new()));
     let sink = seen.clone();
-    register_app_events(move |ev| sink.borrow_mut().push(ev));
+    register_app_events(move |ev, launch| sink.borrow_mut().push((ev, launch)));
     let win = web_sys::window().unwrap();
     let f: js_sys::Function = js_sys::Reflect::get(&win, &"__HOMEPLAYER_APP__".into())
         .unwrap()
         .into();
-    f.call1(&wasm_bindgen::JsValue::NULL, &ready).unwrap();
+    f.call1(&wasm_bindgen::JsValue::NULL, &named).unwrap();
     f.call1(&wasm_bindgen::JsValue::NULL, &failed).unwrap();
     assert_eq!(
         *seen.borrow(),
-        vec![AppEvent::Ready, AppEvent::Failed("boot-timeout".into())]
+        vec![
+            (AppEvent::Ready, Some("android-launch se.svt.android.svtplay".to_string())),
+            (AppEvent::Failed("boot-timeout".into()), None),
+        ]
     );
 }
 

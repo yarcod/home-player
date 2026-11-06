@@ -260,10 +260,16 @@ impl Launcher {
         self.send(Event::Pressed(Kind::App));
     }
 
-    /// What the shell says about the Android app it started. It names no launch,
-    /// so it only counts while an app's launch is waiting for it.
-    pub fn app_event(&self, event: AppEvent) {
+    /// What the shell says about the Android app it started, and which launch
+    /// (`exec` value) it answers. It only counts while an app's launch is
+    /// waiting for it.
+    pub fn app_event(&self, event: AppEvent, launch: Option<&str>) {
         if self.kind() != Kind::App || !matches!(self.phase.get_untracked(), Phase::Lifting | Phase::Holding) {
+            return;
+        }
+        // An answer for an app backed out of, arriving while the next waits.
+        let waiting = self.app_flight.with_value(|f| f.as_ref().map(|f| f.item.action.value.clone()));
+        if launch.is_some_and(|l| waiting.as_deref() != Some(l)) {
             return;
         }
         match event {
