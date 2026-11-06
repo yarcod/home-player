@@ -208,6 +208,31 @@ pub fn kept_session(item_id: &str) -> LaunchSession {
     }
 }
 
+/// What Play on a game does with the launch already there for it (`mine`, if
+/// it is this game's), `active` if it is the one messages are taken for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PagePlay {
+    /// The PC is ready for it: stream now.
+    Dispatch,
+    /// It is getting ready: stream when it is.
+    Wait,
+    /// Claim it (again), and stream once that is ready.
+    Start,
+}
+
+pub fn page_play(mine: Option<&LaunchSession>, active: bool) -> PagePlay {
+    // A claim kept after Back (see `kept_session`) is counting down to being
+    // let go: streaming on it would lose the GPU mid-game. Claiming again
+    // stops the countdown, and is instant as the PC is up.
+    let kept = |s: &LaunchSession| s.release_at.is_some() || (s.phase == "ready" && s.action.is_none());
+    match mine {
+        Some(s) if kept(s) => PagePlay::Start,
+        Some(s) if active && s.phase == "ready" && s.action.is_some() => PagePlay::Dispatch,
+        Some(s) if active && s.phase != "failed" => PagePlay::Wait,
+        _ => PagePlay::Start,
+    }
+}
+
 /// What Back on a game's page does with its launch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageBack {

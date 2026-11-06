@@ -204,3 +204,32 @@ fn a_launch_backed_out_of_after_dispatch_still_shows_the_pill() {
     assert_eq!(classify_launch_msg(Some("gamesync:7"), &later, false), LaunchMsgAction::Show);
     assert!(pill_shown(Some(&later), now, None));
 }
+
+/// Play on a game, from its page, the hero or a card's menu, given the launch
+/// already there for it. A claim kept after Back is about to be let go: Play
+/// on it must claim again (which stops the countdown), not stream on it.
+#[wasm_bindgen_test]
+fn play_on_a_kept_claim_claims_again() {
+    use home_player_web::launch_flow::{kept_session, page_play, PagePlay};
+    let now = js_sys::Date::now() / 1000.0;
+    let ready = |release_at: Option<f64>| {
+        let mut s = waking(release_at);
+        s.phase = "ready".into();
+        s.action = Some(serde_json::from_str(r#"{"type":"moonlight","value":"gaming\tSteam"}"#).unwrap());
+        s
+    };
+    // The leave's answer: ready, with its action, and when it lets go.
+    assert_eq!(page_play(Some(&ready(Some(now + 600.0))), true), PagePlay::Start);
+    // Kept, before that answer is in.
+    assert_eq!(page_play(Some(&kept_session("gamesync:7")), true), PagePlay::Start);
+    // The page's own claim, ready: in at once.
+    assert_eq!(page_play(Some(&ready(None)), true), PagePlay::Dispatch);
+    // Still getting ready: in when it is.
+    assert_eq!(page_play(Some(&waking(None)), true), PagePlay::Wait);
+    // Failed, someone else's, or none: start afresh.
+    let mut failed = waking(None);
+    failed.phase = "failed".into();
+    assert_eq!(page_play(Some(&failed), true), PagePlay::Start);
+    assert_eq!(page_play(Some(&ready(None)), false), PagePlay::Start);
+    assert_eq!(page_play(None, false), PagePlay::Start);
+}

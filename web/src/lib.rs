@@ -50,7 +50,7 @@ use crate::motion::Rect;
 use crate::transition::{Event, Phase};
 use crate::launch_flow::{
     classify_launch_msg, clear_waking, is_connecting, launch_input_action, launch_target, note_waking, page_back,
-    set_launch_target, LaunchInputAction, LaunchMsgAction, LaunchTarget, PageBack,
+    set_launch_target, LaunchInputAction, LaunchMsgAction, LaunchTarget, PageBack, PagePlay,
 };
 use crate::model::{Action, ActionType, InstallJob, InstallJobMsg, Item, ItemType, LaunchSession, Row};
 use crate::nav::{move_focus, Direction, Focus, Grid};
@@ -450,15 +450,15 @@ fn play_game_page(
 ) {
     let mine = launch.get_untracked().filter(|s| s.item_id == item.id);
     let active = active_launch.borrow().as_deref() == Some(item.id.as_str());
-    match mine {
-        Some(s) if active && s.phase == "ready" && s.action.is_some() => {
+    match launch_flow::page_play(mine.as_ref(), active) {
+        PagePlay::Dispatch => {
             ui.play_pressed.set(true);
-            if let Some(action) = s.action {
+            if let Some(action) = mine.and_then(|s| s.action) {
                 begin_stream(action, launch, ui, details, &active_launch, launcher);
             }
         }
-        Some(s) if active && s.phase != "failed" => ui.play_pressed.set(true),
-        _ => {
+        PagePlay::Wait => ui.play_pressed.set(true),
+        PagePlay::Start => {
             start_launch(base, target_for(base, item), None, false, false, launch, ui, active_launch);
             ui.play_pressed.set(true);
         }
