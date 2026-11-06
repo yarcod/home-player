@@ -27,7 +27,7 @@ pub mod transition;
 use crate::components::browse;
 use crate::components::browse::BrowseScreen;
 use crate::components::context_menu::{ContextMenu, CONTEXT_SCOPE};
-use crate::components::details_page::{self, DetailsPage, PlayFrom, DETAILS_SCOPE};
+use crate::components::details_page::{self, DetailsPage, Opening, Picture, PlayFrom, DETAILS_SCOPE};
 use crate::components::home_assistant::{HomeAssistantScreen, HA_COLUMNS, HA_SCOPE};
 use crate::components::settings::SettingsScreen;
 use crate::components::update_notice::UpdateNotice;
@@ -41,7 +41,7 @@ use crate::components::series::{SeriesScreen, EPISODES_SCOPE, SEASONS_SCOPE};
 use crate::config::{backend_base_url, resolve_image_url};
 use crate::dispatch::{dispatch, DispatchOutcome};
 use crate::hero::{pointer_edge, select_slides, step_slide, HOLD_AFTER_INPUT_MS};
-use crate::launcher::{LaunchStage, Launcher};
+use crate::launcher::{LaunchStage, Launcher, Source};
 use crate::motion::Rect;
 use crate::transition::{Event, Phase};
 use crate::launch_flow::{
@@ -137,51 +137,89 @@ pub fn select_route(item: &Item) -> SelectRoute {
     }
 }
 
-/// Rows can be rebuilt now: nothing is mid-launch.
-fn rows_at_rest(phase: &Phase) -> bool {
-    matches!(phase, Phase::Idle | Phase::Content)
+/// Rows must not be rebuilt now: a launch is mid-motion, or a film's page is
+/// open and its card, which its picture flies back to, must stay put.
+pub fn rows_held(phase: &Phase, page_open: bool) -> bool {
+    page_open || !matches!(phase, Phase::Idle | Phase::Content)
 }
 
-/// New rows arrived. At rest they're returned to apply; mid-launch they wait in
-/// `pending`, newest only, so nothing heavy runs under the motion.
-pub fn offer_rows(pending: &mut Option<Vec<Row>>, phase: &Phase, rows: Vec<Row>) -> Option<Vec<Row>> {
-    if rows_at_rest(phase) {
-        *pending = None;
-        Some(rows)
-    } else {
+/// New rows arrived. Unless `held` they're returned to apply; otherwise they
+/// wait in `pending`, newest only, so nothing heavy runs under the motion.
+pub fn offer_rows(pending: &mut Option<Vec<Row>>, held: bool, rows: Vec<Row>) -> Option<Vec<Row>> {
+    if held {
         *pending = Some(rows);
         None
-    }
-}
-
-/// The rows held back during a launch, once it's over.
-pub fn release_rows(pending: &mut Option<Vec<Row>>, phase: &Phase) -> Option<Vec<Row>> {
-    if rows_at_rest(phase) {
-        pending.take()
     } else {
-        None
+        *pending = None;
+        Some(rows)
     }
 }
 
-/// The card on home showing `item_id`, with its rect and the picture it shows.
-/// None if it isn't in the DOM or is off screen, as nothing should fly from there.
+/// The rows held back, once nothing holds them.
+pub fn release_rows(pending: &mut Option<Vec<Row>>, held: bool) -> Option<Vec<Row>> {
+    if held {
+        None
+    } else {
+        pending.take()
+    }
+}
+
+/// What shows `item_id` on screen, a card on home or an episode's still on its
+/// seasons screen, with its rect and the picture it shows. None if it isn't in
+/// the DOM or is off screen, as nothing should fly from there.
 fn card_on_screen(item_id: &str) -> Option<(web_sys::Element, Rect, Option<String>)> {
-    let selector = format!(".rows [data-item=\"{}\"]", item_id.replace('"', "\\\""));
-    let card = gloo_utils::document().query_selector(&selector).ok().flatten()?;
+    let id = item_id.replace('"', "\\\"");
+    let document = gloo_utils::document();
+    let card = document
+        .query_selector(&format!(".rows [data-item=\"{id}\"]"))
+        .ok()
+        .flatten()
+        .or_else(|| {
+            document
+                .query_selector(&format!(".series-episodes [data-nav=\"{id}\"] .episode-still"))
+                .ok()
+                .flatten()
+        })?;
     let rect = motion::rect_of(&card);
     let (width, height) = motion::viewport();
     let visible = rect.width > 0.0 && rect.left < width && rect.left + rect.width > 0.0
         && rect.top < height && rect.top + rect.height > 0.0;
-    let picture = card.query_selector("img.card-art").ok().flatten().and_then(|img| img.get_attribute("src"));
+    let picture = card.query_selector("img").ok().flatten().and_then(|img| img.get_attribute("src"));
     visible.then_some((card, rect, picture))
+}
+
+/// The page's picture when opened from a card: the card's own, in its shape.
+pub fn card_picture(src: Option<String>, rect: Rect) -> Option<Picture> {
+    src.map(|src| Picture { src, landscape: rect.width > rect.height })
+}
+
+/// Where a film's picture is on screen to launch it without its page: its card,
+/// or nowhere (then it appears in the middle).
+fn card_source(item: &Item, base: &str) -> Source {
+    match card_on_screen(&item.id) {
+        Some((card, rect, picture)) => Source {
+            picture,
+            rect: Some(rect),
+            hide: card.dyn_into::<web_sys::HtmlElement>().ok(),
+            ..Default::default()
+        },
+        None => {
+            let picture = details_page::default_picture(item, base);
+            Source {
+                landscape: picture.as_ref().map(|p| p.landscape).unwrap_or(false),
+                picture: picture.map(|p| p.src),
+                ..Default::default()
+            }
+        }
+    }
 }
 
 /// The hero's picture as it's drawn now (drift included) and its source, for Play
 /// to go straight into it.
-fn hero_art_on_screen() -> Option<(Rect, Option<String>)> {
+fn hero_art_on_screen() -> Option<(Rect, Option<String>, web_sys::HtmlElement)> {
     let list = gloo_utils::document().query_selector_all(".wall img.in").ok()?;
-    let img = list.item(list.length().checked_sub(1)?)?.dyn_into::<web_sys::Element>().ok()?;
-    Some((motion::rect_of(&img), img.get_attribute("src")))
+    let img = list.item(list.length().checked_sub(1)?)?.dyn_into::<web_sys::HtmlElement>().ok()?;
+    Some((motion::rect_of(&img), img.get_attribute("src"), img))
 }
 
 /// A stream that hasn't started by now isn't going to. Generous, as Moonlight has
@@ -322,9 +360,12 @@ fn start_stream(action: Action, launch: RwSignal<Option<LaunchSession>>) {
 
 /// Open a film's or episode's page, its poster setting off from its card if
 /// that's on screen.
-fn open_details_page(item: Item, details: RwSignal<Option<(Item, Option<Rect>)>>) {
-    let from = card_on_screen(&item.id).map(|(_, rect, _)| rect);
-    details.set(Some((item, from)));
+fn open_details_page(item: Item, details: RwSignal<Option<Opening>>) {
+    let (from, picture) = match card_on_screen(&item.id) {
+        Some((_, rect, src)) => (Some(rect), card_picture(src, rect)),
+        None => (None, None),
+    };
+    details.set(Some(Opening { item, from, picture }));
 }
 
 /// Activate an item: the one path both the `Select` key and a card click take, so
@@ -340,7 +381,7 @@ fn activate_item(
     requests_media: RwSignal<Option<String>>,
     library_kind: RwSignal<Option<String>>,
     series: RwSignal<Option<String>>,
-    details: RwSignal<Option<(Item, Option<Rect>)>>,
+    details: RwSignal<Option<Opening>>,
 ) {
     // Handled here rather than in the Select branch so a mouse click on the
     // card does the same thing as the remote.
@@ -481,7 +522,7 @@ pub fn App() -> impl IntoView {
     let playing = create_rw_signal(None::<String>);
     let overlay = create_rw_signal(None::<crate::model::Item>);
     // A film's or episode's page, and the card rect its poster came from.
-    let details = create_rw_signal(None::<(Item, Option<Rect>)>);
+    let details = create_rw_signal(None::<Opening>);
     let launcher = Launcher::new(playing, details);
     // The season an episode's page asked the seasons screen to open on.
     let series_season = create_rw_signal(None::<i32>);
@@ -489,7 +530,7 @@ pub fn App() -> impl IntoView {
     {
         let hidden = store_value(None::<web_sys::HtmlElement>);
         create_effect(move |_| {
-            let id = details.with(|d| d.as_ref().filter(|(_, from)| from.is_some()).map(|(i, _)| i.id.clone()));
+            let id = details.with(|d| d.as_ref().filter(|o| o.from.is_some()).map(|o| o.item.id.clone()));
             if let Some(card) = hidden.get_value() {
                 let _ = card.style().remove_property("visibility");
             }
@@ -505,9 +546,9 @@ pub fn App() -> impl IntoView {
     // Rows that arrived mid-launch, applied once it's over.
     let pending_rows = store_value(None::<Vec<Row>>);
     create_effect(move |_| {
-        let phase = launcher.phase.get();
+        let held = rows_held(&launcher.phase.get(), details.with(|d| d.is_some()));
         let mut released = None;
-        pending_rows.update_value(|p| released = release_rows(p, &phase));
+        pending_rows.update_value(|p| released = release_rows(p, held));
         if let Some(r) = released {
             rows.set(r);
         }
@@ -613,9 +654,9 @@ pub fn App() -> impl IntoView {
         let caps = caps.clone();
         let active_launch = active_launch.clone();
         live::spawn_live_updates(base, caps, move |r| {
-            let phase = launcher.phase.get_untracked();
+            let held = rows_held(&launcher.phase.get_untracked(), details.with_untracked(|d| d.is_some()));
             let mut ready = None;
-            pending_rows.update_value(|p| ready = offer_rows(p, &phase, with_browse_entry(r)));
+            pending_rows.update_value(|p| ready = offer_rows(p, held, with_browse_entry(r)));
             if let Some(r) = ready {
                 rows.set(r);
             }
@@ -664,7 +705,7 @@ pub fn App() -> impl IntoView {
     // the page.
     // Back on a film's page: its poster goes back to its card, if that's still there.
     let close_details = move || {
-        let to = details.with_untracked(|d| d.as_ref().and_then(|(item, _)| card_on_screen(&item.id)).map(|(_, r, _)| r));
+        let to = details.with_untracked(|d| d.as_ref().and_then(|o| card_on_screen(&o.item.id)).map(|(_, r, _)| r));
         if !details_page::request_close(to) {
             details.set(None);
         }
@@ -890,15 +931,16 @@ pub fn App() -> impl IntoView {
 
     // The hero's Play on a film skips its page and goes straight into the hero's
     // own picture. False for anything else.
+    let base_for_hero = store_value(base.clone());
     let play_hero_film = move |item: &Item| -> bool {
         if !is_film(item) {
             return false;
         }
-        let (start, picture) = hero_art_on_screen().unwrap_or_else(|| {
-            let (w, h) = motion::viewport();
-            (Rect { left: 0.0, top: 0.0, width: w, height: h }, None)
-        });
-        launcher.play_film(item, PlayFrom::Resume, picture, start);
+        let source = match hero_art_on_screen() {
+            Some((rect, picture, img)) => Source { picture, rect: Some(rect), hide: Some(img), ..Default::default() },
+            None => card_source(item, &base_for_hero.get_value()),
+        };
+        launcher.play_film(item, PlayFrom::Resume, source);
         true
     };
 
@@ -964,6 +1006,10 @@ pub fn App() -> impl IntoView {
             }
             // A film's page owns the remote while it's up.
             if details.get_untracked().is_some() && playing.get_untracked().is_none() {
+                // On its way out it takes nothing but Home.
+                if details_page::is_closing() && !matches!(dir, Direction::Home) {
+                    return;
+                }
                 match dir {
                     Direction::Back => close_details(),
                     Direction::Home => go_home(),
@@ -1513,10 +1559,8 @@ pub fn App() -> impl IntoView {
                                 }
                                 // Play from the menu skips the page, like the hero's.
                                 if is_film(&it) {
-                                    if let Some((_, rect, picture)) = card_on_screen(&it.id) {
-                                        launcher.play_film(&it, PlayFrom::Resume, picture, rect);
-                                        return;
-                                    }
+                                    launcher.play_film(&it, PlayFrom::Resume, card_source(&it, &base));
+                                    return;
                                 }
                                 activate_item(it, playing, overlay, browsing, requests_media, library_kind, series, details);
                             })
@@ -1567,6 +1611,11 @@ pub fn App() -> impl IntoView {
                         initial_season=series_season.try_update(|s| s.take()).flatten()
                         playing=Signal::derive(move || playing.get().is_some())
                         on_play=Callback::new(move |item: Item| {
+                            // An episode opens its page, its still flying from its row.
+                            if is_film(&item) {
+                                open_details_page(item, details);
+                                return;
+                            }
                             let action = item.action.clone();
                             spawn_local(async move {
                                 match dispatch(&action).await {
@@ -1682,19 +1731,25 @@ pub fn App() -> impl IntoView {
             })}
             {
                 let base = base_for_details;
-                move || details.get().map(|(item, from)| {
+                move || details.get().map(|Opening { item, from, picture }| {
                     let for_play = item.clone();
-                    let poster = item.poster_url.as_ref().or(item.image_url.as_ref()).map(|u| resolve_image_url(&base, u));
+                    let picture = picture.or_else(|| details_page::default_picture(&item, &base));
+                    let shown = picture.clone();
                     view! {
-                        <DetailsPage item base=base.clone() from
+                        <DetailsPage item base=base.clone() from picture=shown
                             on_play=Callback::new(move |from: PlayFrom| {
-                                let start = details_page::poster_rect().unwrap_or_else(|| {
-                                    details_page::slot_rect(
-                                        for_play.item_type == ItemType::Episode,
-                                        motion::viewport().0,
-                                    )
+                                // The flyer takes the page's picture exactly as drawn.
+                                let (slot, pose) = details_page::picture_pose().unwrap_or_else(|| {
+                                    let landscape = picture.as_ref().map(|p| p.landscape).unwrap_or(false);
+                                    (details_page::slot_rect(landscape, motion::viewport().0), None)
                                 });
-                                launcher.play_film(&for_play, from, poster.clone(), start);
+                                let source = Source {
+                                    picture: picture.as_ref().map(|p| p.src.clone()),
+                                    rect: Some(slot),
+                                    pose,
+                                    ..Default::default()
+                                };
+                                launcher.play_film(&for_play, from, source);
                             })
                             on_close=Callback::new(move |_| details.set(None))
                             on_series=Callback::new(move |(id, season): (String, Option<i32>)| {
@@ -1711,8 +1766,9 @@ pub fn App() -> impl IntoView {
                 <PlayerView url base=backend_base_url() play_pause
                     held=Signal::derive(move || launcher.held.get())
                     on_ready=Callback::new(move |_| launcher.send(Event::Ready))
+                    on_error=Callback::new(move |why: String| launcher.player_failed(why))
                     from_start=launcher.from_start.get_untracked()
-                    on_close=Callback::new(move |_| playing.set(None)) />
+                    on_close=Callback::new(move |_| launcher.player_closed()) />
             })}
             <LaunchStage launcher />
             {

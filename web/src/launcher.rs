@@ -4,7 +4,7 @@
 //! The stage is a flyer (the picture being launched), a line beneath it while
 //! waiting, and a black that the rush ends on. Films for now.
 
-use crate::components::details_page::{self, PlayFrom};
+use crate::components::details_page::{self, Opening, PlayFrom};
 use crate::model::Item;
 use crate::motion::{self, Level, Rect};
 use crate::transition::{timeout_ms, Effect, Event, Kind, Phase, Transition};
@@ -51,13 +51,33 @@ pub struct Note {
     pub centre: f64,
 }
 
+/// Where a launch's picture is on screen when Play is pressed.
+#[derive(Clone, Default)]
+pub struct Source {
+    /// The picture, exactly as drawn there.
+    pub picture: Option<String>,
+    /// Its box. None when it isn't on screen: the picture then appears in the
+    /// middle rather than flying from anywhere.
+    pub rect: Option<Rect>,
+    /// The transform and clip it's drawn with inside `rect`, if any.
+    pub pose: Option<(String, String)>,
+    /// The picture's shape when there's no rect to take it from.
+    pub landscape: bool,
+    /// What to hide while the flyer carries its picture (the card it lifts off).
+    pub hide: Option<web_sys::HtmlElement>,
+}
+
 #[derive(Clone)]
 struct Film {
     url: String,
     from_start: bool,
     picture: Option<String>,
-    /// Where the flyer sets off from, and the box it's laid out in.
+    /// The box the flyer is laid out in, and the pose it starts in there.
     start: Rect,
+    pose: Option<(String, String)>,
+    /// Nowhere to fly from: fade in at the waiting spot.
+    appear: bool,
+    hide: Option<web_sys::HtmlElement>,
     wait: Rect,
 }
 
@@ -71,7 +91,7 @@ pub struct Launcher {
     /// The film loading out of sight under the transition.
     pub held: RwSignal<bool>,
     pub from_start: RwSignal<bool>,
-    details: RwSignal<Option<(Item, Option<Rect>)>>,
+    details: RwSignal<Option<Opening>>,
     pub note: RwSignal<Option<Note>>,
     film: StoredValue<Option<Film>>,
     /// Bumped per launch and on abandoning one, so a motion finishing late for
@@ -81,7 +101,7 @@ pub struct Launcher {
 }
 
 impl Launcher {
-    pub fn new(playing: RwSignal<Option<String>>, details: RwSignal<Option<(Item, Option<Rect>)>>) -> Self {
+    pub fn new(playing: RwSignal<Option<String>>, details: RwSignal<Option<Opening>>) -> Self {
         let transition = create_rw_signal(Transition::idle());
         let phase = create_memo(move |_| transition.with(|t| t.phase.clone()));
         let launcher = Self {
@@ -111,23 +131,45 @@ impl Launcher {
         !matches!(self.phase.get_untracked(), Phase::Idle | Phase::Content)
     }
 
-    /// Go into `item` (a film or episode with a stream), its `picture` flying from
-    /// `start`, where it is on screen now.
-    pub fn play_film(&self, item: &Item, from: PlayFrom, picture: Option<String>, start: Rect) {
+    /// Go into `item` (a film or episode with a stream), its picture flying from
+    /// where `source` says it is on screen now.
+    pub fn play_film(&self, item: &Item, from: PlayFrom, source: Source) {
         if self.phase.get_untracked() != Phase::Idle {
             return;
         }
         let (width, height) = motion::viewport();
-        let wait = motion::wait_spot(start.width / start.height.max(1.0), width, height);
+        let aspect = match source.rect {
+            Some(r) => r.width / r.height.max(1.0),
+            None if source.landscape => 16.0 / 9.0,
+            None => 2.0 / 3.0,
+        };
+        let wait = motion::wait_spot(aspect, width, height);
         self.film.set_value(Some(Film {
             url: item.action.value.clone(),
             from_start: from == PlayFrom::Start,
-            picture,
-            start,
+            picture: source.picture,
+            start: source.rect.unwrap_or(wait),
+            pose: source.pose,
+            appear: source.rect.is_none(),
+            hide: source.hide,
             wait,
         }));
         self.run.update_value(|r| *r = r.wrapping_add(1));
         self.send(Event::Pressed(Kind::Film));
+    }
+
+    /// The held player gave up: the launch fails now rather than at its timeout.
+    pub fn player_failed(&self, why: String) {
+        self.send(Event::Failed(why));
+    }
+
+    /// The player asked to close. Mid-launch that is abandoning it.
+    pub fn player_closed(&self) {
+        if self.active() {
+            self.send(Event::Back);
+        } else {
+            self.playing.set(None);
+        }
     }
 
     /// Step the transition and carry out its effects, in order.
@@ -186,6 +228,7 @@ impl Launcher {
                 for layer in home_layers() {
                     motion::cancel_all(&layer);
                 }
+                self.show_source();
                 hide_flyer();
                 if let Some(black) = stage_el(".launch-black") {
                     spawn_local(async move {
@@ -202,6 +245,7 @@ impl Launcher {
             }
             Effect::ReturnHome => {
                 self.run.update_value(|r| *r = r.wrapping_add(1));
+                let run = self.run.get_value();
                 // After a timeout nothing aborted the load.
                 if self.held.get_untracked() {
                     self.playing.set(None);
@@ -209,17 +253,53 @@ impl Launcher {
                 }
                 self.from_start.set(false);
                 self.note.set(None);
-                hide_flyer();
-                if let Some(black) = stage_el(".launch-black") {
-                    motion::cancel_all(&black);
-                }
+                // Read before the page goes: its cleanup puts home back at once.
+                let layers: Vec<_> = home_layers()
+                    .into_iter()
+                    .map(|l| {
+                        let seen = motion::computed(&l, "opacity").unwrap_or_else(|| "0".into());
+                        (l, seen)
+                    })
+                    .collect();
                 self.details.set(None);
-                for layer in home_layers() {
-                    let seen = motion::computed(&layer, "opacity").unwrap_or_else(|| "0".into());
+                self.show_source();
+                for (layer, seen) in layers {
                     motion::cancel_all(&layer);
                     spawn_local(async move {
                         if motion::animate(&layer, &[&[("opacity", &seen)], &[("opacity", "1")]], HOME_IN_MS, "ease").await {
                             motion::cancel_all(&layer);
+                        }
+                    });
+                }
+                // The flyer and any black fade with it rather than cutting.
+                for selector in [".launch-flyer", ".launch-black"] {
+                    let Some(el) = stage_el(selector) else { continue };
+                    let seen = motion::computed(&el, "opacity").unwrap_or_else(|| "0".into());
+                    let shown = selector == ".launch-black" || el.style().get_property_value("display").ok().as_deref() == Some("block");
+                    let base = if selector == ".launch-flyer" {
+                        motion::computed(&el, "transform").map(|t| (t, motion::computed(&el, "clip-path")))
+                    } else {
+                        None
+                    };
+                    motion::cancel_all(&el);
+                    if !shown {
+                        continue;
+                    }
+                    // Hold the flyer where it was, which cancelling just undid.
+                    if let Some((transform, clip)) = base {
+                        let _ = el.style().set_property("transform", &transform);
+                        if let Some(clip) = clip {
+                            let _ = el.style().set_property("clip-path", &clip);
+                        }
+                    }
+                    let flyer = selector == ".launch-flyer";
+                    spawn_local(async move {
+                        motion::animate(&el, &[&[("opacity", &seen)], &[("opacity", "0")]], HOME_IN_MS, "ease").await;
+                        if this.run.get_value() == run {
+                            motion::cancel_all(&el);
+                            if flyer {
+                                hide_flyer();
+                            }
                         }
                     });
                 }
@@ -245,8 +325,12 @@ impl Launcher {
             let _ = img.set_attribute("src", src);
         }
         let radius = RADIUS_REM * motion::viewport().0 / 192.0;
-        let full = motion::level() == Level::Full;
-        let rest = motion::pose(film.start, film.start, radius, 1.0);
+        // With nowhere to fly from, the picture fades in where it will wait.
+        let full = motion::level() == Level::Full && !film.appear;
+        let rest = film
+            .pose
+            .clone()
+            .unwrap_or_else(|| motion::pose(film.start, film.start, radius, 1.0));
         let wait = motion::pose(film.start, film.wait, radius, 1.0);
         let style = flyer.style();
         for (prop, value) in [
@@ -256,18 +340,24 @@ impl Launcher {
             ("height", format!("{}px", film.start.height)),
             ("transform", if full { rest.0.clone() } else { wait.0.clone() }),
             ("clip-path", if full { rest.1.clone() } else { wait.1.clone() }),
+            ("opacity", "1".to_string()),
             ("display", "block".to_string()),
         ] {
             let _ = style.set_property(prop, &value);
         }
         // The flyer now carries the picture; what it came from goes.
+        if let Some(source) = &film.hide {
+            let _ = source.style().set_property("visibility", "hidden");
+        }
         let from_page = self.details.with_untracked(|d| d.is_some());
         if from_page {
             details_page::fade_for_launch(PAGE_OUT_MS);
         } else {
             for layer in home_layers() {
+                let seen = motion::computed(&layer, "opacity").unwrap_or_else(|| "1".into());
+                motion::cancel_all(&layer);
                 spawn_local(async move {
-                    motion::animate(&layer, &[&[("opacity", "1")], &[("opacity", "0")]], motion::LIFT_MS, "ease").await;
+                    motion::animate(&layer, &[&[("opacity", &seen)], &[("opacity", "0")]], motion::LIFT_MS, "ease").await;
                 });
             }
         }
@@ -292,10 +382,13 @@ impl Launcher {
         self.send(Event::LiftDone);
     }
 
-    /// Into the picture: it grows past every edge and darkens as the black comes up.
+    /// Into the picture: it grows past every edge and a shade over it darkens it
+    /// as the black comes up. Transform and opacity only.
     async fn rush(self, run: u32) {
         let Some(film) = self.film.get_value() else { return };
-        let (Some(flyer), Some(black)) = (stage_el(".launch-flyer"), stage_el(".launch-black")) else {
+        let (Some(flyer), Some(shade), Some(black)) =
+            (stage_el(".launch-flyer"), stage_el(".launch-shade"), stage_el(".launch-black"))
+        else {
             return;
         };
         if motion::level() == Level::Full {
@@ -305,19 +398,23 @@ impl Launcher {
             let (t0, _) = motion::pose(film.start, film.wait, radius, 1.0);
             let (t1, _) = motion::pose(film.start, film.wait, radius, zoom);
             spawn_local(async move {
-                motion::animate(
-                    &flyer,
-                    &[&[("transform", &t0), ("filter", "brightness(1)")], &[("transform", &t1), ("filter", "brightness(0)")]],
-                    motion::RUSH_MS,
-                    motion::EASE_IN,
-                )
-                .await;
+                motion::animate(&flyer, &[&[("transform", &t0)], &[("transform", &t1)]], motion::RUSH_MS, motion::EASE_IN).await;
+            });
+            spawn_local(async move {
+                motion::animate(&shade, &[&[("opacity", "0")], &[("opacity", "1")]], motion::RUSH_MS, motion::EASE_IN).await;
             });
         }
         let easing = if motion::level() == Level::Full { motion::EASE_IN } else { "ease" };
         let done = motion::animate(&black, &[&[("opacity", "0")], &[("opacity", "1")]], motion::RUSH_MS, easing).await;
         if done && self.run.get_value() == run {
             self.send(Event::CommitDone);
+        }
+    }
+
+    /// Put back what the flyer took its picture from.
+    fn show_source(&self) {
+        if let Some(source) = self.film.get_value().and_then(|f| f.hide) {
+            let _ = source.style().remove_property("visibility");
         }
     }
 }
@@ -332,8 +429,10 @@ fn hide_flyer() {
         motion::cancel_all(&flyer);
         let _ = flyer.style().set_property("display", "none");
     }
-    if let Some(img) = stage_el(".launch-flyer img") {
-        motion::cancel_all(&img);
+    for part in [".launch-flyer img", ".launch-shade"] {
+        if let Some(el) = stage_el(part) {
+            motion::cancel_all(&el);
+        }
     }
 }
 
@@ -342,7 +441,7 @@ fn hide_flyer() {
 pub fn LaunchStage(launcher: Launcher) -> impl IntoView {
     view! {
         <div class="launch-stage" data-testid="launch-stage">
-            <div class="launch-flyer"><img alt="" /></div>
+            <div class="launch-flyer"><img alt="" /><div class="launch-shade"></div></div>
             {move || launcher.note.get().map(|n| view! {
                 <p class="launch-note" class:error=n.error
                     style=format!("top:{}px;left:{}px", n.top, n.centre)>

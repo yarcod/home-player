@@ -55,6 +55,10 @@ pub fn PlayerView(
     /// Ignore the saved resume point and start at 0.
     #[prop(optional)]
     from_start: bool,
+    /// Told what went wrong whenever the player shows an error, so an owner
+    /// waiting on a held player needn't wait for its own timeout.
+    #[prop(optional)]
+    on_error: Option<Callback<String>>,
 ) -> impl IntoView {
     let video_ref: NodeRef<Video> = create_node_ref();
     let attach_handle: Rc<RefCell<Option<AttachHandle>>> = Rc::new(RefCell::new(None));
@@ -250,6 +254,14 @@ pub fn PlayerView(
         }
     };
 
+    if let Some(report) = on_error {
+        create_effect(move |_| {
+            if let PlayerStatus::Error(detail) = status.get() {
+                report.call(detail);
+            }
+        });
+    }
+
     // Stall mid-playback: bring the spinner back (never over an error).
     let on_waiting = move |_| {
         if status.get_untracked() == PlayerStatus::Ready {
@@ -259,7 +271,7 @@ pub fn PlayerView(
 
     // <video> element error (bad stream, network death): surface it. The
     // alive guard skips events triggered by our own teardown.
-    let on_error = {
+    let on_video_error = {
         let alive = alive.clone();
         move |_| {
             if alive.get() {
@@ -447,7 +459,7 @@ pub fn PlayerView(
                 on:canplay=on_canplay
                 on:playing=on_playing
                 on:waiting=on_waiting
-                on:error=on_error
+                on:error=on_video_error
                 on:pause=on_pause
                 on:play=on_play
                 on:seeked=on_seeked

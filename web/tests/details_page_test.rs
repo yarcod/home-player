@@ -1,5 +1,5 @@
 use gloo_timers::future::TimeoutFuture;
-use home_player_web::components::details_page::{resume_label, DetailsPage, PlayFrom};
+use home_player_web::components::details_page::{default_picture, resume_label, DetailsPage, Picture, PlayFrom};
 use home_player_web::model::{Action, ActionType, Item, ItemType};
 use leptos::*;
 use std::cell::RefCell;
@@ -123,4 +123,28 @@ fn resume_label_formats() {
     assert_eq!(resume_label(Some(0.42), Some(104)).as_deref(), Some("Resume from 43:41"));
     assert_eq!(resume_label(Some(0.0), Some(120)), None);
     assert_eq!(resume_label(None, Some(120)), None);
+}
+
+#[wasm_bindgen_test]
+async fn a_landscape_card_gives_a_landscape_slot_with_its_picture() {
+    // A film from Continue Watching: the card showed the backdrop, so the page does too.
+    let container = mount(|| view! {
+        <DetailsPage item=film(Some(0.42)) base="http://b".to_string() from=None
+            picture=Some(Picture { src: "http://b/proxy/jellyfin/backdrop.jpg".into(), landscape: true })
+            on_play=Callback::new(|_| {}) on_close=Callback::new(|_| {}) />
+    }.into_view());
+    TimeoutFuture::new(50).await;
+    let page = container.query_selector(".details-page").unwrap().unwrap();
+    assert!(page.class_list().contains("landscape"));
+    let slot = container.query_selector(".details-poster img").unwrap().unwrap();
+    assert_eq!(slot.get_attribute("src").as_deref(), Some("http://b/proxy/jellyfin/backdrop.jpg"));
+    container.remove();
+}
+
+#[wasm_bindgen_test]
+fn without_a_card_films_show_posters_and_episodes_stills() {
+    let poster = default_picture(&film(None), "http://b").unwrap();
+    assert_eq!(poster, Picture { src: "http://b/proxy/jellyfin/poster.jpg".into(), landscape: false });
+    let still = default_picture(&episode(), "http://b").unwrap();
+    assert_eq!(still, Picture { src: "http://b/proxy/jellyfin/still.jpg".into(), landscape: true });
 }

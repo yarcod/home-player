@@ -346,3 +346,24 @@ fn from_start_ignores_resume() {
     assert_eq!(start_position(Some(600.0), None, true), None);
     assert_eq!(start_position(Some(600.0), Some(42.0), true), Some(42.0));
 }
+
+/// A held player that can't start says why, so the launch waiting on it fails
+/// at once rather than at its timeout.
+#[wasm_bindgen_test]
+async fn dom_player_view_reports_errors() {
+    let container = mount_container();
+    let error = Rc::new(std::cell::RefCell::new(None::<String>));
+    let sink = error.clone();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <PlayerView play_pause=leptos::create_rw_signal(0u32) url="/play/jellyfin/x".to_string()
+                base="http://127.0.0.1:1".to_string()
+                held=leptos::Signal::derive(|| true)
+                on_error=Callback::new(move |e: String| *sink.borrow_mut() = Some(e))
+                on_close=Callback::new(|_| {}) />
+        }
+    });
+    gloo_timers::future::TimeoutFuture::new(500).await;
+    assert!(error.borrow().is_some(), "a failed negotiation must be reported");
+    remove_container(&container);
+}

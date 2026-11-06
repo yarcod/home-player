@@ -86,22 +86,48 @@ fn select_on_film_opens_details_not_player() {
 #[wasm_bindgen_test]
 fn rows_deferred_while_transition_active() {
     use home_player_web::transition::Phase;
-    use home_player_web::{offer_rows, release_rows};
+    use home_player_web::{offer_rows, release_rows, rows_held};
     let mut pending = None;
     let older = rows();
     let mut newer = rows();
     newer.pop();
+    let held = |phase: &Phase| rows_held(phase, false);
 
     // Mid-launch nothing is rebuilt; only the newest rows are kept.
-    assert_eq!(offer_rows(&mut pending, &Phase::Holding, older), None);
-    assert_eq!(offer_rows(&mut pending, &Phase::Holding, newer.clone()), None);
-    assert_eq!(release_rows(&mut pending, &Phase::Committing), None);
+    assert_eq!(offer_rows(&mut pending, held(&Phase::Holding), older), None);
+    assert_eq!(offer_rows(&mut pending, held(&Phase::Holding), newer.clone()), None);
+    assert_eq!(release_rows(&mut pending, held(&Phase::Committing)), None);
 
     // Back at rest they apply, once.
-    assert_eq!(release_rows(&mut pending, &Phase::Idle), Some(newer.clone()));
-    assert_eq!(release_rows(&mut pending, &Phase::Idle), None);
+    assert_eq!(release_rows(&mut pending, held(&Phase::Idle)), Some(newer.clone()));
+    assert_eq!(release_rows(&mut pending, held(&Phase::Idle)), None);
 
     // At rest, rows go straight through.
-    assert_eq!(offer_rows(&mut pending, &Phase::Idle, newer.clone()), Some(newer.clone()));
-    assert_eq!(offer_rows(&mut pending, &Phase::Content, newer.clone()), Some(newer));
+    assert_eq!(offer_rows(&mut pending, held(&Phase::Idle), newer.clone()), Some(newer.clone()));
+    assert_eq!(offer_rows(&mut pending, held(&Phase::Content), newer.clone()), Some(newer));
+}
+
+#[wasm_bindgen_test]
+fn rows_deferred_while_a_page_is_open() {
+    use home_player_web::transition::Phase;
+    use home_player_web::{offer_rows, release_rows, rows_held};
+    // The page's picture flies back to its card, which a rebuild would replace.
+    assert!(rows_held(&Phase::Idle, true));
+    let mut pending = None;
+    assert_eq!(offer_rows(&mut pending, rows_held(&Phase::Idle, true), rows()), None);
+    assert_eq!(release_rows(&mut pending, rows_held(&Phase::Idle, false)), Some(rows()));
+}
+
+#[wasm_bindgen_test]
+fn a_page_takes_the_cards_picture_in_the_cards_shape() {
+    use home_player_web::card_picture;
+    use home_player_web::motion::Rect;
+    let wide = Rect { left: 0.0, top: 0.0, width: 400.0, height: 225.0 };
+    let tall = Rect { left: 0.0, top: 0.0, width: 250.0, height: 375.0 };
+    let landscape = card_picture(Some("b.jpg".into()), wide).unwrap();
+    assert!(landscape.landscape);
+    assert_eq!(landscape.src, "b.jpg");
+    assert!(!card_picture(Some("p.jpg".into()), tall).unwrap().landscape);
+    // A card showing no picture (a plain tile) has none to give.
+    assert_eq!(card_picture(None, wide), None);
 }
