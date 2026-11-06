@@ -13,7 +13,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from home_player.cec import CecConfig, CecError, CecTv, parse_status
+from home_player.cec import CecConfig, CecError, CecTv, parse_power, parse_status
 from home_player.config import AppConfig, load_config
 from home_player.home_assistant import HomeAssistantClient, HomeAssistantConfig
 from home_player.main import create_app
@@ -222,3 +222,76 @@ class TestRoute:
         with TestClient(create_app(config=config)) as client:
             assert client.post("/home-assistant/tv/off").status_code == 200
         assert seen == [("/dev/cec0", "off")]
+
+
+POWER_REPLY = textwrap.dedent(
+    """\
+    Transmit from Playback Device 1 to TV (4 to 0):
+    CEC_MSG_GIVE_DEVICE_POWER_STATUS (0x8f)
+    \tSequence: 12 Tx Timestamp: 101.125s
+    \tReceived from TV (0 to 4): REPORT_POWER_STATUS (0x90):
+    \t\tpwr-state: {state} (0x00)
+    """
+)
+
+
+class TestPowerState:
+    @pytest.mark.parametrize(
+        ("reported", "power"),
+        [("on", "on"), ("standby", "standby"), ("to-on", "on"), ("to-standby", "standby")],
+    )
+    def test_the_tvs_answer(self, reported, power):
+        assert parse_power(POWER_REPLY.format(state=reported)) == power
+
+    def test_no_answer_is_unknown(self):
+        assert parse_power(SENT) == "unknown"
+        assert parse_power(NACKED) == "unknown"
+
+    async def test_asks_the_tv(self):
+        fake = FakeCecCtl(reply=(0, POWER_REPLY.format(state="standby")))
+        assert await _tv(fake).power_state() == "standby"
+        assert fake.calls == [
+            ["-d", "/dev/cec0"],
+            ["-d", "/dev/cec0", "--to", "0", "--give-device-power-status"],
+        ]
+
+    async def test_claims_first(self):
+        fake = FakeCecCtl(status=UNCLAIMED, reply=(0, POWER_REPLY.format(state="on")))
+        assert await _tv(fake).power_state() == "on"
+        assert ["-d", "/dev/cec0", "--playback", "--osd-name", "HomePlayer"] in fake.calls
+
+    async def test_a_failing_cec_ctl_is_unknown(self):
+        assert await _tv(FakeCecCtl(reply=(1, "No such device"))).power_state() == "unknown"
+
+    async def test_a_tv_too_slow_to_answer_is_unknown(self, monkeypatch):
+        import asyncio
+
+        from home_player import cec
+
+        monkeypatch.setattr(cec, "_STATE_TIMEOUT_SECONDS", 0.05)
+
+        async def slow(args):
+            await asyncio.sleep(5)
+            return 0, ""
+
+        tv = CecTv(CecConfig(device="/dev/cec0"), run=slow)
+        assert await tv.power_state() == "unknown"
+
+
+class TestStateRoute:
+    def test_reports_the_tvs_state(self):
+        fake = FakeCecCtl(reply=(0, POWER_REPLY.format(state="standby")))
+        with _app(fake) as client:
+            resp = client.get("/home-assistant/tv")
+        assert resp.status_code == 200
+        assert resp.json() == {"power": "standby", "via": "cec"}
+
+    def test_without_cec_it_is_unknown(self):
+        with _app(None, FakeHA([])) as client:
+            assert client.get("/home-assistant/tv").json() == {"power": "unknown", "via": "cec"}
+        with TestClient(create_app(config=AppConfig())) as client:
+            assert client.get("/home-assistant/tv").json() == {"power": "unknown", "via": "cec"}
+
+    def test_a_tv_that_does_not_answer_is_unknown(self):
+        with _app(FakeCecCtl(reply=(0, NACKED))) as client:
+            assert client.get("/home-assistant/tv").json() == {"power": "unknown", "via": "cec"}

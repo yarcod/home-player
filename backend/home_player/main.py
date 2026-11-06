@@ -570,6 +570,14 @@ def create_app(
     # first where it is set up: Home Assistant cannot wake every TV from
     # standby, and CEC needs nothing off the box. Home Assistant is still
     # asked when CEC fails, as it may reach a TV CEC cannot.
+    # The shell asks this before deciding what Power and the first key after a
+    # wake should do. Only CEC can tell; Home Assistant's idea of this TV's
+    # state is no better than a guess.
+    @app.get("/home-assistant/tv")
+    async def home_assistant_tv_state():
+        power = await _cec_tv.power_state() if _cec_tv is not None else "unknown"
+        return {"power": power, "via": "cec"}
+
     @app.post("/home-assistant/tv/{action}")
     async def home_assistant_tv(action: Literal["on", "off"]):
         cec_failure: str | None = None

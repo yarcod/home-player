@@ -22,6 +22,10 @@ logger = logging.getLogger(__name__)
 # a claim polls the bus for a free address and takes longer.
 _TIMEOUT_SECONDS = 5.0
 
+# Asking the TV whether it is on answers a key press, which must not wait on a
+# TV that does not answer. Read at call time, so tests can shorten it.
+_STATE_TIMEOUT_SECONDS = 2.0
+
 # Transmit results cec-ctl prints for a message nobody took.
 _FAILED = ("Not Acknowledged", "Arbitration Lost", "Low Drive", "Timeout", "Aborted")
 
@@ -38,6 +42,17 @@ class CecError(Exception):
 
 
 Runner = Callable[[list[str]], Awaitable[tuple[int, str]]]
+PowerState = Literal["on", "standby", "unknown"]
+
+# The TV's Report Power Status, as cec-ctl names it. A TV on its way to a
+# state counts as being there.
+_POWER = {"on": "on", "to-on": "on", "standby": "standby", "to-standby": "standby"}
+
+
+def parse_power(output: str) -> PowerState:
+    """The power state in the TV's answer; unknown when there was none."""
+    found = re.search(r"pwr-state:\s*([a-z-]+)", output)
+    return _POWER.get(found.group(1), "unknown") if found else "unknown"
 
 
 def parse_status(output: str) -> tuple[bool, str | None]:
@@ -66,6 +81,10 @@ async def _run(command: str, args: list[str]) -> tuple[int, str]:
         proc.kill()
         await proc.wait()
         raise CecError(f"{command} did not finish") from exc
+    except asyncio.CancelledError:
+        # Given up on from outside (a state query out of time): no stray cec-ctl.
+        proc.kill()
+        raise
     return proc.returncode or 0, out.decode(errors="replace")
 
 
@@ -121,3 +140,19 @@ class CecTv:
                     await self._send("--active-source", f"phys-addr={phys}")
                 except CecError as exc:
                     logger.warning("CEC: %s", exc)
+
+    async def power_state(self) -> PowerState:
+        """Whether the TV is on; unknown when it does not say in time."""
+        try:
+            return await asyncio.wait_for(self._power_state(), _STATE_TIMEOUT_SECONDS)
+        except (CecError, TimeoutError) as exc:
+            logger.info("CEC: no power state from the TV: %s", exc or "timed out")
+            return "unknown"
+
+    async def _power_state(self) -> PowerState:
+        async with self._lock:
+            await self._ready()
+            code, out = await self._run(self._args("--to", "0", "--give-device-power-status"))
+        if code != 0:
+            raise CecError(out.strip())
+        return parse_power(out)
