@@ -260,3 +260,33 @@ fn stopping_a_launch_s_own_stream_says_it_ended() {
     launcher.send(Event::Back);
     assert_eq!(stopped.get(), 2);
 }
+
+/// A lift that can't finish its motion (no stage, or its animation cancelled,
+/// as a busy compositor may) still goes on to wait, with its timeout, rather
+/// than sitting lifting forever.
+#[wasm_bindgen_test]
+async fn a_lift_cut_short_still_goes_on_to_wait() {
+    use gloo_timers::future::TimeoutFuture;
+    let playing = create_rw_signal(None::<String>);
+    let details = create_rw_signal(None::<Opening>);
+    let launcher = Launcher::new(playing, details);
+
+    // No stage at all.
+    launcher.play_film(&film(), PlayFrom::Resume, page_source());
+    TimeoutFuture::new(50).await;
+    assert_eq!(launcher.phase.get_untracked(), Phase::Holding);
+    launcher.send(Event::Back);
+    TimeoutFuture::new(400).await;
+
+    // The flyer's animation cancelled mid-lift.
+    let container = mount_stage(launcher);
+    launcher.play_film(&film(), PlayFrom::Resume, page_source());
+    TimeoutFuture::new(60).await;
+    assert_eq!(launcher.phase.get_untracked(), Phase::Lifting);
+    js_sys::eval("document.querySelector('.launch-flyer').getAnimations().forEach(a => a.cancel())").unwrap();
+    TimeoutFuture::new(50).await;
+    assert_eq!(launcher.phase.get_untracked(), Phase::Holding);
+    launcher.send(Event::Back);
+    TimeoutFuture::new(400).await;
+    container.remove();
+}

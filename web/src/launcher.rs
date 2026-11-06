@@ -742,6 +742,9 @@ impl Launcher {
     async fn lift(self, run: u32) {
         let Some(flight) = self.flight.get_value() else { return };
         let (Some(flyer), Some(img)) = (stage_el(".launch-flyer"), stage_el(".launch-flyer img")) else {
+            // Nothing to move, but the launch must still go on to wait (and
+            // to its timeout), or it would sit lifting forever.
+            self.send(Event::LiftDone);
             return;
         };
         if let Some(src) = &flight.picture {
@@ -805,7 +808,7 @@ impl Launcher {
                 });
             }
         }
-        let done = if full {
+        let _ = if full {
             motion::animate_after(
                 &flyer,
                 &[&[("transform", &rest.0), ("clip-path", &rest.1)], &[("transform", &wait.0), ("clip-path", &wait.1)]],
@@ -817,10 +820,13 @@ impl Launcher {
         } else {
             motion::animate_after(&flyer, &[&[("opacity", "0")], &[("opacity", "1")]], ms, delay, "ease").await
         };
-        if !done || self.run.get_value() != run {
+        // Abandoned meanwhile: the newer launch has the stage.
+        if self.run.get_value() != run {
             return;
         }
-        // Settle at the waiting spot, so the rush starts from a clean style.
+        // Settle at the waiting spot, so the rush starts from a clean style. A
+        // lift cut short (as by a cancelled animation) settles there too and
+        // goes on all the same, or the launch would sit lifting forever.
         let _ = style.set_property("transform", &wait.0);
         let _ = style.set_property("clip-path", &wait.1);
         motion::cancel_all(&flyer);
