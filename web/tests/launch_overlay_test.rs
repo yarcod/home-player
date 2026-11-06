@@ -42,6 +42,8 @@ fn session(phase: &str) -> LaunchSession {
             action_type: ActionType::Moonlight,
             value: "gaming\tElden Ring".into(),
         }),
+        profile: None,
+        release_at: None,
     }
 }
 
@@ -236,6 +238,8 @@ fn shows_the_games_art_and_title_from_its_target() {
         reason: None,
         blocked_by: vec![],
         action: None,
+        profile: None,
+        release_at: None,
     }));
     let art = guard.element().query_selector("[data-testid=\"launch-art\"]").unwrap().unwrap();
     assert!(art.get_attribute("style").unwrap().contains("blur(14px)"));
@@ -253,6 +257,8 @@ fn app_running_names_it_and_offers_to_replace_it() {
         reason: Some("Portal".into()),
         blocked_by: vec![],
         action: None,
+        profile: None,
+        release_at: None,
     }));
     let text = guard.element().text_content().unwrap();
     assert!(text.contains("Portal is still running."));
@@ -269,6 +275,8 @@ fn app_running_with_nothing_known_is_still_clear() {
         reason: None,
         blocked_by: vec![],
         action: None,
+        profile: None,
+        release_at: None,
     }));
     assert!(guard.element().text_content().unwrap().contains("Something is still running."));
 }

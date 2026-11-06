@@ -23,7 +23,8 @@ fn step_label(phase: &str) -> &'static str {
 /// remote reaches them the same way the mouse does.
 #[component]
 pub fn LaunchOverlay(
-    session: RwSignal<Option<LaunchSession>>,
+    #[prop(into)]
+    session: Signal<Option<LaunchSession>>,
     on_confirm: Callback<()>,
     on_cancel: Callback<()>,
     /// Stop what's running and start this instead.

@@ -76,9 +76,12 @@ fn select_on_film_opens_details_not_player() {
     // Films and episodes go through their page; Play there starts them.
     assert_eq!(select_route(&item("movie", "url")), SelectRoute::DetailsPage);
     assert_eq!(select_route(&item("episode", "url")), SelectRoute::DetailsPage);
+    // Games have the same page, which starts getting the gaming PC ready, installed
+    // or not (a game not installed offers Install there).
+    assert_eq!(select_route(&item("game", "moonlight")), SelectRoute::DetailsPage);
+    assert_eq!(select_route(&item("game", "details")), SelectRoute::DetailsPage);
     // Everything else keeps its own way in.
     assert_eq!(select_route(&item("series", "details")), SelectRoute::Series);
-    assert_eq!(select_route(&item("game", "moonlight")), SelectRoute::Overlay);
     assert_eq!(select_route(&item("upcoming", "details")), SelectRoute::Dispatch);
     assert_eq!(select_route(&item("app", "exec")), SelectRoute::Dispatch);
 }

@@ -1,5 +1,6 @@
 use home_player_web::launch_flow::{
-    classify_launch_msg, launch_input_action, LaunchInputAction, LaunchMsgAction,
+    classify_launch_msg, launch_input_action, page_back, pc_status_line, profile_mismatch, LaunchInputAction,
+    LaunchMsgAction, PageBack,
 };
 use home_player_web::model::{Action, ActionType, LaunchSession};
 use home_player_web::nav::Direction;
@@ -15,6 +16,8 @@ fn session(item_id: &str, phase: &str, action: Option<Action>) -> LaunchSession 
         reason: None,
         blocked_by: Vec::new(),
         action,
+        profile: None,
+        release_at: None,
     }
 }
 
@@ -25,49 +28,49 @@ fn moonlight_action() -> Action {
 #[wasm_bindgen_test]
 fn stale_item_while_another_is_active_is_ignored() {
     let s = session("game-a", "ready", Some(moonlight_action()));
-    assert_eq!(classify_launch_msg(Some("game-b"), &s), LaunchMsgAction::Ignore);
+    assert_eq!(classify_launch_msg(Some("game-b"), &s, true), LaunchMsgAction::Ignore);
 }
 
 #[wasm_bindgen_test]
 fn no_active_launch_is_ignored() {
     let s = session("game-a", "allocating", None);
-    assert_eq!(classify_launch_msg(None, &s), LaunchMsgAction::Ignore);
+    assert_eq!(classify_launch_msg(None, &s, true), LaunchMsgAction::Ignore);
 }
 
 #[wasm_bindgen_test]
 fn active_progress_phase_is_shown() {
     let s = session("game-a", "allocating", None);
-    assert_eq!(classify_launch_msg(Some("game-a"), &s), LaunchMsgAction::Show);
+    assert_eq!(classify_launch_msg(Some("game-a"), &s, true), LaunchMsgAction::Show);
 }
 
 #[wasm_bindgen_test]
 fn active_pending_confirmation_is_shown() {
     let s = session("game-a", "pending_confirmation", None);
-    assert_eq!(classify_launch_msg(Some("game-a"), &s), LaunchMsgAction::Show);
+    assert_eq!(classify_launch_msg(Some("game-a"), &s, true), LaunchMsgAction::Show);
 }
 
 #[wasm_bindgen_test]
 fn active_ready_with_action_dispatches() {
     let s = session("game-a", "ready", Some(moonlight_action()));
-    assert_eq!(classify_launch_msg(Some("game-a"), &s), LaunchMsgAction::Dispatch);
+    assert_eq!(classify_launch_msg(Some("game-a"), &s, true), LaunchMsgAction::Dispatch);
 }
 
 #[wasm_bindgen_test]
 fn active_ready_without_action_is_shown_not_dispatched() {
     let s = session("game-a", "ready", None);
-    assert_eq!(classify_launch_msg(Some("game-a"), &s), LaunchMsgAction::Show);
+    assert_eq!(classify_launch_msg(Some("game-a"), &s, true), LaunchMsgAction::Show);
 }
 
 #[wasm_bindgen_test]
 fn active_failed_is_shown_terminal() {
     let s = session("game-a", "failed", None);
-    assert_eq!(classify_launch_msg(Some("game-a"), &s), LaunchMsgAction::ShowTerminal);
+    assert_eq!(classify_launch_msg(Some("game-a"), &s, true), LaunchMsgAction::ShowTerminal);
 }
 
 #[wasm_bindgen_test]
 fn failed_for_a_non_active_item_is_ignored() {
     let s = session("game-a", "failed", None);
-    assert_eq!(classify_launch_msg(Some("game-b"), &s), LaunchMsgAction::Ignore);
+    assert_eq!(classify_launch_msg(Some("game-b"), &s, true), LaunchMsgAction::Ignore);
 }
 
 #[wasm_bindgen_test]
@@ -133,5 +136,57 @@ fn home_cancels_regardless_of_phase() {
             LaunchInputAction::Cancel,
             "phase={phase}"
         );
+    }
+}
+
+#[wasm_bindgen_test]
+fn pc_status_line_waking() {
+    let s = session("game-a", "waking_vm", None);
+    assert_eq!(
+        pc_status_line(Some(&s), 120.0, Some(100.0)).as_deref(),
+        Some("Getting the gaming PC ready · about 70 s")
+    );
+    // Never below nothing, however long it takes.
+    assert_eq!(
+        pc_status_line(Some(&s), 400.0, Some(100.0)).as_deref(),
+        Some("Getting the gaming PC ready · about 0 s")
+    );
+}
+
+#[wasm_bindgen_test]
+fn pc_status_line_ready() {
+    let s = session("game-a", "ready", Some(moonlight_action()));
+    assert_eq!(pc_status_line(Some(&s), 0.0, None).as_deref(), Some("Gaming PC ready"));
+    // Only waking counts down.
+    let s = session("game-a", "allocating", None);
+    let line = pc_status_line(Some(&s), 120.0, Some(100.0)).unwrap();
+    assert!(!line.chars().any(|c| c.is_ascii_digit()), "{line}");
+    // Prompts speak for themselves; nothing's going on with no session.
+    assert_eq!(pc_status_line(Some(&session("game-a", "pending_confirmation", None)), 0.0, None), None);
+    assert_eq!(pc_status_line(None, 0.0, None), None);
+}
+
+#[wasm_bindgen_test]
+fn profile_mismatch_cases() {
+    assert!(profile_mismatch("Q-24C", Some("Q-8C")));
+    assert!(!profile_mismatch("Q-24C", Some("Q-24C")));
+    assert!(!profile_mismatch("Q-24C", None));
+}
+
+#[wasm_bindgen_test]
+fn classify_ready_waits_for_play() {
+    let s = session("game-a", "ready", Some(moonlight_action()));
+    assert_eq!(classify_launch_msg(Some("game-a"), &s, false), LaunchMsgAction::Show);
+    assert_eq!(classify_launch_msg(Some("game-a"), &s, true), LaunchMsgAction::Dispatch);
+}
+
+#[wasm_bindgen_test]
+fn back_from_a_game_page_keeps_a_granted_claim_only() {
+    assert_eq!(page_back(None), PageBack::Close);
+    for phase in ["allocating", "reconfiguring_gpu", "waking_vm", "starting_stream", "ready"] {
+        assert_eq!(page_back(Some(&session("game-a", phase, None))), PageBack::Leave, "phase={phase}");
+    }
+    for phase in ["pending_confirmation", "app_running", "failed"] {
+        assert_eq!(page_back(Some(&session("game-a", phase, None))), PageBack::Cancel, "phase={phase}");
     }
 }

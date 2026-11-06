@@ -2,12 +2,12 @@ use crate::api;
 use crate::config::resolve_image_url;
 use crate::dom_nav;
 use crate::hero::rating_label;
-use crate::model::{ActionType, Item, ItemType};
+use crate::model::{ActionType, InstallJob, Item, ItemType};
 use leptos::*;
 use wasm_bindgen_futures::spawn_local;
 
 /// The fixed vocabulary of GPU slice profiles offered in the picker.
-const GPU_PROFILES: [&str; 3] = ["Q-8C", "Q-12C", "Q-24C"];
+pub const GPU_PROFILES: [&str; 3] = ["Q-8C", "Q-12C", "Q-24C"];
 
 /// The overlay's root, for remote navigation.
 pub const OVERLAY_SCOPE: &str = ".overlay-scrim";
@@ -58,6 +58,29 @@ pub fn metadata_lines(item: &Item) -> Vec<String> {
         lines.push(a.to_string());
     }
     lines
+}
+
+/// What an install is doing, or why it stopped: "it failed" without the reason
+/// is useless when the reason is a token that needs reseeding.
+pub fn install_status_text(job: &InstallJob) -> String {
+    match job.state.as_str() {
+        "queued" => "Queued for install".to_string(),
+        "downloading" | "verifying" => match job.percent {
+            Some(p) => format!("Installing — {}%", p.floor() as i64),
+            None => "Installing".to_string(),
+        },
+        "failed" => job
+            .reason
+            .clone()
+            .map(|r| format!("Install failed: {r}"))
+            .unwrap_or_else(|| "Install failed".to_string()),
+        "cancelled" => "Install cancelled".to_string(),
+        "interrupted" => job
+            .reason
+            .clone()
+            .unwrap_or_else(|| "Install interrupted".to_string()),
+        other => other.to_string(),
+    }
 }
 
 #[component]
@@ -161,24 +184,7 @@ pub fn DetailOverlay(
     // terminal one explains itself, because "it failed" without the reason is
     // useless when the reason is a token that needs reseeding.
     let install_status = running_job.as_ref().map(|job| {
-        let detail = match job.state.as_str() {
-            "queued" => "Queued for install".to_string(),
-            "downloading" | "verifying" => match job.percent {
-                Some(p) => format!("Installing — {}%", p.floor() as i64),
-                None => "Installing".to_string(),
-            },
-            "failed" => job
-                .reason
-                .clone()
-                .map(|r| format!("Install failed: {r}"))
-                .unwrap_or_else(|| "Install failed".to_string()),
-            "cancelled" => "Install cancelled".to_string(),
-            "interrupted" => job
-                .reason
-                .clone()
-                .unwrap_or_else(|| "Install interrupted".to_string()),
-            other => other.to_string(),
-        };
+        let detail = install_status_text(job);
         view! { <p class="overlay-install" data-testid="overlay-install-status">{detail}</p> }
     });
 

@@ -1,4 +1,10 @@
+use gloo_timers::future::TimeoutFuture;
 use home_player_web::api::{parse_launch_error, LaunchError};
+use home_player_web::components::pc_pill::PcPill;
+use home_player_web::launch_flow::{page_back, PageBack};
+use home_player_web::model::LaunchSession;
+use leptos::*;
+use wasm_bindgen::JsCast;
 use home_player_web::dom_nav::next_index;
 use home_player_web::model::InstallJob;
 use home_player_web::nav::Direction;
@@ -70,4 +76,89 @@ fn a_store_page_is_named_for_the_store() {
     assert_eq!(heading(false, "epic"), "Epic library");
     assert_eq!(heading(false, ""), "Your library");
     assert_eq!(heading(true, "steam"), "Requests");
+}
+
+/// Swap `window.fetch` for one that records `METHOD url` and answers 204, so
+/// nothing here reaches a real backend (and no real gaming PC is claimed).
+fn stub_fetch() {
+    js_sys::eval(
+        r#"
+        window.__realFetch = window.__realFetch || window.fetch;
+        window.__fetched = [];
+        window.fetch = function (input, init) {
+            const url = typeof input === "string" ? input : input.url;
+            const method = (init && init.method) || (typeof input === "string" ? "GET" : input.method);
+            window.__fetched.push(method + " " + url);
+            return Promise.resolve(new Response(null, { status: 204 }));
+        };
+        "#,
+    )
+    .unwrap();
+}
+
+fn fetched() -> Vec<String> {
+    let list = js_sys::eval("window.__fetched").unwrap();
+    js_sys::Array::from(&list).iter().filter_map(|v| v.as_string()).collect()
+}
+
+fn unstub_fetch() {
+    js_sys::eval("window.fetch = window.__realFetch;").unwrap();
+}
+
+fn waking(release_at: Option<f64>) -> LaunchSession {
+    LaunchSession {
+        msg_type: "launch_session".into(),
+        item_id: "gamesync:7".into(),
+        phase: "waking_vm".into(),
+        reason: None,
+        blocked_by: vec![],
+        action: None,
+        profile: Some("Q-8C".into()),
+        release_at,
+    }
+}
+
+#[wasm_bindgen_test]
+async fn back_from_game_page_calls_leave_and_shows_pill() {
+    stub_fetch();
+    let doc = web_sys::window().unwrap().document().unwrap();
+    let container = doc.create_element("div").unwrap().dyn_into::<web_sys::HtmlElement>().unwrap();
+    doc.body().unwrap().append_child(&container).unwrap();
+    let session = create_rw_signal(Some(waking(None)));
+    leptos::mount_to(container.clone(), move || view! { <PcPill session=Signal::from(session) /> });
+    TimeoutFuture::new(20).await;
+    // The page's own session: no pill while the page is still up.
+    assert!(container.query_selector("[data-testid=pc-pill]").unwrap().is_none());
+
+    // Back on a page whose claim is under way keeps it.
+    assert_eq!(page_back(session.get_untracked().as_ref()), PageBack::Leave);
+    home_player_web::api::launch_leave("http://127.0.0.1:1", "gamesync:7").await.unwrap();
+    assert_eq!(fetched(), vec!["POST http://127.0.0.1:1/games/gamesync:7/launch/leave".to_string()]);
+
+    // The backend answers with when it lets go, and home says how the PC is doing.
+    let now = js_sys::Date::now() / 1000.0;
+    home_player_web::launch_flow::note_waking(&waking(None), now - 49.0);
+    session.set(Some(waking(Some(now + 600.0))));
+    TimeoutFuture::new(20).await;
+    let pill = container.query_selector("[data-testid=pc-pill]").unwrap().expect("the pill");
+    assert_eq!(pill.text_content().as_deref(), Some("Gaming PC waking · 41 s"));
+    // It's not in the way of the rows.
+    assert!(!pill.has_attribute("tabindex") && !pill.has_attribute("data-nav"));
+
+    let mut ready = waking(Some(now + 600.0));
+    ready.phase = "ready".into();
+    session.set(Some(ready));
+    TimeoutFuture::new(20).await;
+    let pill = container.query_selector("[data-testid=pc-pill]").unwrap().expect("the pill");
+    assert_eq!(pill.text_content().as_deref(), Some("Gaming PC ready"));
+
+    // Once the claim is let go, the pill goes.
+    let mut released = waking(Some(now - 1.0));
+    released.phase = "ready".into();
+    session.set(Some(released));
+    TimeoutFuture::new(20).await;
+    assert!(container.query_selector("[data-testid=pc-pill]").unwrap().is_none());
+
+    unstub_fetch();
+    container.remove();
 }

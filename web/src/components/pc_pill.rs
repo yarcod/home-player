@@ -1,0 +1,53 @@
+//! The small pill on home saying how the gaming PC is getting on after Back on a
+//! game's page: the claim and the waking PC are kept for the next game.
+
+use crate::launch_flow::{waking_left, waking_since};
+use crate::model::LaunchSession;
+use leptos::*;
+
+/// Now, in epoch seconds.
+pub fn now_s() -> f64 {
+    js_sys::Date::now() / 1000.0
+}
+
+/// A tick every second for as long as the caller lives. Read it to redraw each
+/// second, and take the time itself from `now_s`, so whatever else redraws in
+/// between is up to date too.
+pub fn clock() -> Signal<f64> {
+    let (tick, set_tick) = create_signal(now_s());
+    if let Ok(handle) = set_interval_with_handle(move || set_tick.set(now_s()), std::time::Duration::from_secs(1)) {
+        on_cleanup(move || handle.clear());
+    }
+    Signal::derive(move || {
+        tick.track();
+        now_s()
+    })
+}
+
+/// The pill's words: "Gaming PC waking · 41 s", "Gaming PC ready". None when no
+/// claim is being kept, or the backend has let it go.
+pub fn pill_text(session: Option<&LaunchSession>, now_s: f64, waking_since_s: Option<f64>) -> Option<String> {
+    let session = session?;
+    let release_at = session.release_at?;
+    if now_s >= release_at {
+        return None;
+    }
+    match session.phase.as_str() {
+        "waking_vm" => Some(format!("Gaming PC waking · {} s", waking_left(now_s, waking_since_s))),
+        "ready" => Some("Gaming PC ready".to_string()),
+        _ => None,
+    }
+}
+
+/// Only for a session kept after Back (it carries `release_at`). Takes no focus.
+#[component]
+pub fn PcPill(session: Signal<Option<LaunchSession>>) -> impl IntoView {
+    let now = clock();
+    move || {
+        session.with(|s| {
+            let since = s.as_ref().and_then(|s| waking_since(&s.item_id));
+            pill_text(s.as_ref(), now.get(), since)
+        })
+        .map(|text| view! { <div class="pc-pill" data-testid="pc-pill" aria-live="polite">{text}</div> })
+    }
+}

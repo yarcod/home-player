@@ -1,16 +1,24 @@
-//! A film's or an episode's own page, full screen.
+//! A film's, an episode's or a game's own page, full screen.
 //!
 //! Its poster glides here from the card that was chosen and waits in a slot on
 //! the left while the page opens around it; Back sends it home again. Play hands
 //! the same picture to the launch stage (see `launcher`), so it is one picture
 //! all the way from the row into the film.
+//!
+//! A game's page starts getting the gaming PC ready as it opens (see `GameExtras`)
+//! and says how that's going under its buttons, so Play can come whenever.
 
+use crate::api;
 use crate::components::hero::fact_view;
+use crate::components::overlay::{install_status_text, GPU_PROFILES};
+use crate::components::pc_pill::clock;
 use crate::config::resolve_image_url;
 use crate::dom_nav;
 use crate::hero::hero_facts;
+use crate::launch_flow::{pc_status_line, profile_mismatch, waking_since, PROFILE_MISMATCH_TEXT};
 use crate::launcher;
-use crate::model::{Item, ItemType};
+use crate::model::{ActionType, InstallJob, Item, ItemType, LaunchSession};
+use std::collections::HashMap;
 use crate::motion::{self, Level, Rect};
 use leptos::*;
 use std::cell::{Cell, RefCell};
@@ -59,6 +67,36 @@ pub struct Picture {
     pub src: String,
     /// A 16:9 still or backdrop rather than a portrait poster.
     pub landscape: bool,
+}
+
+/// A button on a prompt that comes up on a game's page before Play: another
+/// session holds the GPU, or another game is streaming.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Prompt {
+    /// "Suspend it".
+    Confirm,
+    /// "Quit it and play".
+    Replace,
+    /// "Go back to" what's running.
+    Resume,
+    Cancel,
+}
+
+/// What a game's page adds to a film's: its launch, which starts as the page
+/// opens, and the game controls the details sheet used to have.
+#[derive(Clone, Copy)]
+pub struct GameExtras {
+    /// The page's own launch: claiming the GPU and waking the PC.
+    pub session: Signal<Option<LaunchSession>>,
+    /// The GPU share kept from the game backed out of last, if any.
+    pub warm_profile: Signal<Option<String>>,
+    pub on_install: Callback<()>,
+    pub on_cancel_install: Callback<String>,
+    /// Go to the game's store page. Absent, the store is only named.
+    pub on_source: Option<Callback<String>>,
+    /// A GPU share was chosen: save it and claim again with it.
+    pub on_profile: Callback<String>,
+    pub on_prompt: Callback<Prompt>,
 }
 
 /// What opens a page: the item, the rect its picture flies from, and the
@@ -209,8 +247,12 @@ pub fn DetailsPage(
     /// The picture the card showed. Without one, `default_picture`.
     #[prop(optional_no_strip)]
     picture: Option<Picture>,
+    /// A game's launch and controls.
+    #[prop(optional)]
+    game: Option<GameExtras>,
 ) -> impl IntoView {
     let episode = item.item_type == ItemType::Episode;
+    let game_view = game.map(|extras| game_section(&item, &base, extras));
     let picture = picture.or_else(|| default_picture(&item, &base));
     let landscape = picture.as_ref().map(|p| p.landscape).unwrap_or(episode);
     let poster = picture.map(|p| p.src);
@@ -412,7 +454,18 @@ pub fn DetailsPage(
             }
         }
     };
-    let buttons = match resume {
+    let buttons = match (game_view.as_ref(), resume) {
+        // Nothing to play until it's installed, or where it's only shown.
+        (Some(g), _) => g
+            .playable
+            .then(|| {
+                view! {
+                    <button class="hero-btn primary" data-nav="play" data-primary="true" on:mouseenter=point_at
+                        on:click=play(PlayFrom::Start)>"Play"</button>
+                }
+            })
+            .into_view(),
+        (None, resume) => match resume {
         Some(label) => view! {
             <button class="hero-btn primary" data-nav="resume" data-primary="true" on:mouseenter=point_at
                 on:click=play(PlayFrom::Resume)>{label}</button>
@@ -425,6 +478,11 @@ pub fn DetailsPage(
                 on:click=play(PlayFrom::Start)>"Play"</button>
         }
         .into_view(),
+        },
+    };
+    let (game_badge, game_buttons, game_below) = match game_view {
+        Some(g) => (Some(g.badge), Some(g.buttons), Some(g.below)),
+        None => (None, None, None),
     };
 
     view! {
@@ -438,13 +496,16 @@ pub fn DetailsPage(
                         }.into_view(),
                         None => view! { <h1 class="details-title">{title.clone()}</h1> }.into_view(),
                     }}
+                    {game_badge}
                     {line.map(|l| view! { <p class="details-episode">{l}</p> })}
                     <div class="hero-facts">{facts.into_iter().map(fact_view).collect_view()}</div>
                     {description.map(|d| view! { <p class="details-description">{d}</p> })}
                     <div class="details-buttons">
                         {buttons}
+                        {game_buttons}
                         {series_button}
                     </div>
+                    {game_below}
                 </div>
             </div>
             <div class="details-poster" node_ref=poster_ref style=poster_style>
@@ -459,3 +520,193 @@ fn point_at(ev: web_sys::MouseEvent) {
         let _ = el.focus();
     }
 }
+
+/// A game's part of its page: the store badge, Install and its progress, the
+/// status of the gaming PC, prompts that come up before Play, and the GPU choice.
+struct GameView {
+    /// Play is offered: the game is installed and can be streamed.
+    playable: bool,
+    badge: View,
+    buttons: View,
+    below: View,
+}
+
+/// The phases that ask something before Play.
+fn is_prompt(phase: &str) -> bool {
+    matches!(phase, "pending_confirmation" | "app_running")
+}
+
+fn game_section(item: &Item, base: &str, extras: GameExtras) -> GameView {
+    let GameExtras { session, warm_profile, on_install, on_cancel_install, on_source, on_profile, on_prompt } = extras;
+    let id = item.id.clone();
+    // Only this game's launch speaks here.
+    let mine = {
+        let id = id.clone();
+        Signal::derive(move || session.get().filter(|s| s.item_id == id))
+    };
+    let playable = item.action.action_type != ActionType::Details;
+
+    // A finished job lives only in the app's WS-fed map, so it's grafted on here:
+    // otherwise a failed install just silently brings back the Install button.
+    let installs = use_context::<RwSignal<HashMap<String, InstallJob>>>();
+    let shown = {
+        let item = item.clone();
+        Signal::derive(move || {
+            let job = installs.and_then(|m| m.with(|m| m.get(&item.id).cloned()));
+            match job {
+                Some(job) if job.state != "done" => item.with_install_job(&job),
+                _ => item.clone(),
+            }
+        })
+    };
+
+    let source = item.source().map(str::to_string);
+    let badge = source
+        .map(|source| {
+            let label = source.to_uppercase();
+            match on_source {
+                Some(open) => view! {
+                    <button class="overlay-badge overlay-source" data-nav="source" title=format!("Go to {label}")
+                        on:click=move |_| open.call(source.clone())>{label.clone()}</button>
+                }
+                .into_view(),
+                None => view! { <span class="overlay-badge">{label}</span> }.into_view(),
+            }
+        })
+        .into_view();
+
+    let buttons = view! {
+        {move || shown.with(|i| i.is_installable()).then(|| view! {
+            <button class="hero-btn primary" data-nav="install" data-primary="true" on:mouseenter=point_at
+                on:click=move |_| on_install.call(())>"Install"</button>
+        })}
+        {move || shown.with(|i| i.install_job()).filter(|job| job.is_running() && job.cancellable).map(|job| {
+            let job_id = job.job_id.clone();
+            view! {
+                <button class="hero-btn" data-nav="cancel-install" on:mouseenter=point_at
+                    on:click=move |_| on_cancel_install.call(job_id.clone())>"Cancel install"</button>
+            }
+        })}
+    }
+    .into_view();
+
+    // The stored choice, fetched fresh each time the page opens; the game's own
+    // recommendation otherwise.
+    let recommended = item.metadata.get("gpu_profile").and_then(|v| v.as_str()).map(str::to_string);
+    let asks_for = recommended.clone();
+    let selected = create_rw_signal(None::<String>);
+    {
+        let base = base.to_string();
+        let id = id.clone();
+        spawn_local(async move {
+            match api::get_gpu_profile(&base, &id).await {
+                Ok(profile) => selected.set(profile),
+                Err(e) => leptos::logging::error!("get_gpu_profile failed: {e}"),
+            }
+        });
+    }
+    let picker = view! {
+        <div class="gpu-profile-picker">
+            {GPU_PROFILES.iter().map(|p| {
+                let profile = p.to_string();
+                let for_class = profile.clone();
+                let for_click = profile.clone();
+                view! {
+                    <button class="gpu-profile-btn" data-nav=format!("profile-{profile}")
+                        class:recommended=recommended.as_deref() == Some(*p)
+                        class:selected=move || selected.get().as_deref() == Some(for_class.as_str())
+                        on:mouseenter=point_at
+                        on:click=move |_| {
+                            selected.set(Some(for_click.clone()));
+                            on_profile.call(for_click.clone());
+                        }>
+                        {profile}
+                    </button>
+                }
+            }).collect_view()}
+        </div>
+    };
+
+    let now = clock();
+    let status = {
+        let id = id.clone();
+        move || {
+            mine.with(|s| pc_status_line(s.as_ref(), now.get(), waking_since(&id)))
+                .map(|line| view! { <p class="details-status" aria-live="polite">{line}</p> })
+        }
+    };
+    // Backing out of one game kept the GPU at its size; this one wants another,
+    // which means a resize and a restart. Said while it's getting ready.
+    let mismatch = move || {
+        let s = mine.get()?;
+        let getting_ready = matches!(s.phase.as_str(), "allocating" | "reconfiguring_gpu" | "waking_vm" | "starting_stream");
+        let profile = s.profile.or_else(|| selected.get()).or_else(|| asks_for.clone())?;
+        (getting_ready && profile_mismatch(&profile, warm_profile.get().as_deref()))
+            .then(|| view! { <p class="details-status details-restart">{PROFILE_MISMATCH_TEXT}</p> })
+    };
+    let install_status = move || {
+        shown.with(|i| i.install_job()).map(|job| {
+            view! { <p class="overlay-install details-install">{install_status_text(&job)}</p> }
+        })
+    };
+
+    // A prompt takes the remote's focus as it comes up, so Select answers it.
+    let prompt_phase = create_memo(move |_| mine.with(|s| s.as_ref().map(|s| s.phase.clone()).filter(|p| is_prompt(p))));
+    create_effect(move |_| {
+        if prompt_phase.get().is_some() {
+            dom_nav::after_render(|| dom_nav::enter_at(DETAILS_SCOPE, ".details-prompt [data-nav]"));
+        }
+    });
+    let prompt = move || {
+        let s = mine.get().filter(|s| is_prompt(&s.phase))?;
+        let reason = s.reason.clone().unwrap_or_default();
+        let cancel = view! {
+            <button class="launch-cancel" data-nav="cancel" on:mouseenter=point_at
+                on:click=move |_| on_prompt.call(Prompt::Cancel)>"Cancel"</button>
+        };
+        Some(match s.phase.as_str() {
+            "pending_confirmation" => view! {
+                <div class="details-prompt">
+                    <p class="launch-step">{reason}</p>
+                    {(!s.blocked_by.is_empty()).then(|| view! {
+                        <p class="launch-blocked">{format!("In use by {}", s.blocked_by.join(" and "))}</p>
+                    })}
+                    <div class="launch-actions">
+                        <button class="launch-confirm" data-nav="confirm" on:mouseenter=point_at
+                            on:click=move |_| on_prompt.call(Prompt::Confirm)>"Suspend it"</button>
+                        {cancel}
+                    </div>
+                </div>
+            }
+            .into_view(),
+            _ => {
+                let running = if reason.is_empty() { "Something".to_string() } else { reason.clone() };
+                let quit = if reason.is_empty() { "Quit it and play".to_string() } else { format!("Quit {reason} and play") };
+                view! {
+                    <div class="details-prompt">
+                        <p class="launch-step">{format!("{running} is still running.")}</p>
+                        <div class="launch-actions">
+                            <button class="launch-confirm" data-nav="resume" on:mouseenter=point_at
+                                on:click=move |_| on_prompt.call(Prompt::Resume)>{format!("Go back to {running}")}</button>
+                            <button class="launch-cancel" data-nav="replace" on:mouseenter=point_at
+                                on:click=move |_| on_prompt.call(Prompt::Replace)>{quit}</button>
+                            {cancel}
+                        </div>
+                    </div>
+                }
+                .into_view()
+            }
+        })
+    };
+
+    let below = view! {
+        {install_status}
+        {status}
+        {mismatch}
+        {prompt}
+        {picker}
+    }
+    .into_view();
+    GameView { playable, badge, buttons, below }
+}
+

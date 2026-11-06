@@ -300,6 +300,20 @@ body:not(.keys) .player-audio:hover {
   overflow: hidden; background: #000; box-shadow: 0 3rem 9rem rgba(0,0,0,.8); transform-origin: center; will-change: transform; }
 .details-page.landscape .details-poster { width: 48rem; aspect-ratio: 16/9; }
 .details-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+// A game's page: how the gaming PC is getting on sits quietly under the buttons.
+.details-page .overlay-badge { margin-top: 2rem; }
+.details-page .overlay-source:focus { background: var(--paper); color: var(--ink); }
+.details-install { margin-top: 2.4rem; }
+.details-status { margin-top: 2.4rem; font-size: 2.6rem; color: var(--text-dim); }
+.details-restart { margin-top: 1rem; }
+.details-prompt { margin-top: 2.8rem; display: flex; flex-direction: column; gap: 1.4rem; align-items: flex-start; }
+.details-page .gpu-profile-picker { margin-top: 3.2rem; }
+
+// --- gaming PC pill -------------------------------------------------------------------
+// After Back on a game's page: small, out of the way, and never focused.
+.pc-pill { position: fixed; top: 3.2rem; right: 4rem; z-index: 5; padding: .8rem 2.2rem; border-radius: 99rem;
+  font-size: 2.2rem; font-weight: 600; color: var(--text-dim); background: var(--glass); border: .15rem solid var(--hair);
+  pointer-events: none; @include frosted(2rem); }
 
 // --- launch stage -------------------------------------------------------------------
 // Above the held player, which loads underneath it. The flyer is placed and moved by

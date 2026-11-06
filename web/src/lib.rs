@@ -27,13 +27,14 @@ pub mod transition;
 use crate::components::browse;
 use crate::components::browse::BrowseScreen;
 use crate::components::context_menu::{ContextMenu, CONTEXT_SCOPE};
-use crate::components::details_page::{self, DetailsPage, Opening, Picture, PlayFrom, DETAILS_SCOPE};
+use crate::components::details_page::{self, DetailsPage, GameExtras, Opening, Picture, PlayFrom, Prompt, DETAILS_SCOPE};
 use crate::components::home_assistant::{HomeAssistantScreen, HA_COLUMNS, HA_SCOPE};
 use crate::components::settings::SettingsScreen;
 use crate::components::update_notice::UpdateNotice;
 use crate::components::hero::{EdgeTurn, HeroBanner, Wall};
 use crate::components::launch_overlay::LaunchOverlay;
 use crate::components::overlay::{DetailOverlay, OVERLAY_SCOPE};
+use crate::components::pc_pill::{now_s, PcPill};
 use crate::components::player_view::PlayerView;
 use crate::components::rail::Rail;
 use crate::components::row::ContentRow;
@@ -45,8 +46,8 @@ use crate::launcher::{LaunchStage, Launcher, Source};
 use crate::motion::Rect;
 use crate::transition::{Event, Phase};
 use crate::launch_flow::{
-    classify_launch_msg, is_connecting, launch_input_action, launch_target, set_launch_target, LaunchInputAction,
-    LaunchMsgAction, LaunchTarget,
+    classify_launch_msg, clear_waking, is_connecting, launch_input_action, launch_target, note_waking, page_back,
+    set_launch_target, LaunchInputAction, LaunchMsgAction, LaunchTarget, PageBack,
 };
 use crate::model::{Action, ActionType, InstallJob, InstallJobMsg, Item, ItemType, LaunchSession, Row};
 use crate::nav::{move_focus, Direction, Focus, Grid};
@@ -62,6 +63,16 @@ use wasm_bindgen_futures::spawn_local;
 /// handler. This is the single source of truth for "which session is the
 /// user's" — messages for any other item are dropped (see `classify_launch_msg`).
 type ActiveLaunch = Rc<RefCell<Option<String>>>;
+
+/// How the launch in `launch` is shown, beside the session itself.
+#[derive(Clone, Copy)]
+struct LaunchUi {
+    /// It belongs to a game's page, which shows it (or, after Back, the pill on
+    /// home does): no launch screen.
+    quiet: RwSignal<bool>,
+    /// Play was pressed, so a `ready` launch may start the stream.
+    play_pressed: RwSignal<bool>,
+}
 
 /// Append the catalogue entry to the games row.
 ///
@@ -107,9 +118,7 @@ pub enum SelectRoute {
     Requests,
     /// A series' seasons.
     Series,
-    /// A game's details sheet.
-    Overlay,
-    /// A film's or episode's own page.
+    /// A film's, episode's or game's own page.
     DetailsPage,
     /// Whatever its action does.
     Dispatch,
@@ -128,9 +137,7 @@ pub fn select_route(item: &Item) -> SelectRoute {
         SelectRoute::Requests
     } else if item.item_type == ItemType::Series {
         SelectRoute::Series
-    } else if item.item_type == ItemType::Game {
-        SelectRoute::Overlay
-    } else if is_film(item) {
+    } else if is_film(item) || item.item_type == ItemType::Game {
         SelectRoute::DetailsPage
     } else {
         SelectRoute::Dispatch
@@ -263,30 +270,47 @@ fn launch_message(item_id: &str, phase: &str, reason: Option<String>) -> LaunchS
         reason,
         blocked_by: Vec::new(),
         action: None,
+        profile: None,
+        release_at: None,
     }
 }
 
-/// Start a launch: show the loading screen at once, ahead of the real progress
-/// pushed over `/ws`, then ask the backend. Marks it as the active launch so
+/// Start a launch: show its progress at once, ahead of the real progress pushed
+/// over `/ws`, then ask the backend. Marks it as the active launch so
 /// `classify_launch_msg` accepts messages for it and drops anything addressed to a
 /// previous, no-longer-relevant one.
+///
+/// `show_overlay` puts up the loading screen and counts as Play pressed. Without
+/// it the launch is a game page's: the page shows it and Play comes later.
+/// `profile` overrides the game's GPU share for this claim.
+#[allow(clippy::too_many_arguments)]
 fn start_launch(
     base: &str,
     target: LaunchTarget,
+    profile: Option<String>,
     replace: bool,
+    show_overlay: bool,
     launch: RwSignal<Option<LaunchSession>>,
+    ui: LaunchUi,
     active_launch: ActiveLaunch,
 ) {
     let base = base.to_string();
     let item_id = target.item_id.clone();
     let store = target.store.clone();
     set_launch_target(target);
+    clear_waking();
     *active_launch.borrow_mut() = Some(item_id.clone());
-    launch.set(Some(launch_message(&item_id, "allocating", None)));
+    batch(|| {
+        ui.quiet.set(!show_overlay);
+        if show_overlay {
+            ui.play_pressed.set(true);
+        }
+        launch.set(Some(launch_message(&item_id, "allocating", None)));
+    });
     spawn_local(async move {
         let result = match &store {
             Some(source) => api::launch_store(&base, source, replace).await,
-            None => api::launch_game(&base, &item_id, None, replace).await,
+            None => api::launch_game(&base, &item_id, profile.as_deref(), replace).await,
         };
         let Err(error) = result else { return };
         leptos::logging::error!("launch failed: {error:?}");
@@ -311,13 +335,120 @@ fn try_start_game_launch(
     base: &str,
     item: &Item,
     launch: RwSignal<Option<LaunchSession>>,
+    ui: LaunchUi,
     active_launch: ActiveLaunch,
 ) -> bool {
-    if item.item_type != ItemType::Game || item.action.action_type != ActionType::Moonlight {
+    if !is_launchable_game(item) {
         return false;
     }
-    start_launch(base, target_for(base, item), false, launch, active_launch);
+    start_launch(base, target_for(base, item), None, false, true, launch, ui, active_launch);
     true
+}
+
+/// An installed game that streams, so it has a GPU to claim.
+fn is_launchable_game(item: &Item) -> bool {
+    item.item_type == ItemType::Game && item.action.action_type == ActionType::Moonlight
+}
+
+/// A game's page has opened: start claiming the GPU and waking the PC, quietly,
+/// and note the share a claim kept from the last game has, if any is still kept.
+fn claim_for_page(
+    base: &str,
+    item: &Item,
+    launch: RwSignal<Option<LaunchSession>>,
+    ui: LaunchUi,
+    warm_profile: RwSignal<Option<String>>,
+    active_launch: ActiveLaunch,
+) {
+    let kept = launch
+        .get_untracked()
+        .filter(|s| ui.quiet.get_untracked() && s.release_at.map(|at| at > now_s()).unwrap_or(false))
+        .and_then(|s| s.profile);
+    warm_profile.set(kept);
+    if !is_launchable_game(item) {
+        return;
+    }
+    ui.play_pressed.set(false);
+    start_launch(base, target_for(base, item), None, false, false, launch, ui, active_launch);
+}
+
+/// The launch is cleared to stream: the loading screen takes over from the game's
+/// page, which goes underneath it, and Moonlight starts.
+fn begin_stream(
+    action: Action,
+    launch: RwSignal<Option<LaunchSession>>,
+    ui: LaunchUi,
+    details: RwSignal<Option<Opening>>,
+    active_launch: &ActiveLaunch,
+) {
+    // Cleared first so a duplicate `ready` classifies as Ignore rather than
+    // dispatching twice.
+    *active_launch.borrow_mut() = None;
+    let item_id = launch.get_untracked().map(|s| s.item_id);
+    batch(|| {
+        ui.quiet.set(false);
+        if item_id.is_some() && details.with_untracked(|d| d.as_ref().map(|o| o.item.id.clone())) == item_id {
+            details.set(None);
+        }
+    });
+    start_stream(action, launch);
+}
+
+/// Play on a game's page. If the PC is ready, in; otherwise the launch goes in
+/// when it is (see `classify_launch_msg`), or starts again if it had stopped.
+fn play_game_page(
+    base: &str,
+    item: &Item,
+    launch: RwSignal<Option<LaunchSession>>,
+    ui: LaunchUi,
+    details: RwSignal<Option<Opening>>,
+    active_launch: ActiveLaunch,
+) {
+    let mine = launch.get_untracked().filter(|s| s.item_id == item.id);
+    let active = active_launch.borrow().as_deref() == Some(item.id.as_str());
+    match mine {
+        Some(s) if active && s.phase == "ready" && s.action.is_some() => {
+            ui.play_pressed.set(true);
+            if let Some(action) = s.action {
+                begin_stream(action, launch, ui, details, &active_launch);
+            }
+        }
+        Some(s) if active && s.phase != "failed" => ui.play_pressed.set(true),
+        _ => {
+            start_launch(base, target_for(base, item), None, false, false, launch, ui, active_launch);
+            ui.play_pressed.set(true);
+        }
+    }
+}
+
+/// Leaving a game's page, however: a granted claim is kept, with the waking PC,
+/// for the next game; a prompt is cancelled as the launch screen does.
+fn leave_game_page(
+    base: &str,
+    item: &Item,
+    launch: RwSignal<Option<LaunchSession>>,
+    ui: LaunchUi,
+    active_launch: ActiveLaunch,
+) {
+    if item.item_type != ItemType::Game {
+        return;
+    }
+    let mine = launch.get_untracked().filter(|s| s.item_id == item.id && ui.quiet.get_untracked());
+    match page_back(mine.as_ref()) {
+        PageBack::Close => {}
+        PageBack::Cancel => cancel_launch(base, launch, active_launch),
+        PageBack::Leave => {
+            // Not going in after all: a `ready` arriving now must not start the game.
+            ui.play_pressed.set(false);
+            let base = base.to_string();
+            let item_id = item.id.clone();
+            spawn_local(async move {
+                if let Err(e) = api::launch_leave(&base, &item_id).await {
+                    leptos::logging::error!("launch_leave failed: {e}");
+                }
+            });
+        }
+    }
 }
 
 /// A store's own client, launched like a game.
@@ -326,6 +457,7 @@ fn start_store_launch(
     source: &str,
     title: &str,
     launch: RwSignal<Option<LaunchSession>>,
+    ui: LaunchUi,
     active_launch: ActiveLaunch,
 ) {
     let target = LaunchTarget {
@@ -334,7 +466,7 @@ fn start_store_launch(
         store: Some(source.to_string()),
         ..Default::default()
     };
-    start_launch(base, target, false, launch, active_launch);
+    start_launch(base, target, None, false, true, launch, ui, active_launch);
 }
 
 /// A Moonlight launch the backend has cleared: start it, and hold the loading
@@ -403,13 +535,8 @@ fn activate_item(
             series.set(item.series_id().map(str::to_string));
             return;
         }
-        // A game opens its details, with Play focused, so each game has a visible Play
-        // button and a way to see where it comes from. Hero Play skips this.
-        SelectRoute::Overlay => {
-            overlay.set(Some(item));
-            return;
-        }
-        // Play on the page goes in through the poster.
+        // Play on the page goes in through the poster. A game's page also starts
+        // getting the gaming PC ready as it opens. Hero Play skips the page.
         SelectRoute::DetailsPage => {
             open_details_page(item, details);
             return;
@@ -463,6 +590,145 @@ fn cancel_launch(base: &str, launch: RwSignal<Option<LaunchSession>>, active_lau
     // overlay we're about to dismiss.
     *active_launch.borrow_mut() = None;
     launch.set(None);
+}
+
+type Installs = RwSignal<std::collections::HashMap<String, InstallJob>>;
+
+/// Install a game. A refusal is kept as a failed job, so the reason is shown
+/// where the Install button was: the backend forwards game-sync's own
+/// explanation, and it is the actionable one.
+fn install_game(base: &str, item_id: &str, installs: Installs) {
+    let base = base.to_string();
+    let id = item_id.to_string();
+    spawn_local(async move {
+        if let Err(e) = api::start_install(&base, &id).await {
+            leptos::logging::error!("install failed: {e}");
+            let job = InstallJob {
+                job_id: String::new(),
+                game_id: id.clone(),
+                state: "failed".to_string(),
+                percent: None,
+                bytes_done: None,
+                bytes_total: None,
+                eta: None,
+                reason: Some(e),
+                cancellable: false,
+            };
+            installs.update(|m| {
+                m.insert(id, job);
+            });
+        }
+    });
+}
+
+fn cancel_game_install(base: &str, item_id: &str, job_id: String) {
+    let base = base.to_string();
+    let id = item_id.to_string();
+    spawn_local(async move {
+        if let Err(e) = api::cancel_install(&base, &id, &job_id).await {
+            leptos::logging::error!("cancel install failed: {e}");
+        }
+    });
+}
+
+/// What a game's page needs from the app.
+struct GamePage {
+    base: String,
+    item: Item,
+    launch: RwSignal<Option<LaunchSession>>,
+    ui: LaunchUi,
+    warm_profile: RwSignal<Option<String>>,
+    details: RwSignal<Option<Opening>>,
+    installs: Installs,
+    active_launch: ActiveLaunch,
+    /// Keep or cancel the page's launch as it goes (see `leave_game_page`).
+    leave: Rc<dyn Fn()>,
+    /// Back, as the remote's.
+    close: Rc<dyn Fn()>,
+    requests_media: RwSignal<Option<String>>,
+    browsing: RwSignal<bool>,
+    browse_source: RwSignal<String>,
+    rows: RwSignal<Vec<Row>>,
+}
+
+/// A game's page's launch and controls, wired to the app.
+fn game_extras(page: GamePage) -> GameExtras {
+    let GamePage {
+        base, item, launch, ui, warm_profile, details, installs, active_launch, leave, close, requests_media,
+        browsing, browse_source, rows,
+    } = page;
+    let id = item.id.clone();
+    let on_install = Callback::new({
+        let (base, id) = (base.clone(), id.clone());
+        move |_| install_game(&base, &id, installs)
+    });
+    let on_cancel_install = Callback::new({
+        let (base, id) = (base.clone(), id.clone());
+        move |job_id: String| cancel_game_install(&base, &id, job_id)
+    });
+    let on_source = Callback::new(move |source: String| {
+        leave();
+        batch(|| {
+            details.set(None);
+            requests_media.set(None);
+            // Remounts with the filter if the library was open.
+            browsing.set(false);
+            browse_source.set(source);
+            browsing.set(true);
+        });
+    });
+    // The share is saved first, then claimed again with it.
+    let on_profile = Callback::new({
+        let (base, item, active_launch) = (base.clone(), item.clone(), active_launch.clone());
+        move |profile: String| {
+            let (base, item, active_launch) = (base.clone(), item.clone(), active_launch.clone());
+            spawn_local(async move {
+                if let Err(e) = api::put_gpu_profile(&base, &item.id, &profile).await {
+                    leptos::logging::error!("put_gpu_profile failed: {e}");
+                    return;
+                }
+                let still_open = details.with_untracked(|d| d.as_ref().map(|o| o.item.id == item.id)) == Some(true);
+                if still_open && is_launchable_game(&item) {
+                    let target = target_for(&base, &item);
+                    start_launch(&base, target, Some(profile), false, false, launch, ui, active_launch);
+                }
+            });
+        }
+    });
+    let on_prompt = Callback::new(move |prompt: Prompt| match prompt {
+        Prompt::Confirm => confirm_launch(&base, launch),
+        Prompt::Replace => {
+            start_launch(&base, target_for(&base, &item), None, true, false, launch, ui, active_launch.clone());
+            // "Quit it and play".
+            ui.play_pressed.set(true);
+        }
+        Prompt::Resume => {
+            details.set(None);
+            // Only a game this backend started can be named.
+            let running = take_running_app().and_then(|id| {
+                rows.with_untracked(|rows| rows.iter().flat_map(|r| r.items.iter()).find(|i| i.id == id).cloned())
+            });
+            match running {
+                Some(item) => {
+                    try_start_game_launch(&base, &item, launch, ui, active_launch.clone());
+                }
+                None => launch.set(None),
+            }
+        }
+        Prompt::Cancel => {
+            cancel_launch(&base, launch, active_launch.clone());
+            close();
+        }
+    });
+    GameExtras {
+        session: launch.into(),
+        warm_profile: warm_profile.into(),
+        on_install,
+        on_cancel_install,
+        on_source: Some(on_source),
+        on_profile,
+        on_prompt,
+    }
 }
 
 #[component]
@@ -554,6 +820,9 @@ pub fn App() -> impl IntoView {
         }
     });
     let launch = create_rw_signal(None::<LaunchSession>);
+    let ui = LaunchUi { quiet: create_rw_signal(false), play_pressed: create_rw_signal(false) };
+    // The GPU share a claim kept from the last game has, as a game's page opened.
+    let warm_profile = create_rw_signal(None::<String>);
     // The owned-catalogue screen. Kept out of the row so the homescreen
     // never carries hundreds of titles.
     let browsing = create_rw_signal(false);
@@ -627,7 +896,9 @@ pub fn App() -> impl IntoView {
     });
     // A prompt or failure takes the remote's focus, so Select acts on its buttons.
     create_effect(move |_| {
-        if launch.with(|s| s.as_ref().map(|s| s.phase == "app_running" || s.phase == "failed" || s.phase == "pending_confirmation")) == Some(true) {
+        if !ui.quiet.get()
+            && launch.with(|s| s.as_ref().map(|s| s.phase == "app_running" || s.phase == "failed" || s.phase == "pending_confirmation")) == Some(true)
+        {
             let key = launch.with_untracked(|s| s.as_ref().map(|s| format!("{}{}", s.item_id, s.phase))).unwrap_or_default();
             dom_nav::after_render(move || dom_nav::enter(LAUNCH_SCOPE, &key));
         }
@@ -667,7 +938,11 @@ pub fn App() -> impl IntoView {
             // a redelivered `ready` starting the wrong game; a `failed`
             // racing a cancel resurrecting a dismissed overlay).
             let current = active_launch.borrow().clone();
-            match classify_launch_msg(current.as_deref(), &session) {
+            let action = classify_launch_msg(current.as_deref(), &session, ui.play_pressed.get_untracked());
+            if action != LaunchMsgAction::Ignore {
+                note_waking(&session, now_s());
+            }
+            match action {
                 LaunchMsgAction::Ignore => {}
                 LaunchMsgAction::Show => {
                     launch.set(Some(session));
@@ -680,11 +955,10 @@ pub fn App() -> impl IntoView {
                 }
                 LaunchMsgAction::Dispatch => {
                     // Spec: a `ready` session with an action means the VM is
-                    // up. Clear active first so a duplicate `ready` classifies
-                    // as Ignore rather than dispatching twice.
-                    *active_launch.borrow_mut() = None;
+                    // up, and Play has been pressed.
                     if let Some(action) = session.action.clone() {
-                        start_stream(action, launch);
+                        launch.set(Some(session));
+                        begin_stream(action, launch, ui, details, &active_launch);
                     }
                 }
             }
@@ -703,14 +977,33 @@ pub fn App() -> impl IntoView {
     // entry parked means a pop always has something to consume: we close the
     // topmost layer and re-park, so Back unwinds the UI rather than leaving
     // the page.
-    // Back on a film's page: its poster goes back to its card, if that's still there.
-    let close_details = move || {
-        let to = details.with_untracked(|d| d.as_ref().and_then(|o| card_on_screen(&o.item.id)).map(|(_, r, _)| r));
-        if !details_page::request_close(to) {
-            details.set(None);
+    // Leaving a game's page keeps a granted claim for the next game (see
+    // `leave_game_page`). Every way off the page goes through here.
+    let leave_page: Rc<dyn Fn()> = {
+        let base = base.clone();
+        let active_launch = active_launch.clone();
+        Rc::new(move || {
+            if let Some(o) = details.get_untracked() {
+                leave_game_page(&base, &o.item, launch, ui, active_launch.clone());
+            }
+        })
+    };
+    // Back on a page: its poster goes back to its card, if that's still there.
+    let close_details = {
+        let leave_page = leave_page.clone();
+        move || {
+            if details_page::is_closing() {
+                return;
+            }
+            leave_page();
+            let to = details.with_untracked(|d| d.as_ref().and_then(|o| card_on_screen(&o.item.id)).map(|(_, r, _)| r));
+            if !details_page::request_close(to) {
+                details.set(None);
+            }
         }
     };
     {
+        let close_details = close_details.clone();
         let closed_a_layer = move || {
             if launcher.active() {
                 launcher.send(Event::Back);
@@ -852,7 +1145,7 @@ pub fn App() -> impl IntoView {
     let open_details = move |item: Item| {
         if item.item_type == ItemType::Series {
             series.set(item.series_id().map(str::to_string));
-        } else if is_film(&item) {
+        } else if is_film(&item) || item.item_type == ItemType::Game {
             open_details_page(item, details);
         } else {
             overlay.set(Some(item));
@@ -949,14 +1242,19 @@ pub fn App() -> impl IntoView {
         let base_for_input = base.clone();
         let idle_for_input = idle.clone();
         let active_launch_for_input = active_launch.clone();
+        let close_details = close_details.clone();
         // Every layer shut and the Home section at its start, from anywhere.
-        let go_home = move || {
-            if launcher.active() {
-                launcher.send(Event::Back);
+        let go_home = {
+            let leave_page = leave_page.clone();
+            move || {
+                if launcher.active() {
+                    launcher.send(Event::Back);
+                }
+                leave_page();
+                playing.set(None);
+                details.set(None);
+                choose_section(Section::Home);
             }
-            playing.set(None);
-            details.set(None);
-            choose_section(Section::Home);
         };
         input::register_input(move |dir| {
             // A key press should always bring the focused card to you; only a
@@ -974,7 +1272,7 @@ pub fn App() -> impl IntoView {
             // buttons are otherwise unreachable on a remote/gamepad-only TV,
             // and focus must not move under the opaque overlay. Checked first,
             // before any playing/overlay/focus handling below.
-            if let Some(session) = launch.get_untracked() {
+            if let Some(session) = launch.get_untracked().filter(|_| !ui.quiet.get_untracked()) {
                 if matches!(dir, Direction::Left | Direction::Right | Direction::Up | Direction::Down) {
                     dom_nav::step(LAUNCH_SCOPE, dir);
                     return;
@@ -1248,6 +1546,7 @@ pub fn App() -> impl IntoView {
                                 &base_for_input,
                                 &item,
                                 launch,
+                                ui,
                                 active_launch_for_input.clone(),
                             )
                         {
@@ -1329,6 +1628,7 @@ pub fn App() -> impl IntoView {
         }
     }
     let base_for_details = base.clone();
+    let active_launch_for_details = active_launch.clone();
     view! {
         <main id="home-player-root" data-testid="root">
             // Nothing to show yet: say why, rather than presenting a black
@@ -1426,7 +1726,8 @@ pub fn App() -> impl IntoView {
                                         || scrolled.get() || rail_open.get()
                                         || overlay.get().is_some() || settings_open.get()
                                         || playing.get().is_some() || browsing.get()
-                                        || series.get().is_some() || launch.get().is_some()
+                                        || series.get().is_some()
+                                        || (launch.get().is_some() && !ui.quiet.get())
                                         || details.get().is_some() || launcher.phase.get() != Phase::Idle
                                 })
                                 on_slide_end=Callback::new(move |_| turn_slide(1))
@@ -1446,6 +1747,7 @@ pub fn App() -> impl IntoView {
                                         &base_for_play,
                                         &hi_for_play,
                                         launch,
+                                        ui,
                                         active_launch_for_play.clone(),
                                     );
                                     if !started_game_launch {
@@ -1545,7 +1847,7 @@ pub fn App() -> impl IntoView {
                                 context_item.set(None);
                                 let it = for_primary.clone();
                                 // What the hero's Play does: straight in, details skipped.
-                                if try_start_game_launch(&base, &it, launch, active_launch.clone()) {
+                                if try_start_game_launch(&base, &it, launch, ui, active_launch.clone()) {
                                     return;
                                 }
                                 if it.item_type == ItemType::Game {
@@ -1594,7 +1896,7 @@ pub fn App() -> impl IntoView {
                                 let title = stores.with_untracked(|all| {
                                     all.iter().find(|(s, _)| *s == source).map(|(_, t)| t.clone())
                                 }).unwrap_or_default();
-                                start_store_launch(&base, &source, &title, launch, active_launch.clone());
+                                start_store_launch(&base, &source, &title, launch, ui, active_launch.clone());
                             }
                         })
                         items=browse_items total=browse_total focus=browse_focus
@@ -1651,39 +1953,9 @@ pub fn App() -> impl IntoView {
                     <DetailOverlay
                         item
                         base
-                        on_install=Callback::new(move |_| {
-                            let base = base_for_install.clone();
-                            let id = item_for_install.clone();
-                            spawn_local(async move {
-                                if let Err(e) = api::start_install(&base, &id).await {
-                                    // The backend forwards game-sync's own
-                                    // explanation; it is the actionable one.
-                                    leptos::logging::error!("install failed: {e}");
-                                    let job = InstallJob {
-                                        job_id: String::new(),
-                                        game_id: id.clone(),
-                                        state: "failed".to_string(),
-                                        percent: None,
-                                        bytes_done: None,
-                                        bytes_total: None,
-                                        eta: None,
-                                        reason: Some(e),
-                                        cancellable: false,
-                                    };
-                                    installs.update(|m| {
-                                        m.insert(id, job);
-                                    });
-                                }
-                            });
-                        })
+                        on_install=Callback::new(move |_| install_game(&base_for_install, &item_for_install, installs))
                         on_cancel_install=Callback::new(move |job_id: String| {
-                            let base = base_for_cancel.clone();
-                            let id = item_for_cancel.clone();
-                            spawn_local(async move {
-                                if let Err(e) = api::cancel_install(&base, &id, &job_id).await {
-                                    leptos::logging::error!("cancel install failed: {e}");
-                                }
-                            });
+                            cancel_game_install(&base_for_cancel, &item_for_cancel, job_id)
                         })
                         on_close=Callback::new(move |_| overlay.set(None))
                         on_series=Callback::new(move |id: String| {
@@ -1706,6 +1978,7 @@ pub fn App() -> impl IntoView {
                                     &base_for_play,
                                     &it,
                                     launch,
+                                    ui,
                                     active_launch_for_play.clone(),
                                 );
                                 if started_game_launch {
@@ -1731,10 +2004,50 @@ pub fn App() -> impl IntoView {
             })}
             {
                 let base = base_for_details;
+                let active_launch = active_launch_for_details;
+                let leave_page = leave_page.clone();
+                let close_page: Rc<dyn Fn()> = Rc::new(close_details.clone());
                 move || details.get().map(|Opening { item, from, picture }| {
                     let for_play = item.clone();
                     let picture = picture.or_else(|| details_page::default_picture(&item, &base));
                     let shown = picture.clone();
+                    let on_close = Callback::new(move |_| details.set(None));
+                    let on_series = Callback::new(move |(id, season): (String, Option<i32>)| {
+                        batch(|| {
+                            details.set(None);
+                            series_season.set(season);
+                            series.set(Some(id));
+                        });
+                    });
+                    if item.item_type == ItemType::Game {
+                        // Opening the page is wanting to play: the PC starts getting ready now.
+                        claim_for_page(&base, &item, launch, ui, warm_profile, active_launch.clone());
+                        let extras = game_extras(GamePage {
+                            base: base.clone(),
+                            item: item.clone(),
+                            launch,
+                            ui,
+                            warm_profile,
+                            details,
+                            installs,
+                            active_launch: active_launch.clone(),
+                            leave: leave_page.clone(),
+                            close: close_page.clone(),
+                            requests_media,
+                            browsing,
+                            browse_source,
+                            rows,
+                        });
+                        let base_for_play = base.clone();
+                        let active_launch = active_launch.clone();
+                        return view! {
+                            <DetailsPage item base=base.clone() from picture=shown game=extras
+                                on_play=Callback::new(move |_| {
+                                    play_game_page(&base_for_play, &for_play, launch, ui, details, active_launch.clone())
+                                })
+                                on_close on_series />
+                        };
+                    }
                     view! {
                         <DetailsPage item base=base.clone() from picture=shown
                             on_play=Callback::new(move |from: PlayFrom| {
@@ -1751,17 +2064,14 @@ pub fn App() -> impl IntoView {
                                 };
                                 launcher.play_film(&for_play, from, source);
                             })
-                            on_close=Callback::new(move |_| details.set(None))
-                            on_series=Callback::new(move |(id, season): (String, Option<i32>)| {
-                                batch(|| {
-                                    details.set(None);
-                                    series_season.set(season);
-                                    series.set(Some(id));
-                                });
-                            }) />
+                            on_close on_series />
                     }
                 })
             }
+            // How the gaming PC is getting on, after Back on a game's page.
+            <PcPill session=Signal::derive(move || {
+                launch.get().filter(|_| ui.quiet.get() && details.with(|d| d.is_none()))
+            }) />
             {move || playing.get().map(|url| view! {
                 <PlayerView url base=backend_base_url() play_pause
                     held=Signal::derive(move || launcher.held.get())
@@ -1779,14 +2089,15 @@ pub fn App() -> impl IntoView {
                 let active_launch_for_cancel = active_launch.clone();
                 view! {
                     <LaunchOverlay
-                        session=launch
+                        // A game page's launch is on its page, or the pill's.
+                        session=Signal::derive(move || launch.get().filter(|_| !ui.quiet.get()))
                         on_confirm=Callback::new(move |_| confirm_launch(&base_for_confirm, launch))
                         on_replace=Callback::new({
                             let base = base_for_replace.clone();
                             let active_launch = active_launch_for_replace.clone();
                             move |_| {
                                 if let Some(target) = launch_target() {
-                                    start_launch(&base, target, true, launch, active_launch.clone());
+                                    start_launch(&base, target, None, true, true, launch, ui, active_launch.clone());
                                 }
                             }
                         })
@@ -1802,7 +2113,7 @@ pub fn App() -> impl IntoView {
                                 });
                                 match running {
                                     Some(item) => {
-                                        try_start_game_launch(&base, &item, launch, active_launch.clone());
+                                        try_start_game_launch(&base, &item, launch, ui, active_launch.clone());
                                     }
                                     None => launch.set(None),
                                 }

@@ -1,6 +1,8 @@
 use gloo_timers::future::TimeoutFuture;
-use home_player_web::components::details_page::{default_picture, resume_label, DetailsPage, Picture, PlayFrom};
-use home_player_web::model::{Action, ActionType, Item, ItemType};
+use home_player_web::components::details_page::{
+    default_picture, resume_label, DetailsPage, GameExtras, Picture, PlayFrom, Prompt,
+};
+use home_player_web::model::{Action, ActionType, Item, ItemType, LaunchSession};
 use leptos::*;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -147,4 +149,146 @@ fn without_a_card_films_show_posters_and_episodes_stills() {
     assert_eq!(poster, Picture { src: "http://b/proxy/jellyfin/poster.jpg".into(), landscape: false });
     let still = default_picture(&episode(), "http://b").unwrap();
     assert_eq!(still, Picture { src: "http://b/proxy/jellyfin/still.jpg".into(), landscape: true });
+}
+
+fn game(state: &str) -> Item {
+    let installed = state == "installed";
+    Item {
+        id: "gamesync:7".into(),
+        title: "Elden Ring".into(),
+        subtitle: Some("steam".into()),
+        item_type: ItemType::Game,
+        image_url: Some("/proxy/gamesync/backdrop.jpg".into()),
+        poster_url: Some("/proxy/gamesync/poster.jpg".into()),
+        logo_url: None,
+        progress: None,
+        metadata: serde_json::json!({"state": state, "source": "steam", "gpu_profile": "Q-24C",
+            "description": "Rise, Tarnished."}),
+        action: if installed {
+            Action { action_type: ActionType::Moonlight, value: "gaming\tElden Ring".into() }
+        } else {
+            Action { action_type: ActionType::Details, value: "gamesync:7".into() }
+        },
+    }
+}
+
+fn game_session(phase: &str, profile: Option<&str>) -> LaunchSession {
+    LaunchSession {
+        msg_type: "launch_session".into(),
+        item_id: "gamesync:7".into(),
+        phase: phase.into(),
+        reason: Some("blocked by active session on gaming-2".into()),
+        blocked_by: vec!["gaming-2".into()],
+        action: None,
+        profile: profile.map(str::to_string),
+        release_at: None,
+    }
+}
+
+/// A game's page with its extras; `prompted` records the prompt buttons pressed.
+fn mount_game(
+    item: Item,
+    session: Option<LaunchSession>,
+    warm: Option<&str>,
+    prompted: Rc<RefCell<Vec<Prompt>>>,
+) -> web_sys::HtmlElement {
+    let warm = warm.map(str::to_string);
+    mount(move || {
+        let session = create_rw_signal(session);
+        let warm = create_rw_signal(warm);
+        let extras = GameExtras {
+            session: session.into(),
+            warm_profile: warm.into(),
+            on_install: Callback::new(|_| {}),
+            on_cancel_install: Callback::new(|_: String| {}),
+            on_source: None,
+            on_profile: Callback::new(|_: String| {}),
+            on_prompt: Callback::new(move |p: Prompt| prompted.borrow_mut().push(p)),
+        };
+        view! {
+            <DetailsPage item base="http://127.0.0.1:1".to_string() from=None
+                on_play=Callback::new(|_| {}) on_close=Callback::new(|_| {}) game=extras />
+        }
+        .into_view()
+    })
+}
+
+#[wasm_bindgen_test]
+async fn game_page_shows_mismatch_text() {
+    let container = mount_game(
+        game("installed"),
+        Some(game_session("allocating", Some("Q-24C"))),
+        Some("Q-8C"),
+        Rc::default(),
+    );
+    TimeoutFuture::new(50).await;
+    let text = container.text_content().unwrap_or_default();
+    assert!(
+        text.contains("This game needs a bigger share of the graphics card. The PC restarts, about 90 s."),
+        "{text}"
+    );
+    assert!(text.contains("Getting the gaming PC ready"), "{text}");
+    container.remove();
+}
+
+#[wasm_bindgen_test]
+async fn game_page_with_the_same_share_says_nothing_about_restarting() {
+    let container = mount_game(
+        game("installed"),
+        Some(game_session("ready", Some("Q-24C"))),
+        Some("Q-24C"),
+        Rc::default(),
+    );
+    TimeoutFuture::new(50).await;
+    let text = container.text_content().unwrap_or_default();
+    assert!(!text.contains("The PC restarts"), "{text}");
+    let status = container.query_selector(".details-status").unwrap().expect("status line");
+    assert_eq!(status.text_content().as_deref(), Some("Gaming PC ready"));
+    container.remove();
+}
+
+#[wasm_bindgen_test]
+async fn game_page_offers_play_and_the_gpu_choice() {
+    let container = mount_game(game("installed"), None, None, Rc::default());
+    TimeoutFuture::new(50).await;
+    let play = container.query_selector("[data-nav=play]").unwrap().expect("Play");
+    let active = web_sys::window().unwrap().document().unwrap().active_element().unwrap();
+    assert!(active.is_same_node(Some(&play)), "Play must have focus");
+    for p in ["Q-8C", "Q-12C", "Q-24C"] {
+        assert!(container.query_selector(&format!("[data-nav=profile-{p}]")).unwrap().is_some(), "{p}");
+    }
+    let recommended = container.query_selector("[data-nav=profile-Q-24C]").unwrap().unwrap();
+    assert!(recommended.class_list().contains("recommended"));
+    assert!(container.query_selector("[data-nav=install]").unwrap().is_none());
+    container.remove();
+}
+
+#[wasm_bindgen_test]
+async fn a_game_not_installed_offers_install_and_no_play() {
+    let container = mount_game(game("not_installed"), None, None, Rc::default());
+    TimeoutFuture::new(50).await;
+    assert!(container.query_selector("[data-nav=play]").unwrap().is_none());
+    let install = container.query_selector("[data-nav=install]").unwrap().expect("Install");
+    assert_eq!(install.text_content().as_deref(), Some("Install"));
+    assert!(container.query_selector(".details-status").unwrap().is_none());
+    container.remove();
+}
+
+#[wasm_bindgen_test]
+async fn a_prompt_before_play_shows_on_the_page() {
+    let prompted = Rc::new(RefCell::new(Vec::new()));
+    let container = mount_game(
+        game("installed"),
+        Some(game_session("pending_confirmation", None)),
+        None,
+        prompted.clone(),
+    );
+    TimeoutFuture::new(50).await;
+    let text = container.text_content().unwrap_or_default();
+    assert!(text.contains("In use by gaming-2"), "{text}");
+    let confirm = container.query_selector("[data-nav=confirm]").unwrap().expect("Suspend it");
+    assert_eq!(confirm.text_content().as_deref(), Some("Suspend it"));
+    confirm.dyn_into::<web_sys::HtmlElement>().unwrap().click();
+    assert_eq!(*prompted.borrow(), vec![Prompt::Confirm]);
+    container.remove();
 }

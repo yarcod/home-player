@@ -247,6 +247,20 @@ pub async fn report_stream_ended(base: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Leave a game's page: the backend keeps a granted claim (and the waking PC)
+/// for a while, and cancels anything earlier.
+pub async fn launch_leave(base: &str, item_id: &str) -> Result<(), String> {
+    let url = format!("{}/games/{}/launch/leave", base.trim_end_matches('/'), item_id);
+    let resp = Request::post(&url)
+        .send()
+        .await
+        .map_err(|e| format!("POST {url} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("{url} returned {}", resp.status()));
+    }
+    Ok(())
+}
+
 /// Fetch the server-stored GPU profile override for a game, if any.
 pub async fn get_gpu_profile(base: &str, item_id: &str) -> Result<Option<String>, String> {
     let url = format!("{}/games/{}/gpu-profile", base.trim_end_matches('/'), item_id);

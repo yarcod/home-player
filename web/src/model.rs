@@ -104,6 +104,13 @@ pub struct LaunchSession {
     pub blocked_by: Vec<String>,
     #[serde(default)]
     pub action: Option<Action>,
+    /// The GPU share the claim is for (`Q-8C`, …).
+    #[serde(default)]
+    pub profile: Option<String>,
+    /// When the backend lets go of a claim kept after Back, in epoch seconds.
+    /// Only the vm's current owner carries one.
+    #[serde(default)]
+    pub release_at: Option<f64>,
 }
 
 /// The trailing card on the games row that opens the owned catalogue.
