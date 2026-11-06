@@ -45,12 +45,13 @@ mod tests {
     }
 
     #[test]
-    fn exposes_exactly_the_ten_methods() {
+    fn exposes_exactly_the_eleven_methods() {
         for name in [
             "capabilities",
             "launch",
             "showDesktop",
             "hideOverlay",
+            "askVolumeLimit",
             "goHome",
             "power",
             "holdFront",
@@ -61,7 +62,7 @@ mod tests {
             assert!(BRIDGE_JS.contains(&format!("{name}: function")), "{name}");
         }
         // No other method hangs off it.
-        assert_eq!(BRIDGE_JS.matches(": function").count(), 10);
+        assert_eq!(BRIDGE_JS.matches(": function").count(), 11);
     }
 
     #[test]
@@ -78,6 +79,7 @@ mod tests {
         assert!(BRIDGE_JS.contains("bridge_launch"));
         assert!(BRIDGE_JS.contains("bridge_show_desktop"));
         assert!(BRIDGE_JS.contains("bridge_hide_overlay"));
+        assert!(BRIDGE_JS.contains("bridge_ask_volume_limit"));
         assert!(BRIDGE_JS.contains("bridge_go_home"));
         assert!(BRIDGE_JS.contains("bridge_power"));
         assert!(BRIDGE_JS.contains("bridge_hold_front"));
@@ -85,6 +87,6 @@ mod tests {
         assert!(BRIDGE_JS.contains("bridge_stop_stream"));
         assert!(BRIDGE_JS.contains("bridge_leave_app"));
         // Those are the ONLY invoke targets in the script.
-        assert_eq!(BRIDGE_JS.matches("getInvoke()(").count(), 9);
+        assert_eq!(BRIDGE_JS.matches("getInvoke()(").count(), 10);
     }
 }

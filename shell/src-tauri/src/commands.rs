@@ -55,6 +55,15 @@ pub fn bridge_hide_overlay(app: tauri::AppHandle) {
     crate::windows::hide_overlay(&app);
 }
 
+/// The receiver reached its safe limit: ask, in the overlay and with focus,
+/// whether to go louder. Not over a menu already open there.
+#[tauri::command]
+pub fn bridge_ask_volume_limit(app: tauri::AppHandle) {
+    if !crate::windows::overlay_open(&app) {
+        crate::windows::show_overlay(&app, crate::windows::OverlayMode::Limit);
+    }
+}
+
 /// Bring the homescreen forward and send it home.
 #[tauri::command]
 pub fn bridge_go_home(app: tauri::AppHandle) {

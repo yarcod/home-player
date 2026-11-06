@@ -195,6 +195,7 @@ fn grid_moves_by_row_and_stops_at_edges() {
 fn overlay_modes_parse() {
     assert_eq!(OverlayMode::from_str("power"), Some(OverlayMode::Power));
     assert_eq!(OverlayMode::from_str("game"), Some(OverlayMode::Game));
+    assert_eq!(OverlayMode::from_str("limit"), Some(OverlayMode::Limit));
     assert_eq!(OverlayMode::from_str("other"), None);
 }
 

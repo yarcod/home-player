@@ -95,6 +95,11 @@ pub async fn hide_overlay() -> Result<(), String> {
     call_async("hideOverlay", &js_sys::Array::new()).await
 }
 
+/// Ask, in the overlay with focus, whether to go past the safe volume.
+pub async fn ask_volume_limit() -> Result<(), String> {
+    call_async("askVolumeLimit", &js_sys::Array::new()).await
+}
+
 /// Bring the homescreen forward from wherever, and send it home.
 pub async fn go_home() -> Result<(), String> {
     call_async("goHome", &js_sys::Array::new()).await

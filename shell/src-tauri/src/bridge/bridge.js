@@ -32,6 +32,9 @@
     hideOverlay: function () {
       return getInvoke()("bridge_hide_overlay");
     },
+    askVolumeLimit: function () {
+      return getInvoke()("bridge_ask_volume_limit");
+    },
     goHome: function () {
       return getInvoke()("bridge_go_home");
     },

@@ -25,6 +25,8 @@ pub enum OverlayMode {
     Game,
     /// Only the volume bar, over a game or app that keeps its focus and input.
     Volume,
+    /// "Louder than the safe limit?" — takes focus like the menus.
+    Limit,
 }
 
 impl OverlayMode {
@@ -33,6 +35,7 @@ impl OverlayMode {
             OverlayMode::Power => "power",
             OverlayMode::Game => "game",
             OverlayMode::Volume => "volume",
+            OverlayMode::Limit => "limit",
         }
     }
 }
@@ -169,6 +172,7 @@ mod tests {
         );
         assert!(overlay_js(OverlayMode::Game).ends_with(r#"("game");"#));
         assert!(overlay_js(OverlayMode::Volume).ends_with(r#"("volume");"#));
+        assert!(overlay_js(OverlayMode::Limit).ends_with(r#"("limit");"#));
     }
 
     #[test]

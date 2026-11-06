@@ -656,6 +656,11 @@ pub async fn receiver_volume(base: &str, step: &str) -> Result<(), String> {
     ha_post(ha_url(base, "/receiver/volume"), Some(json!({ "step": step }))).await
 }
 
+/// Yes to going louder than the safe limit: lifts it and takes one step up.
+pub async fn receiver_volume_unlock(base: &str) -> Result<(), String> {
+    ha_post(ha_url(base, "/receiver/volume/unlock"), None).await
+}
+
 /// Turn the TV "on" or "off".
 pub async fn tv_power(base: &str, action: &str) -> Result<(), String> {
     ha_post(ha_url(base, &format!("/tv/{action}")), None).await

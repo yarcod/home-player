@@ -31,7 +31,7 @@ fn bar_fills_to_the_receivers_maximum() {
 fn reads_the_ws_message() {
     let v = parse_receiver_volume(r#"{"type":"receiver_volume","level":0.455,"muted":false}"#)
         .expect("a receiver_volume message");
-    assert_eq!(v, ReceiverVolume { level: 0.455, muted: false });
+    assert_eq!(v, ReceiverVolume { level: 0.455, muted: false, ..Default::default() });
     assert!(parse_receiver_volume(r#"{"type":"rows_updated"}"#).is_none());
     assert!(parse_receiver_volume("not json").is_none());
 }
@@ -52,14 +52,38 @@ async fn appears_with_the_level_and_number() {
     let bar = container.query_selector("[data-testid='volume-bar']").unwrap().expect("bar");
     assert!(!bar.class_list().contains("shown"), "hidden until a level arrives");
 
-    volume.set(Some(ReceiverVolume { level: 0.455, muted: false }));
+    volume.set(Some(ReceiverVolume { level: 0.455, muted: false, ..Default::default() }));
     gloo_timers::future::TimeoutFuture::new(0).await;
     assert!(bar.class_list().contains("shown"));
     let number = container.query_selector("[data-testid='volume-number']").unwrap().unwrap();
     assert_eq!(number.text_content().unwrap(), "45.5");
 
-    volume.set(Some(ReceiverVolume { level: 0.455, muted: true }));
+    volume.set(Some(ReceiverVolume { level: 0.455, muted: true, ..Default::default() }));
     gloo_timers::future::TimeoutFuture::new(0).await;
     assert_eq!(number.text_content().unwrap(), "Muted");
+    container.remove();
+}
+
+#[wasm_bindgen_test]
+fn reads_the_limit() {
+    let v = parse_receiver_volume(
+        r#"{"type":"receiver_volume","level":0.6,"muted":false,"limit":0.6,"at_limit":true}"#,
+    )
+    .unwrap();
+    assert!(v.at_limit);
+    assert_eq!(v.limit, Some(0.6));
+}
+
+/// At the limit the bar says so, and marks where the limit is.
+#[wasm_bindgen_test]
+async fn at_the_limit_says_so() {
+    let container = mount_container();
+    let volume = leptos::create_rw_signal(None::<ReceiverVolume>);
+    leptos::mount_to(container.clone(), move || leptos::view! { <VolumeBar volume=volume /> });
+    volume.set(Some(ReceiverVolume { level: 0.6, muted: false, limit: Some(0.6), at_limit: true }));
+    gloo_timers::future::TimeoutFuture::new(0).await;
+    let bar = container.query_selector("[data-testid='volume-bar']").unwrap().unwrap();
+    assert!(bar.class_list().contains("at-limit"));
+    assert!(container.query_selector("[data-testid='volume-limit-mark']").unwrap().is_some());
     container.remove();
 }

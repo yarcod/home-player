@@ -277,8 +277,14 @@ impl Item {
 
 /// The receiver's volume, pushed over `/ws` as `{type:"receiver_volume",...}`
 /// after each volume press. `level` is Home Assistant's 0-1.
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
 pub struct ReceiverVolume {
     pub level: f64,
     pub muted: bool,
+    /// The safe limit on the same 0-1 scale, when one is set.
+    #[serde(default)]
+    pub limit: Option<f64>,
+    /// A step up was refused because it would pass the limit.
+    #[serde(default)]
+    pub at_limit: bool,
 }

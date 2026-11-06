@@ -563,10 +563,17 @@ html:has(.system-overlay), body:has(.system-overlay) { background: transparent; 
               transition: opacity .35s ease, transform .35s ease; }
 .volume-bar.shown { opacity: 1; transform: translate(-50%, 0); transition-duration: .15s; }
 .volume-icon { width: 4.4rem; height: 4.4rem; flex: none; }
-.volume-track { flex: 1; height: 1.2rem; border-radius: 99rem; background: var(--glass); overflow: hidden; }
+.volume-track { flex: 1; height: 1.2rem; border-radius: 99rem; background: var(--glass); }
 .volume-fill { height: 100%; border-radius: inherit; background: var(--paper); box-shadow: 0 0 2rem var(--glow);
                transition: width .15s ease; }
 .volume-number { flex: none; min-width: 7rem; text-align: right; font-size: 3.6rem; font-weight: 600;
                  font-variant-numeric: tabular-nums; }
 .volume-bar.muted .volume-fill { opacity: .35; box-shadow: none; }
 .volume-bar.muted .volume-number { font-size: 2.8rem; color: var(--text-dim); }
+.volume-track { position: relative; }
+.volume-limit-mark { position: absolute; top: -.6rem; bottom: -.6rem; width: .4rem; margin-left: -.2rem;
+                     border-radius: 99rem; background: #f3b14d; }
+.volume-bar.at-limit .volume-number { color: #f3b14d; }
+.volume-limit { max-width: 90rem; text-align: center; }
+.volume-limit-title { margin: 0; font-size: 5.2rem; font-weight: 600; }
+.volume-limit-detail { margin: 0; font-size: 3rem; color: var(--text-dim); }

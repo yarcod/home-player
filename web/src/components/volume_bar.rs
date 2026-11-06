@@ -4,6 +4,8 @@
 //! mounted beside the homescreen and in the overlay window, which the shell
 //! brings up (without focus) over a game or app for it.
 
+use crate::bridge;
+use crate::components::system_overlay::is_overlay_view;
 use crate::config::backend_base_url;
 use crate::live::spawn_receiver_volume;
 use crate::model::ReceiverVolume;
@@ -56,9 +58,11 @@ pub fn VolumeBar(volume: RwSignal<Option<ReceiverVolume>>) -> impl IntoView {
 
     let level = move || volume.get().map(|v| v.level).unwrap_or(0.0);
     let muted = move || volume.get().is_some_and(|v| v.muted);
+    let at_limit = move || volume.get().is_some_and(|v| v.at_limit);
+    let limit = move || volume.get().and_then(|v| v.limit);
     view! {
         <div class="volume-bar" class:shown=move || shown.get() class:muted=muted
-             data-testid="volume-bar" aria-hidden="true">
+             class:at-limit=at_limit data-testid="volume-bar" aria-hidden="true">
             <svg class="volume-icon" viewBox="0 0 24 24" fill="currentColor">
                 <path d="M4 9v6h4l5 4V5L8 9H4z"/>
                 {move || if muted() {
@@ -69,6 +73,10 @@ pub fn VolumeBar(volume: RwSignal<Option<ReceiverVolume>>) -> impl IntoView {
             </svg>
             <div class="volume-track">
                 <div class="volume-fill" style:width=move || format!("{:.1}%", bar_fraction(level()) * 100.0)></div>
+                {move || limit().map(|l| view! {
+                    <div class="volume-limit-mark" data-testid="volume-limit-mark"
+                         style:left=format!("{:.1}%", bar_fraction(l) * 100.0)></div>
+                })}
             </div>
             <span class="volume-number" data-testid="volume-number">
                 {move || if muted() { "Muted".to_string() } else { marantz_display(level()) }}
@@ -77,10 +85,22 @@ pub fn VolumeBar(volume: RwSignal<Option<ReceiverVolume>>) -> impl IntoView {
     }
 }
 
-/// The bar, fed from the backend's `/ws`. Mounted once per window.
+/// The bar, fed from the backend's `/ws`. Mounted once per window. The
+/// overlay window's copy is also the one that asks the shell to bring up the
+/// "louder than the safe limit?" prompt, so it is asked once, over anything.
 #[component]
 pub fn LiveVolumeBar() -> impl IntoView {
     let volume = create_rw_signal(None::<ReceiverVolume>);
-    spawn_receiver_volume(backend_base_url(), move |v| volume.set(Some(v)));
+    let asks = is_overlay_view();
+    spawn_receiver_volume(backend_base_url(), move |v| {
+        if asks && v.at_limit {
+            spawn_local(async {
+                if let Err(e) = bridge::ask_volume_limit().await {
+                    leptos::logging::warn!("ask volume limit: {e}");
+                }
+            });
+        }
+        volume.set(Some(v));
+    });
     view! { <VolumeBar volume=volume /> }
 }
