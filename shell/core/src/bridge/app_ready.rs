@@ -18,12 +18,12 @@ pub fn parse_reply(stdout: &str, exit: Option<i32>) -> AppEvent {
         "ready" | "ok" => AppEvent::Ready,
         "" => AppEvent::Failed("no reply".into()),
         _ => match line.strip_prefix("failed") {
-            Some(reason) => AppEvent::Failed(match reason.trim() {
-                "" => "failed".into(),
-                reason => reason.into(),
-            }),
-            None if exit == Some(0) => AppEvent::Ready,
-            None => AppEvent::Failed(line.into()),
+            Some("") => AppEvent::Failed("no reason".into()),
+            Some(reason) if reason.starts_with(char::is_whitespace) => {
+                AppEvent::Failed(reason.trim().into())
+            }
+            _ if exit == Some(0) => AppEvent::Ready,
+            _ => AppEvent::Failed(line.into()),
         },
     }
 }
@@ -49,6 +49,9 @@ mod tests {
             parse_reply("failed not-installed\n", Some(1)),
             AppEvent::Failed("not-installed".into())
         );
+        assert_eq!(parse_reply("failed\n", Some(1)), AppEvent::Failed("no reason".into()));
+        // Only "failed" as a word is the launcher's failure.
+        assert_eq!(parse_reply("failedfoo\n", Some(1)), AppEvent::Failed("failedfoo".into()));
         assert_eq!(parse_reply("", Some(1)), AppEvent::Failed("no reply".into()));
         assert_eq!(parse_reply("", None), AppEvent::Failed("no reply".into()));
     }
