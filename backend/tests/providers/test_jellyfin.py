@@ -760,3 +760,38 @@ class TestEpisodeArtFallsBackToTheSeries:
         item = mapper({"Id": "x", "Name": "N", "Type": "Movie", "ImageTags": {}})
         assert item.image_url is None
         assert item.logo_url is None
+
+
+class TestUserDataWrites:
+    """Marking watched and clearing a resume point from the TV."""
+
+    @pytest.fixture
+    async def provider(self):
+        p = JellyfinProvider()
+        await p.setup({"url": "http://jf:8096", "api_token": "t", "user_id": "user1"})
+        return p
+
+    async def _post(self, provider, call):
+        resp = AsyncMock()
+        resp.raise_for_status = lambda: None
+        mock_post = AsyncMock(return_value=resp)
+        with patch.object(provider._client, "post", mock_post):
+            await call
+        return mock_post.call_args_list
+
+    async def test_set_played_posts_user_data(self, provider):
+        calls = await self._post(provider, provider.set_played("abc", True))
+        assert len(calls) == 1
+        args, kwargs = calls[0]
+        assert args[0] == "/UserItems/abc/UserData"
+        assert kwargs["params"] == {"userId": "user1"}
+        assert kwargs["json"] == {"Played": True}
+        calls = await self._post(provider, provider.set_played("abc", False))
+        assert calls[0][1]["json"] == {"Played": False}
+
+    async def test_reset_position_posts_zero(self, provider):
+        calls = await self._post(provider, provider.reset_position("abc"))
+        args, kwargs = calls[0]
+        assert args[0] == "/UserItems/abc/UserData"
+        assert kwargs["params"] == {"userId": "user1"}
+        assert kwargs["json"] == {"PlaybackPositionTicks": 0}

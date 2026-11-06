@@ -510,6 +510,20 @@ class JellyfinProvider(Provider):
             )
             resp.raise_for_status()
 
+    async def _write_user_data(self, item_id: str, update: dict) -> None:
+        resp = await self._client.post(
+            f"/UserItems/{item_id}/UserData", params={"userId": self._user_id}, json=update
+        )
+        resp.raise_for_status()
+
+    async def set_played(self, item_id: str, played: bool) -> None:
+        """Mark an item watched or unwatched for the configured user."""
+        await self._write_user_data(item_id, {"Played": played})
+
+    async def reset_position(self, item_id: str) -> None:
+        """Drop the resume point, which takes the item out of Continue Watching."""
+        await self._write_user_data(item_id, {"PlaybackPositionTicks": 0})
+
     async def _fetch_resume_ticks(self, item_id: str) -> int:
         """Saved resume position; playback must not fail because this does."""
         try:

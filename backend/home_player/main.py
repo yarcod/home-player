@@ -721,6 +721,42 @@ def create_app(
             await broadcast_rows()
         return {"status": "refreshed"}
 
+    async def _jellyfin_item_write(item_id: str, write: str, *args) -> Response:
+        """Run a user-data write on a `jellyfin:{type}:{id}` item, then re-poll.
+
+        Not the debounced /refresh: the card the user just changed has to move
+        now. Only Jellyfin is polled, since nothing else could have changed.
+        """
+        provider = registry.get("jellyfin") if registry else None
+        parts = item_id.split(":", 2)
+        if provider is None or len(parts) != 3 or parts[0] != "jellyfin" or not parts[2]:
+            raise HTTPException(status_code=404, detail="not a Jellyfin item")
+        try:
+            await getattr(provider, write)(parts[2], *args)
+        except httpx.HTTPStatusError as exc:
+            raise HTTPException(status_code=exc.response.status_code, detail="Jellyfin refused") from exc
+        except httpx.TransportError as exc:
+            raise HTTPException(status_code=503, detail="Jellyfin is unreachable") from exc
+        try:
+            _cache.update(provider.id, await provider.poll())
+            await broadcast_rows()
+        except Exception:
+            # The write landed; a failed re-poll only means a stale card.
+            logger.exception("refresh after %s failed", write)
+        return Response(status_code=204)
+
+    @app.post("/items/{item_id}/played", status_code=204)
+    async def mark_played(item_id: str) -> Response:
+        return await _jellyfin_item_write(item_id, "set_played", True)
+
+    @app.delete("/items/{item_id}/played", status_code=204)
+    async def mark_unplayed(item_id: str) -> Response:
+        return await _jellyfin_item_write(item_id, "set_played", False)
+
+    @app.post("/items/{item_id}/resume/reset", status_code=204)
+    async def reset_resume(item_id: str) -> Response:
+        return await _jellyfin_item_write(item_id, "reset_position")
+
     @app.get("/requests")
     async def get_requests(
         media: str = "movie",
