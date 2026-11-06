@@ -75,6 +75,9 @@ class LaunchManager:
         # wall-clock epoch second the release fires at.
         self._releases: dict[str, asyncio.Task] = {}
         self._release_at: dict[str, float] = {}
+        # Sessions are per item but claims are per vm: the item that last
+        # started on a vm is the only one entitled to touch its claim.
+        self._owner: dict[str, str] = {}
 
     def status(self, item_id: str) -> dict | None:
         s = self._sessions.get(item_id)
@@ -95,7 +98,7 @@ class LaunchManager:
             "reason": reason,
             "blocked_by": blocked,
             "profile": s.profile,
-            "release_at": self._release_at.get(s.vm),
+            "release_at": self._release_at.get(s.vm) if self._owner.get(s.vm) == s.item_id else None,
             "action": self._action(s) if phase == "ready" else None,
         }
         s.last = payload
@@ -109,6 +112,11 @@ class LaunchManager:
             old.task.cancel()
         vm = self._vm_map.get(vm_host, vm_host)
         self._cancel_release(vm)
+        prev = self._sessions.get(self._owner.get(vm, ""))
+        if prev and prev.last and prev.last["release_at"] is not None:
+            # Its countdown just ended; don't leave a stale one in its status.
+            prev.last = {**prev.last, "release_at": None}
+        self._owner[vm] = item_id
         s = _Session(
             item_id=item_id,
             vm=vm,
@@ -173,7 +181,7 @@ class LaunchManager:
         if phase in (None, "pending_confirmation", "failed"):
             await self.cancel(item_id)
             return False
-        if self._client is not None:
+        if self._client is not None and self._owner.get(s.vm) == item_id:
             self._cancel_release(s.vm)
             self._release_at[s.vm] = time.time() + self._grace
             self._releases[s.vm] = asyncio.create_task(self._release_later(s.vm))
@@ -184,10 +192,12 @@ class LaunchManager:
         s = self._sessions.get(item_id)
         if not s or (self._is_terminal(s) and s.last["phase"] == "failed"):
             return False
-        self._cancel_release(s.vm)
+        owns = self._owner.get(s.vm) == item_id
+        if owns:
+            self._cancel_release(s.vm)
         if s.task:
             s.task.cancel()
-        if self._client is not None:
+        if self._client is not None and owns:
             with contextlib.suppress(Exception):
                 await self._client.delete_claim(s.vm)
         # A ready session has already handed over Moonlight; it stays ready

@@ -222,6 +222,31 @@ async def test_new_start_on_same_vm_cancels_pending_release():
     assert mgr._releases == {}
 
 
+async def test_leave_by_superseded_session_leaves_vm_claim_alone():
+    mgr, client, sent = await ready_session(grace=0.05)
+    await mgr.start("gamesync:8", "gaming-1", "Other", None)
+    assert await mgr.leave("gamesync:7")
+    assert mgr._releases == {}
+    await asyncio.sleep(0.15)
+    assert client.deleted == []
+
+
+async def test_cancel_by_superseded_session_leaves_vm_claim_alone():
+    mgr, client, sent = await ready_session(grace=60)
+    await mgr.start("gamesync:8", "gaming-1", "Other", None)
+    await mgr.cancel("gamesync:7")
+    assert client.deleted == []
+
+
+async def test_new_start_clears_stale_release_at_on_old_session():
+    mgr, client, sent = await ready_session(grace=60)
+    await mgr.leave("gamesync:7")
+    assert mgr.status("gamesync:7")["release_at"] is not None
+    await mgr.start("gamesync:8", "gaming-1", "Other", None)
+    assert mgr.status("gamesync:7")["release_at"] is None
+    await mgr.aclose()
+
+
 async def test_emit_carries_profile_and_release_at():
     mgr, client, sent = await ready_session(grace=60)
     assert sent[-1]["profile"] == "Q-8C" and sent[-1]["release_at"] is None

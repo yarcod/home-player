@@ -116,6 +116,19 @@ async def test_leave_route(client):
     assert (await client.post("/games/gamesync:7/launch/leave")).status_code == 204
 
 
+async def test_leave_route_falls_back_to_cancel(client):
+    class Pending(RecordingManager):
+        async def leave(self, item_id):
+            return False
+
+    app = create_app(cache=games_cache(), launch_manager=Pending())
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+        await c.post("/games/gamesync:7/launch", json={})
+        resp = await c.post("/games/gamesync:7/launch/leave")
+    assert resp.status_code == 200 and resp.json() == {"released": True}
+
+
 async def test_launch_no_moonlight_candidate_409():
     manager = RecordingManager()
     app = create_app(cache=games_cache_without_moonlight_candidate(), launch_manager=manager)
