@@ -155,10 +155,35 @@ pub fn select_route(item: &Item) -> SelectRoute {
     }
 }
 
-/// Rows must not be rebuilt now: a launch is mid-motion, or a film's page is
-/// open and its card, which its picture flies back to, must stay put.
+/// Rows must not be rebuilt now: a launch is mid-motion, a film's page is open
+/// and its card, which its picture flies back to, must stay put, or a film or app
+/// is up, where nobody sees the rows and a rebuild would only steal from the picture.
 pub fn rows_held(phase: &Phase, page_open: bool) -> bool {
-    page_open || !matches!(phase, Phase::Idle | Phase::Content)
+    page_open || !matches!(phase, Phase::Idle)
+}
+
+/// Which build of a row this is: its place, its id, and a count that moves on
+/// each time its content changes.
+pub type RowKey = (usize, String, u64);
+
+/// `next`, each row keyed so that a row unchanged since `prev` keeps its key, and
+/// with it its cards and pictures. A changed or moved row gets a key never used.
+pub fn keyed_rows(prev: &[(RowKey, Row)], next: Vec<Row>) -> Vec<(RowKey, Row)> {
+    let mut fresh = prev.iter().map(|((_, _, n), _)| *n).max().map_or(0, |n| n + 1);
+    next.into_iter()
+        .enumerate()
+        .map(|(idx, row)| {
+            let kept = prev
+                .get(idx)
+                .filter(|((_, id, _), old)| *id == row.id && *old == row)
+                .map(|(key, _)| key.clone());
+            let key = kept.unwrap_or_else(|| {
+                fresh += 1;
+                (idx, row.id.clone(), fresh - 1)
+            });
+            (key, row)
+        })
+        .collect()
 }
 
 /// New rows arrived. Unless `held` they're returned to apply; otherwise they
@@ -880,6 +905,9 @@ pub fn App() -> impl IntoView {
     let section = create_rw_signal(Section::Home);
     let shown_rows = create_memo(move |_| rows.with(|r| section_rows(r, section.get())));
     let slides = create_memo(move |_| shown_rows.with(|r| select_slides(r)));
+    let row_builds = create_memo(move |prev: Option<&Vec<(RowKey, Row)>>| {
+        keyed_rows(prev.map(Vec::as_slice).unwrap_or(&[]), shown_rows.get())
+    });
     // Remembered by id, as positions shift whenever the rows do. This lives out here
     // because the view below is rebuilt on every change to the rows.
     let slide_id = create_rw_signal(None::<String>);
@@ -2003,21 +2031,25 @@ pub fn App() -> impl IntoView {
             </section>
             <div class="rows" data-testid="rows">
             {move || {
-                // Deliberately does NOT read `focus`: doing so re-rendered
-                // every card on every keypress, which reset each row's
-                // scrollLeft and made the smooth scroll animate from the far
-                // left of the row. Focus reaches the cards as a signal.
-                let rs = shown_rows.get();
-                let base = base_for_view.clone();
-                let empty = rs.is_empty() && slides.with_untracked(|s| s.is_empty()) && !rows.with_untracked(|r| r.is_empty());
-                view! {
-                    {empty.then(|| view! {
-                        <div class="section-empty" data-testid="section-empty">
-                            <h1>{section.get_untracked().label()}</h1>
-                            <p>{section.get_untracked().empty_message()}</p>
-                        </div>
-                    })}
-                    {rs.into_iter().enumerate().map(|(idx, row)| {
+                let empty = shown_rows.with(|r| r.is_empty()) && slides.with_untracked(|s| s.is_empty())
+                    && !rows.with_untracked(|r| r.is_empty());
+                empty.then(|| view! {
+                    <div class="section-empty" data-testid="section-empty">
+                        <h1>{section.get_untracked().label()}</h1>
+                        <p>{section.get_untracked().empty_message()}</p>
+                    </div>
+                })
+            }}
+            // Keyed, so fresh rows rebuild only the rows that changed: a film's
+            // progress moving on every poll used to rebuild every card and picture.
+            // Deliberately does NOT read `focus`: doing so re-rendered every card on
+            // every keypress, which reset each row's scrollLeft and made the smooth
+            // scroll animate from the far left of the row. Focus reaches the cards
+            // as a signal.
+            <For each=move || row_builds.get() key=|(key, _)| key.clone()
+                 children={
+                     let base = base_for_view.clone();
+                     move |((idx, _, _), row)| {
                         let on_select = Callback::new(move |col: usize| {
                             // A click both moves focus and activates, so the card
                             // the pointer hit is the one that ends up highlighted.
@@ -2042,9 +2074,8 @@ pub fn App() -> impl IntoView {
                         });
                         view! { <ContentRow row base=base.clone() row_index=idx focus
                                             on_select on_hover /> }
-                    }).collect_view()}
-                }
-            }}
+                     }
+                 } />
             </div>
             {
                 let base = base_for_settings;

@@ -106,8 +106,45 @@ fn rows_deferred_while_transition_active() {
     assert_eq!(release_rows(&mut pending, held(&Phase::Idle)), None);
 
     // At rest, rows go straight through.
-    assert_eq!(offer_rows(&mut pending, held(&Phase::Idle), newer.clone()), Some(newer.clone()));
-    assert_eq!(offer_rows(&mut pending, held(&Phase::Content), newer.clone()), Some(newer));
+    assert_eq!(offer_rows(&mut pending, held(&Phase::Idle), newer.clone()), Some(newer));
+}
+
+/// A film playing reports its progress, which changes the rows every poll. Nothing
+/// is rebuilt under the picture: the rows wait for the way back.
+#[wasm_bindgen_test]
+fn rows_deferred_while_a_film_or_app_is_up() {
+    use home_player_web::transition::Phase;
+    use home_player_web::{offer_rows, release_rows, rows_held};
+    assert!(rows_held(&Phase::Content, false));
+    let mut pending = None;
+    assert_eq!(offer_rows(&mut pending, rows_held(&Phase::Content, false), rows()), None);
+    assert_eq!(release_rows(&mut pending, rows_held(&Phase::Idle, false)), Some(rows()));
+}
+
+/// A row keeps its key, and so its cards and pictures, for as long as it is unchanged.
+#[wasm_bindgen_test]
+fn unchanged_rows_keep_their_keys() {
+    use home_player_web::keyed_rows;
+    let first = keyed_rows(&[], rows());
+    let again = keyed_rows(&first, rows());
+    assert_eq!(first, again, "the same rows again must keep every key");
+}
+
+/// Only the row that changed gets a new key; the rest keep theirs.
+#[wasm_bindgen_test]
+fn only_a_changed_row_gets_a_new_key() {
+    use home_player_web::keyed_rows;
+    let first = keyed_rows(&[], rows());
+    let mut changed = rows();
+    changed[0].items[0].progress = Some(0.4);
+    let next = keyed_rows(&first, changed.clone());
+    assert_ne!(next[0].0, first[0].0, "the changed row must be rebuilt");
+    assert_eq!(next[0].1, changed[0]);
+    assert_eq!(next[1].0, first[1].0, "the unchanged row must keep its key");
+    // A row moving to another place is rebuilt, as its cards know their row's index.
+    let swapped = vec![rows()[1].clone(), rows()[0].clone()];
+    let moved = keyed_rows(&first, swapped);
+    assert!(moved.iter().all(|(k, _)| first.iter().all(|(old, _)| old != k)));
 }
 
 #[wasm_bindgen_test]
