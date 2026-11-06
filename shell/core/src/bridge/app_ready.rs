@@ -28,11 +28,13 @@ pub fn parse_reply(stdout: &str, exit: Option<i32>) -> AppEvent {
     }
 }
 
-/// The call that hands an event to the web UI.
-pub fn app_js_call(ev: &AppEvent) -> String {
+/// The call that hands an event to the web UI, naming the launch it answers
+/// (the `exec` value it was started with), so a late answer for an app backed
+/// out of can't be taken for the next one's.
+pub fn app_js_call(ev: &AppEvent, launch: &str) -> String {
     let payload = match ev {
-        AppEvent::Ready => serde_json::json!({ "event": "ready" }),
-        AppEvent::Failed(reason) => serde_json::json!({ "event": "failed", "reason": reason }),
+        AppEvent::Ready => serde_json::json!({ "event": "ready", "launch": launch }),
+        AppEvent::Failed(reason) => serde_json::json!({ "event": "failed", "launch": launch, "reason": reason }),
     };
     format!("window.__HOMEPLAYER_APP__ && window.__HOMEPLAYER_APP__({payload})")
 }
@@ -58,16 +60,17 @@ mod tests {
 
     #[test]
     fn app_js_call_shapes() {
+        const SVT: &str = "android-launch se.svt.android.svtplay";
         assert_eq!(
-            app_js_call(&AppEvent::Ready),
-            r#"window.__HOMEPLAYER_APP__ && window.__HOMEPLAYER_APP__({"event":"ready"})"#
+            app_js_call(&AppEvent::Ready, SVT),
+            r#"window.__HOMEPLAYER_APP__ && window.__HOMEPLAYER_APP__({"event":"ready","launch":"android-launch se.svt.android.svtplay"})"#
         );
         assert_eq!(
-            app_js_call(&AppEvent::Failed("boot-timeout".into())),
-            r#"window.__HOMEPLAYER_APP__ && window.__HOMEPLAYER_APP__({"event":"failed","reason":"boot-timeout"})"#
+            app_js_call(&AppEvent::Failed("boot-timeout".into()), SVT),
+            r#"window.__HOMEPLAYER_APP__ && window.__HOMEPLAYER_APP__({"event":"failed","launch":"android-launch se.svt.android.svtplay","reason":"boot-timeout"})"#
         );
         // Whatever the launcher said, it stays a string.
-        assert!(app_js_call(&AppEvent::Failed(r#"a"b</script>"#.into()))
+        assert!(app_js_call(&AppEvent::Failed(r#"a"b</script>"#.into()), SVT)
             .contains(r#""reason":"a\"b</script>""#));
     }
 }

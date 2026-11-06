@@ -94,7 +94,7 @@ impl OsLauncher for SystemLauncher {
             .map_err(|e| BridgeError::Failed(format!("exec {prog}: {e}")))?;
         crate::android::note_launch(&prog);
         if android {
-            crate::android::watch(child);
+            crate::android::watch(child, value.to_string());
         }
         Ok(())
     }

@@ -176,10 +176,10 @@ pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>) {
             });
 
             let app_handle = handle.clone();
-            android::set_listener(move |event| {
+            android::set_listener(move |event, launch| {
                 use home_player_shell_core::bridge::app_ready::app_js_call;
                 if let Some(window) = app_handle.get_webview_window("main") {
-                    let _ = window.eval(&app_js_call(&event));
+                    let _ = window.eval(&app_js_call(&event, launch));
                 }
             });
 
