@@ -404,7 +404,7 @@ fn begin_stream(
     // dispatching twice.
     *active_launch.borrow_mut() = None;
     if launcher.game_holding() {
-        let token = launcher.stream_dispatched();
+        let token = launcher.dispatch_token();
         start_stream(action, launch, Some((launcher, token)));
         return;
     }
@@ -447,14 +447,21 @@ fn play_game_page(
 }
 
 /// What lets a game's spotlight launch go (see `Launcher::play_game`): as Back on
-/// its page, keeping a granted claim or cancelling a prompt. A stream already
-/// starting was stopped by the launcher, so its `connecting` is dropped too.
-fn game_abandon(base: &str, item: &Item, launch: RwSignal<Option<LaunchSession>>, ui: LaunchUi, active_launch: ActiveLaunch) -> Rc<dyn Fn()> {
+/// its page, keeping a granted claim or cancelling a prompt. Once its stream was
+/// dispatched (the launcher has stopped any it spawned) the claim is kept as a
+/// ready one, and the launch becomes the active one again, so the messages that
+/// follow the leave reach it and the pill shows.
+fn game_abandon(base: &str, item: &Item, launch: RwSignal<Option<LaunchSession>>, ui: LaunchUi, active_launch: ActiveLaunch) -> Rc<dyn Fn(bool)> {
     let (base, item) = (base.to_string(), item.clone());
-    Rc::new(move || {
+    Rc::new(move |spawned| {
+        let connecting = launch.with_untracked(|s| s.as_ref().is_some_and(|s| s.item_id == item.id && s.phase == "connecting"));
+        let dispatched = spawned || connecting;
+        if dispatched {
+            launch.set(Some(launch_flow::kept_session(&item.id)));
+        }
         leave_game_page(&base, &item, launch, ui, active_launch.clone());
-        if launch.with_untracked(|s| s.as_ref().is_some_and(|s| s.item_id == item.id && s.phase == "connecting")) {
-            launch.set(None);
+        if dispatched {
+            *active_launch.borrow_mut() = Some(item.id.clone());
         }
     })
 }
@@ -557,6 +564,7 @@ fn start_stream(action: Action, launch: RwSignal<Option<LaunchSession>>, held_fo
                 bridge::hold_front(false).await;
                 return;
             }
+            launcher.stream_spawned(token);
         }
         if let Err(e) = bridge::launch(&action).await {
             fail(format!("Moonlight didn't start: {e}"));

@@ -187,3 +187,20 @@ async fn a_leave_waits_for_the_claim_it_follows() {
     // Nothing in flight: no wait at all.
     claim_settled("gamesync:none").await;
 }
+
+/// Back after the stream was dispatched: the claim is kept as a ready launch,
+/// the active one again, so the leave's answer (with when it lets go) reaches
+/// it and home shows the pill.
+#[wasm_bindgen_test]
+fn a_launch_backed_out_of_after_dispatch_still_shows_the_pill() {
+    use home_player_web::components::pc_pill::pill_shown;
+    use home_player_web::launch_flow::{classify_launch_msg, kept_session, LaunchMsgAction};
+    let kept = kept_session("gamesync:7");
+    // Leaving it keeps the claim rather than cancelling.
+    assert_eq!(page_back(Some(&kept)), PageBack::Leave);
+    let now = js_sys::Date::now() / 1000.0;
+    let mut later = waking(Some(now + 600.0));
+    later.phase = "ready".into();
+    assert_eq!(classify_launch_msg(Some("gamesync:7"), &later, false), LaunchMsgAction::Show);
+    assert!(pill_shown(Some(&later), now, None));
+}

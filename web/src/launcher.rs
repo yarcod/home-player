@@ -117,9 +117,9 @@ pub struct Launcher {
     pub spotlight: RwSignal<Option<String>>,
     /// Lets a game's launch go when it is abandoned or fails: keeps or cancels
     /// its claim, and stops holding the stream's window. Taken, so once.
-    abandon: StoredValue<Option<Rc<dyn Fn()>>>,
-    /// Moonlight was started for this game's launch.
-    dispatched: StoredValue<bool>,
+    abandon: StoredValue<Option<Rc<dyn Fn(bool)>>>,
+    /// Moonlight was spawned for this game's launch.
+    spawned: StoredValue<bool>,
     /// Bumped per launch and on abandoning one, so a motion finishing late for
     /// an abandoned launch can't step the next.
     run: StoredValue<u32>,
@@ -141,7 +141,7 @@ impl Launcher {
             flight: store_value(None),
             spotlight: create_rw_signal(None),
             abandon: store_value(None),
-            dispatched: store_value(false),
+            spawned: store_value(false),
             run: store_value(0),
             timer: store_value(0),
         };
@@ -189,8 +189,9 @@ impl Launcher {
 
     /// Go into a game from its page: the lights go down around its picture,
     /// which glides to the spotlight to wait for the stream (`Event::Ready`).
-    /// `abandon` lets the launch go if it is backed out of or fails.
-    pub fn play_game(&self, source: Source, abandon: Rc<dyn Fn()>) {
+    /// `abandon` lets the launch go if it is backed out of or fails; it is told
+    /// whether Moonlight had been spawned for it (and has now been stopped).
+    pub fn play_game(&self, source: Source, abandon: Rc<dyn Fn(bool)>) {
         if self.phase.get_untracked() != Phase::Idle {
             return;
         }
@@ -205,7 +206,7 @@ impl Launcher {
             wait: spot,
         }));
         self.abandon.set_value(Some(abandon));
-        self.dispatched.set_value(false);
+        self.spawned.set_value(false);
         self.run.update_value(|r| *r = r.wrapping_add(1));
         self.send(Event::Pressed(Kind::Game));
     }
@@ -221,11 +222,18 @@ impl Launcher {
         self.kind() == Kind::Game && matches!(self.phase.get_untracked(), Phase::Lifting | Phase::Holding)
     }
 
-    /// Moonlight is being started for the game waiting. Returns the launch's
-    /// token, for `still_launching`.
-    pub fn stream_dispatched(&self) -> u32 {
-        self.dispatched.set_value(true);
+    /// Moonlight is to be started for the game waiting. Returns the launch's
+    /// token, for `still_launching` and `stream_spawned`.
+    pub fn dispatch_token(&self) -> u32 {
         self.run.get_value()
+    }
+
+    /// Moonlight is being spawned for the launch `token` names: from now on,
+    /// letting it go stops that stream, and its start takes it in.
+    pub fn stream_spawned(&self, token: u32) {
+        if self.run.get_value() == token {
+            self.spawned.set_value(true);
+        }
     }
 
     /// The launch a stream was dispatched for (`token`) is still waiting for it.
@@ -236,7 +244,7 @@ impl Launcher {
     /// Moonlight says its stream started. Only one started for this launch
     /// takes it in.
     pub fn stream_started(&self) {
-        if self.game_holding() && self.dispatched.get_value() {
+        if self.game_holding() && self.spawned.get_value() {
             self.send(Event::Ready);
         }
     }
@@ -291,13 +299,21 @@ impl Launcher {
     fn let_go(&self) {
         let abandon = self.abandon.try_update_value(|a| a.take()).flatten();
         if let Some(abandon) = abandon {
-            if self.dispatched.get_value() {
-                self.dispatched.set_value(false);
-                spawn_local(bridge::stop_stream());
-            }
+            let spawned = self.stop_own_stream();
             spawn_local(bridge::hold_front(false));
-            abandon();
+            abandon(spawned);
         }
+    }
+
+    /// Stop the Moonlight spawned for this launch, if any, and say whether there
+    /// was one. Never one spawned before it, which may still be running a game.
+    fn stop_own_stream(&self) -> bool {
+        let spawned = self.spawned.get_value();
+        if spawned {
+            self.spawned.set_value(false);
+            spawn_local(bridge::stop_stream());
+        }
+        spawned
     }
 
     /// The spotlight's words fade rather than cut as it goes. The overlay is
@@ -402,6 +418,7 @@ impl Launcher {
                 // The stream comes forward over the black; the kiosk stays on it
                 // underneath, with home put back behind it for when the game ends.
                 self.abandon.set_value(None);
+                self.spawned.set_value(false);
                 self.details.set(None);
                 for layer in home_layers() {
                     motion::cancel_all(&layer);
@@ -508,7 +525,9 @@ impl Launcher {
                 let game = self.kind() == Kind::Game;
                 if game {
                     // The poster comes back from behind the overlay to say why.
+                    // A Moonlight connecting late must not take the screen over the reason.
                     self.fade_spotlight();
+                    self.stop_own_stream();
                     spawn_local(bridge::hold_front(false));
                 }
                 // Stop any rush where it is and bring the picture back, so the

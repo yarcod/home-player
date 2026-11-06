@@ -192,6 +192,22 @@ pub fn profile_mismatch(item_profile: &str, warm: Option<&str>) -> bool {
     warm.map(|w| w != item_profile).unwrap_or(false)
 }
 
+/// What's kept of a game launch backed out of once its stream was dispatched:
+/// the PC is up and the claim is kept, so it reads as ready, quietly, and later
+/// messages for it (the leave's `release_at`) update it and bring up the pill.
+pub fn kept_session(item_id: &str) -> LaunchSession {
+    LaunchSession {
+        msg_type: "launch_session".into(),
+        item_id: item_id.to_string(),
+        phase: "ready".into(),
+        reason: None,
+        blocked_by: Vec::new(),
+        action: None,
+        profile: None,
+        release_at: None,
+    }
+}
+
 /// What Back on a game's page does with its launch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageBack {
