@@ -133,6 +133,31 @@ fn CardArt(src: Option<String>) -> impl IntoView {
     }
 }
 
+/// An Android app's icon, on a tile in the icon's own colour: the colour its
+/// launch floods the screen with. The plain tile if the icon can't be loaded.
+#[component]
+fn AppIcon(src: String) -> impl IntoView {
+    let colour = create_rw_signal(None::<String>);
+    let failed = create_rw_signal(false);
+    {
+        let src = src.clone();
+        spawn_local(async move {
+            let found = crate::components::app_launch::colour_of(&src).await;
+            colour.try_set(found);
+        });
+    }
+    move || {
+        if failed.get() {
+            return view! { <div class="card-art card-art-tile" data-testid="card-art-tile"></div> }.into_view();
+        }
+        view! {
+            <div class="card-art card-art-tile" style=move || colour.get().map(|c| format!("background:{c}"))></div>
+            <img class="app-card-icon" src=src.clone() alt="" on:error=move |_| failed.set(true) />
+        }
+        .into_view()
+    }
+}
+
 /// A game's logo over its art, which says more than its name would. The name comes
 /// back if the logo can't be loaded.
 #[component]
@@ -273,6 +298,7 @@ pub fn PosterCard(
     // gets to say so once. The class carries the whole send-off.
     let send_off = item.arrival_key().map(|k| (base.clone(), k.to_string()));
     let celebrating = send_off.is_some();
+    let android = crate::is_android_app(&item);
     view! {
         <div class="card poster" class:focused=move || focused.get()
              class:celebrating=celebrating
@@ -289,7 +315,10 @@ pub fn PosterCard(
                  on_hover.call(())
              }
              on:click=move |_| on_click.call(())>
-            <CardArt src />
+            {match src {
+                Some(src) if android => view! { <AppIcon src /> }.into_view(),
+                src => view! { <CardArt src /> }.into_view(),
+            }}
             {badge.map(|b| view! { <span class="badge">{b}</span> })}
             <span class="card-title poster-title">{item.title.clone()}</span>
             {install}

@@ -1,3 +1,4 @@
+pub mod app_launch;
 pub mod alpha_rail;
 pub mod browse;
 pub mod cards;

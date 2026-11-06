@@ -133,6 +133,13 @@ pub fn is_film(item: &Item) -> bool {
     matches!(item.item_type, ItemType::Movie | ItemType::Episode) && item.action.action_type == ActionType::Url
 }
 
+/// An Android app, which opens from its icon (see `Launcher::play_app`).
+pub fn is_android_app(item: &Item) -> bool {
+    item.item_type == ItemType::App
+        && item.action.action_type == ActionType::Exec
+        && item.action.value.starts_with("android-launch ")
+}
+
 pub fn select_route(item: &Item) -> SelectRoute {
     if item.is_browse_entry() {
         SelectRoute::Browse
@@ -601,6 +608,7 @@ fn activate_item(
     library_kind: RwSignal<Option<String>>,
     series: RwSignal<Option<String>>,
     details: RwSignal<Option<Opening>>,
+    launcher: Launcher,
 ) {
     // Handled here rather than in the Select branch so a mouse click on the
     // card does the same thing as the remote.
@@ -629,6 +637,12 @@ fn activate_item(
             return;
         }
         SelectRoute::Dispatch => {}
+    }
+    if is_android_app(&item) {
+        let from = card_on_screen(&item.id).map(|(_, rect, _)| rect);
+        let icon = item.poster_url.as_deref().map(|raw| resolve_image_url(&backend_base_url(), raw));
+        launcher.play_app(&item, from, icon);
+        return;
     }
     let action = item.action.clone();
     spawn_local(async move {
@@ -1003,6 +1017,17 @@ pub fn App() -> impl IntoView {
                 stores.set(found);
             }
         });
+    }
+    // An Android app is revealed once it has drawn, or says it couldn't open.
+    app_events::register_app_events(move |event| launcher.app_event(event));
+    // An app that closes itself hands the kiosk the screen back without a word;
+    // its colour, left under it, must not be what's waiting.
+    {
+        let on_focus = wasm_bindgen::closure::Closure::<dyn Fn()>::new(move || {
+            launcher.app_left();
+        });
+        let _ = gloo_utils::window().add_event_listener_with_callback("focus", on_focus.as_ref().unchecked_ref());
+        on_focus.forget();
     }
     // Hold the loading screen until the stream is up, and say so if it never was.
     let base_for_stream_end = base.clone();
@@ -1438,6 +1463,11 @@ pub fn App() -> impl IntoView {
             if matches!(dir, Direction::Home) {
                 launcher.came_home();
             }
+            // Any key here means an app shown over the kiosk is gone: its
+            // colour, left under it, goes, and the key with it.
+            if launcher.app_left() {
+                return;
+            }
             // The launch overlay owns input exclusively while visible: its
             // buttons are otherwise unreachable on a remote/gamepad-only TV,
             // and focus must not move under the opaque overlay. Checked first,
@@ -1477,6 +1507,8 @@ pub fn App() -> impl IntoView {
             if launcher.active() {
                 match dir {
                     Direction::Back => launcher.send(Event::Back),
+                    // Select presses a failed app's Back, its only button.
+                    Direction::Select if launcher.app_failed() => launcher.send(Event::Back),
                     Direction::Home => go_home(),
                     _ => {}
                 }
@@ -1728,6 +1760,7 @@ pub fn App() -> impl IntoView {
                             library_kind,
                             series,
                             details,
+                            launcher,
                         );
                     }
                 }
@@ -1969,6 +2002,7 @@ pub fn App() -> impl IntoView {
                                     library_kind,
                                     series,
                                     details,
+                                    launcher,
                                 );
                             }
                         });
@@ -2036,7 +2070,7 @@ pub fn App() -> impl IntoView {
                                     launcher.play_film(&it, PlayFrom::Resume, card_source(&it, &base));
                                     return;
                                 }
-                                activate_item(it, playing, overlay, browsing, requests_media, library_kind, series, details);
+                                activate_item(it, playing, overlay, browsing, requests_media, library_kind, series, details, launcher);
                             })
                             on_info=Callback::new(move |_| {
                                 context_item.set(None);

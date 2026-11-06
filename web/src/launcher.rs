@@ -4,9 +4,12 @@
 //! The stage is a dark the lights go down to, a flyer (the picture being
 //! launched), a line beneath it while waiting, and a black that the rush ends on.
 //! Films wait under their picture; games wait in the spotlight, which the launch
-//! overlay draws beside the flyer.
+//! overlay draws beside the flyer. An Android app floods the screen with its
+//! colour from its card instead (see `AppLaunch`).
 
+use crate::app_events::AppEvent;
 use crate::bridge;
+use crate::components::app_launch::{self, AppLaunch};
 use crate::components::details_page::{self, Opening, PlayFrom};
 use crate::model::Item;
 use crate::motion::{self, Level, Rect};
@@ -100,6 +103,24 @@ struct Flight {
     wait: Rect,
 }
 
+/// An Android app being opened: what `AppLaunch` draws.
+#[derive(Clone)]
+pub struct AppOpening {
+    pub item: Item,
+    /// The card it opens from, or the icon's own spot with no card on screen.
+    pub from: Rect,
+    pub colour: String,
+    pub icon: Option<String>,
+}
+
+/// The app to open, from its card (if on screen), with its icon (if it has one).
+#[derive(Clone)]
+struct AppFlight {
+    item: Item,
+    from: Option<Rect>,
+    icon: Option<String>,
+}
+
 /// The launch in progress and everything it drives. Copy, so every handler can
 /// hold one.
 #[derive(Clone, Copy)]
@@ -115,6 +136,9 @@ pub struct Launcher {
     flight: StoredValue<Option<Flight>>,
     /// A game waiting in the spotlight: its picture, for the launch overlay.
     pub spotlight: RwSignal<Option<String>>,
+    /// An Android app opening, or open over the kiosk.
+    pub app: RwSignal<Option<AppOpening>>,
+    app_flight: StoredValue<Option<AppFlight>>,
     /// Lets a game's launch go when it is abandoned or fails: keeps or cancels
     /// its claim, and stops holding the stream's window. Taken, so once.
     abandon: StoredValue<Option<Rc<dyn Fn(bool)>>>,
@@ -140,6 +164,8 @@ impl Launcher {
             note: create_rw_signal(None),
             flight: store_value(None),
             spotlight: create_rw_signal(None),
+            app: create_rw_signal(None),
+            app_flight: store_value(None),
             abandon: store_value(None),
             spawned: store_value(false),
             run: store_value(0),
@@ -211,6 +237,43 @@ impl Launcher {
         self.send(Event::Pressed(Kind::Game));
     }
 
+    /// Open an Android app from its card at `from` (None if it isn't on screen),
+    /// with its icon at `icon`: the app is started held behind the kiosk, and
+    /// is revealed once it has drawn (`app_event`).
+    pub fn play_app(&self, item: &Item, from: Option<Rect>, icon: Option<String>) {
+        if self.phase.get_untracked() != Phase::Idle {
+            return;
+        }
+        self.app_flight.set_value(Some(AppFlight { item: item.clone(), from, icon }));
+        self.run.update_value(|r| *r = r.wrapping_add(1));
+        self.send(Event::Pressed(Kind::App));
+    }
+
+    /// What the shell says about the Android app it started. It names no launch,
+    /// so it only counts while an app's launch is waiting for it.
+    pub fn app_event(&self, event: AppEvent) {
+        if self.kind() != Kind::App || !matches!(self.phase.get_untracked(), Phase::Lifting | Phase::Holding) {
+            return;
+        }
+        match event {
+            AppEvent::Ready => self.send(Event::Ready),
+            AppEvent::Failed(why) => {
+                web_sys::console::warn_1(&format!("home-player: the app didn't open: {why}").into());
+                self.send(Event::Failed(self.app_failure()));
+            }
+        }
+    }
+
+    /// An app's launch failed and says so, with Back.
+    pub fn app_failed(&self) -> bool {
+        self.kind() == Kind::App && matches!(self.phase.get_untracked(), Phase::Failed(_))
+    }
+
+    fn app_failure(&self) -> String {
+        let title = self.app_flight.with_value(|f| f.as_ref().map(|f| f.item.title.clone())).unwrap_or_default();
+        format!("Couldn't open {title}")
+    }
+
     /// A game's launch is between Play and its stream showing, or failed to.
     pub fn game_waiting(&self) -> bool {
         self.kind() == Kind::Game && self.active()
@@ -252,9 +315,47 @@ impl Launcher {
     /// The kiosk was brought home, as from the in-game menu. A game shown over
     /// it left it on black; home comes back up.
     pub fn came_home(&self) {
-        if self.kind() == Kind::Game && self.phase.get_untracked() == Phase::Content {
-            self.lights_up();
+        if self.phase.get_untracked() != Phase::Content {
+            return;
         }
+        match self.kind() {
+            Kind::Game => self.lights_up(),
+            // An app's colour was left under it; home comes back from under that.
+            Kind::App => {
+                self.transition.set(Transition::idle());
+                self.run.update_value(|r| *r = r.wrapping_add(1));
+                self.fade_app();
+            }
+            Kind::Film => {}
+        }
+    }
+
+    /// The kiosk is back in front of an app shown over it, however it got
+    /// there: home comes back from under the app's colour. True if there was one.
+    pub fn app_left(&self) -> bool {
+        let shown = self.kind() == Kind::App && self.phase.get_untracked() == Phase::Content;
+        if shown {
+            self.came_home();
+        }
+        shown
+    }
+
+    /// The app's colour and icon fade away to home, and go.
+    fn fade_app(&self) {
+        let run = self.run.get_value();
+        let Some(el) = stage_el(".app-launch") else {
+            self.app.set(None);
+            return;
+        };
+        let seen = motion::computed(&el, "opacity").unwrap_or_else(|| "1".into());
+        let this = *self;
+        spawn_local(async move {
+            motion::animate(&el, &[&[("opacity", &seen)], &[("opacity", "0")]], HOME_IN_MS, "ease").await;
+            // A newer app's launch has already set the stage for itself.
+            if this.run.get_value() == run || this.kind() != Kind::App {
+                this.app.set(None);
+            }
+        });
     }
 
     /// The game's stream ended. Once it had been revealed, home comes back up
@@ -374,12 +475,33 @@ impl Launcher {
         let this = *self;
         let run = self.run.get_value();
         match effect {
+            Effect::StartLoad if self.kind() == Kind::App => {
+                let Some(action) = self.app_flight.with_value(|f| f.as_ref().map(|f| f.item.action.clone())) else {
+                    return;
+                };
+                spawn_local(async move {
+                    // The hold first, so the app's window opens out of sight.
+                    bridge::hold_front(true).await;
+                    if this.run.get_value() != run {
+                        // Let go while the hold was being set up: open nothing.
+                        bridge::hold_front(false).await;
+                        return;
+                    }
+                    if let Err(e) = bridge::launch(&action).await {
+                        web_sys::console::warn_1(&format!("home-player: the app didn't start: {e}").into());
+                        if this.run.get_value() == run {
+                            this.send(Event::Failed(this.app_failure()));
+                        }
+                    }
+                });
+            }
             Effect::StartLoad => {
                 let Some((url, from_start)) = self.flight.get_value().and_then(|f| f.film) else { return };
                 self.held.set(true);
                 self.from_start.set(from_start);
                 self.playing.set(Some(url));
             }
+            Effect::StartLift if self.kind() == Kind::App => spawn_local(async move { this.flood(run).await }),
             Effect::StartLift => spawn_local(async move { this.lift(run).await }),
             Effect::ShowWaiting if self.kind() == Kind::Game => {
                 // The overlay takes over the spotlight, with the launch's real
@@ -387,6 +509,19 @@ impl Launcher {
                 // and the stream's own start has its timeout (see `start_stream`).
                 let Some(flight) = self.flight.get_value() else { return };
                 self.spotlight.set(Some(flight.picture.unwrap_or_default()));
+            }
+            Effect::ShowWaiting if self.kind() == Kind::App => {
+                // The spinner is the component's; only the timeout is ours.
+                let token = self.timer.get_value().wrapping_add(1);
+                self.timer.set_value(token);
+                set_timeout(
+                    move || {
+                        if this.timer.get_value() == token && this.run.get_value() == run {
+                            this.send(Event::Failed(this.app_failure()));
+                        }
+                    },
+                    std::time::Duration::from_millis(timeout_ms(Kind::App) as u64),
+                );
             }
             Effect::ShowWaiting => {
                 let Some(flight) = self.flight.get_value() else { return };
@@ -409,11 +544,16 @@ impl Launcher {
                     std::time::Duration::from_millis(timeout_ms(Kind::Film) as u64),
                 );
             }
+            // No rush into an app: it is revealed as it is, its first frame
+            // already drawn, as a cut from its colour.
+            Effect::StartCommit if self.kind() == Kind::App => self.send(Event::CommitDone),
             Effect::StartCommit => {
                 self.note.set(None);
                 self.fade_spotlight();
                 spawn_local(async move { this.rush(run).await });
             }
+            // The colour stays under the app, for when it is left.
+            Effect::RevealContent if self.kind() == Kind::App => spawn_local(bridge::reveal()),
             Effect::RevealContent if self.kind() == Kind::Game => {
                 // The stream comes forward over the black; the kiosk stays on it
                 // underneath, with home put back behind it for when the game ends.
@@ -445,6 +585,8 @@ impl Launcher {
                     });
                 }
             }
+            // Let go on the way home, or on showing why.
+            Effect::AbortLoad if self.kind() == Kind::App => {}
             Effect::AbortLoad if self.kind() == Kind::Game => {
                 self.fade_spotlight();
                 self.let_go();
@@ -453,6 +595,18 @@ impl Launcher {
                 self.playing.set(None);
                 self.held.set(false);
                 self.from_start.set(false);
+            }
+            Effect::ReturnHome if self.kind() == Kind::App => {
+                self.run.update_value(|r| *r = r.wrapping_add(1));
+                // Keep out of sight whatever still opens, and send an app that
+                // did open back to Android's home, as the remote's Home does.
+                spawn_local(async move {
+                    bridge::hold_front(false).await;
+                    if let Err(e) = bridge::go_home().await {
+                        web_sys::console::warn_1(&format!("home-player: goHome failed: {e}").into());
+                    }
+                });
+                self.fade_app();
             }
             Effect::ReturnHome => {
                 self.fade_spotlight();
@@ -519,6 +673,11 @@ impl Launcher {
                         }
                     });
                 }
+            }
+            Effect::ShowError(_) if self.kind() == Kind::App => {
+                // The flood stops stepping the launch; the component shows why.
+                self.run.update_value(|r| *r = r.wrapping_add(1));
+                spawn_local(bridge::hold_front(false));
             }
             Effect::ShowError(msg) => {
                 let Some(flight) = self.flight.get_value() else { return };
@@ -651,6 +810,61 @@ impl Launcher {
         self.send(Event::LiftDone);
     }
 
+    /// The app's colour grows from its card to fill the screen as its icon
+    /// glides to the middle. Transform and clip-path only; opacity at Fades.
+    async fn flood(self, run: u32) {
+        let Some(AppFlight { item, from, icon }) = self.app_flight.get_value() else { return };
+        let colour = match &icon {
+            Some(src) => {
+                motion::decoded(src).await;
+                app_launch::colour_of(src).await
+            }
+            None => None,
+        };
+        if self.run.get_value() != run {
+            return;
+        }
+        let (width, height) = motion::viewport();
+        // With no card to come from, the colour grows from the icon's own spot.
+        let from = from.unwrap_or_else(|| app_launch::icon_rect(width, height));
+        let colour = colour.unwrap_or_else(|| app_launch::FALLBACK_COLOUR.to_string());
+        self.app.set(Some(AppOpening { item, from, colour, icon }));
+        let (Some(flood), Some(icon)) = (stage_el(".app-flood"), stage_el(".app-icon")) else { return };
+        let done = if motion::level() == Level::Full {
+            let start = app_launch::icon_pose(app_launch::icon_in_card(from), width, height);
+            let inset = app_launch::card_inset(from, width, height);
+            let glide = icon.clone();
+            spawn_local(async move {
+                let end = "translate(0px, 0px) scale(1)";
+                motion::animate(&glide, &[&[("transform", &start)], &[("transform", end)]], motion::FLOOD_MS, motion::EASE_INOUT).await;
+            });
+            motion::animate(
+                &flood,
+                &[&[("clip-path", &inset)], &[("clip-path", app_launch::FULL_INSET)]],
+                motion::FLOOD_MS,
+                motion::EASE_INOUT,
+            )
+            .await
+        } else {
+            let fade = icon.clone();
+            spawn_local(async move {
+                motion::animate(&fade, &[&[("opacity", "0")], &[("opacity", "1")]], motion::FLOOD_MS, "ease").await;
+            });
+            motion::animate(&flood, &[&[("opacity", "0")], &[("opacity", "1")]], motion::FLOOD_MS, "ease").await
+        };
+        if !done || self.run.get_value() != run {
+            return;
+        }
+        // Settle where it ended, so nothing is left held by a finished animation.
+        for (el, props) in [(&flood, [("clip-path", app_launch::FULL_INSET), ("opacity", "1")]), (&icon, [("transform", "none"), ("opacity", "1")])] {
+            for (prop, value) in props {
+                let _ = el.style().set_property(prop, value);
+            }
+            motion::cancel_all(el);
+        }
+        self.send(Event::LiftDone);
+    }
+
     /// Into the picture: it grows past every edge and a shade over it darkens it
     /// as the black comes up. Transform and opacity only.
     async fn rush(self, run: u32) {
@@ -750,6 +964,10 @@ pub fn LaunchStage(launcher: Launcher) -> impl IntoView {
                 </p>
             })}
             <div class="launch-black"></div>
+            {move || launcher.app.get().map(|a| view! {
+                <AppLaunch item=a.item from=a.from colour=a.colour icon=a.icon phase=launcher.phase
+                    on_back=Callback::new(move |_| launcher.send(Event::Back)) />
+            })}
         </div>
     }
 }

@@ -149,19 +149,23 @@ thread_local! {
     static LIGHT_TOKEN: Cell<u32> = const { Cell::new(0) };
 }
 
-async fn sample(url: &str) -> Option<Palette> {
-    const WIDTH: u32 = 48;
-    const HEIGHT: u32 = 27;
+/// The image at `url` drawn `width` by `height`, as RGBA pixels. None if it
+/// can't be loaded, or read (it came without CORS headers).
+pub async fn pixels(url: &str, width: u32, height: u32) -> Option<Vec<u8>> {
     let image = load_image(url).await?;
-    let (_, context) = canvas(WIDTH, HEIGHT)?;
+    let (_, context) = canvas(width, height)?;
     context
         .draw_image_with_html_image_element_and_dw_and_dh(
-            &image, 0.0, 0.0, WIDTH as f64, HEIGHT as f64,
+            &image, 0.0, 0.0, width as f64, height as f64,
         )
         .ok()?;
     // Throws if the art came without CORS headers.
-    let pixels = context.get_image_data(0.0, 0.0, WIDTH as f64, HEIGHT as f64).ok()?;
-    palette_from_pixels(&pixels.data())
+    let pixels = context.get_image_data(0.0, 0.0, width as f64, height as f64).ok()?;
+    Some(pixels.data().0)
+}
+
+async fn sample(url: &str) -> Option<Palette> {
+    palette_from_pixels(&pixels(url, 48, 27).await?)
 }
 
 async fn palette_of(url: Option<&str>, name: &str) -> Palette {
