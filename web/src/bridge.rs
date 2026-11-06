@@ -125,6 +125,18 @@ pub async fn stop_stream() {
     }
 }
 
+/// Send an Android app opened from here back to Android's home, and stop
+/// holding what opens. Unlike `go_home`, the homescreen keeps its place.
+/// Nothing happens on a host without a shell.
+pub async fn leave_app() {
+    if !has_fn("leaveApp") {
+        return;
+    }
+    if let Err(e) = call_async("leaveApp", &js_sys::Array::new()).await {
+        web_sys::console::warn_1(&format!("home-player: leaveApp failed: {e}").into());
+    }
+}
+
 fn has_fn(name: &str) -> bool {
     bridge_obj()
         .and_then(|obj| js_sys::Reflect::get(&obj, &name.into()).ok())

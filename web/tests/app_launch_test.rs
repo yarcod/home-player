@@ -54,6 +54,7 @@ fn install_bridge() {
             holdFront: (hold) => { window.__bridgeCalls.push("holdFront " + hold); return Promise.resolve(); },
             reveal: () => { window.__bridgeCalls.push("reveal"); return Promise.resolve(); },
             goHome: () => { window.__bridgeCalls.push("goHome"); return Promise.resolve(); },
+            leaveApp: () => { window.__bridgeCalls.push("leaveApp"); return Promise.resolve(); },
         };
         "#,
     )
@@ -104,7 +105,9 @@ async fn app_launch_failed_shows_error() {
     back.click();
     assert_eq!(launcher.phase.get_untracked(), Phase::Idle);
     TimeoutFuture::new(20).await;
-    assert_eq!(calls(), vec!["holdFront false", "goHome"]);
+    // Android sent home and the hold let go, but the kiosk not sent to its own
+    // home: focus stays where it was, in the Apps row.
+    assert_eq!(calls(), vec!["leaveApp"]);
     TimeoutFuture::new(400).await;
     assert!(find(&container, ".app-launch").is_none(), "the colour is gone");
 
@@ -162,7 +165,7 @@ async fn an_app_floods_from_its_card_and_is_revealed_once_drawn() {
     assert_eq!(launcher.phase.get_untracked(), Phase::Idle);
     assert_eq!(
         calls(),
-        vec!["holdFront true", "launch android-launch se.svt.android.svtplay", "holdFront false", "goHome"]
+        vec!["holdFront true", "launch android-launch se.svt.android.svtplay", "leaveApp"]
     );
     assert!(find(&container, ".app-launch").is_none());
 

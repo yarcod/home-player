@@ -619,13 +619,10 @@ impl Launcher {
             Effect::ReturnHome if self.kind() == Kind::App => {
                 self.run.update_value(|r| *r = r.wrapping_add(1));
                 // Keep out of sight whatever still opens, and send an app that
-                // did open back to Android's home, as the remote's Home does.
-                spawn_local(async move {
-                    bridge::hold_front(false).await;
-                    if let Err(e) = bridge::go_home().await {
-                        web_sys::console::warn_1(&format!("home-player: goHome failed: {e}").into());
-                    }
-                });
+                // did open back to Android's home. Not the remote's Home: that
+                // would also take the homescreen to its start, away from the
+                // app's card.
+                spawn_local(bridge::leave_app());
                 self.fade_app();
             }
             Effect::ReturnHome => {
