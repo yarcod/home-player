@@ -590,3 +590,32 @@ fn a_card_with_no_art_at_all_looks_the_same() {
     assert_title_tile(&container);
     remove_container(&container);
 }
+
+// ── focus motion (asserted against the stylesheet source; tests don't load it) ──
+
+fn card_rule() -> String {
+    const SCSS: &str = include_str!("../styles/app.scss");
+    let rule = SCSS.split("\n.card {").nth(1).expect("a .card rule must exist");
+    rule.split('}').next().unwrap().to_string()
+}
+
+/// With compositing on, WebKit gave the cards around focus a layer of their own
+/// when focus moved and took it away after; a new layer is blank until painted,
+/// so neighbouring cards vanished for a moment. Every card keeps its layer.
+#[wasm_bindgen_test]
+fn every_card_keeps_its_own_layer() {
+    assert!(card_rule().contains("will-change: transform"), "got: {}", card_rule());
+}
+
+/// Only the transform animates. An animated ring repaints the card every frame
+/// of the move, and a repainting card showed one tile of itself at a time.
+#[wasm_bindgen_test]
+fn only_the_cards_transform_is_animated() {
+    let rule = card_rule();
+    let transition = rule
+        .split("transition:")
+        .nth(1)
+        .and_then(|t| t.split(';').next())
+        .expect("a card transition");
+    assert_eq!(transition.trim(), "transform .18s ease");
+}
