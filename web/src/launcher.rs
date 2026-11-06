@@ -295,6 +295,7 @@ impl Launcher {
                     let flyer = selector == ".launch-flyer";
                     spawn_local(async move {
                         motion::animate(&el, &[&[("opacity", &seen)], &[("opacity", "0")]], HOME_IN_MS, "ease").await;
+                        // A newer launch has already reset the stage for itself.
                         if this.run.get_value() == run {
                             motion::cancel_all(&el);
                             if flyer {
@@ -306,7 +307,33 @@ impl Launcher {
             }
             Effect::ShowError(msg) => {
                 let Some(film) = self.film.get_value() else { return };
-                self.note.set(Some(note_under(film.wait, &msg, true)));
+                // Stop any rush where it is and bring the picture back, so the
+                // reason shows beside it rather than under a black screen.
+                self.run.update_value(|r| *r = r.wrapping_add(1));
+                let radius = RADIUS_REM * motion::viewport().0 / 192.0;
+                if let Some(flyer) = stage_el(".launch-flyer") {
+                    let seen = motion::computed(&flyer, "transform");
+                    motion::cancel_all(&flyer);
+                    let wait = motion::pose(film.start, film.wait, radius, 1.0);
+                    let _ = flyer.style().set_property("transform", &wait.0);
+                    let _ = flyer.style().set_property("clip-path", &wait.1);
+                    if let Some(seen) = seen.filter(|_| flyer.style().get_property_value("display").ok().as_deref() == Some("block")) {
+                        spawn_local(async move {
+                            motion::animate(&flyer, &[&[("transform", &seen)], &[("transform", &wait.0)]], motion::FADE_UP_MS, motion::EASE_OUT).await;
+                        });
+                    }
+                }
+                for selector in [".launch-shade", ".launch-black"] {
+                    let Some(el) = stage_el(selector) else { continue };
+                    let seen = motion::computed(&el, "opacity").unwrap_or_else(|| "0".into());
+                    motion::cancel_all(&el);
+                    spawn_local(async move {
+                        if motion::animate(&el, &[&[("opacity", &seen)], &[("opacity", "0")]], motion::FADE_UP_MS, "ease").await {
+                            motion::cancel_all(&el);
+                        }
+                    });
+                }
+                self.note.set(Some(note_under(film.wait, &error_note(&msg), true)));
             }
         }
     }
@@ -332,6 +359,9 @@ impl Launcher {
             .clone()
             .unwrap_or_else(|| motion::pose(film.start, film.start, radius, 1.0));
         let wait = motion::pose(film.start, film.wait, radius, 1.0);
+        // A launch abandoned a moment ago may still be fading its flyer out, or
+        // have left the shade dark: start clean.
+        reset_stage();
         let style = flyer.style();
         for (prop, value) in [
             ("left", format!("{}px", film.start.left)),
@@ -416,6 +446,31 @@ impl Launcher {
         if let Some(source) = self.film.get_value().and_then(|f| f.hide) {
             let _ = source.style().remove_property("visibility");
         }
+    }
+}
+
+/// What a failed launch says: why, and the way out.
+pub fn error_note(why: &str) -> String {
+    const HINT: &str = "Press Back to go home.";
+    let why = why.trim();
+    if why.ends_with(HINT) {
+        why.to_string()
+    } else if why.ends_with(['.', '!', '?']) {
+        format!("{why} {HINT}")
+    } else {
+        format!("{why}. {HINT}")
+    }
+}
+
+/// Cancel everything left on the stage and put its inline styles back.
+fn reset_stage() {
+    for part in [".launch-flyer", ".launch-flyer img", ".launch-shade", ".launch-black"] {
+        if let Some(el) = stage_el(part) {
+            motion::cancel_all(&el);
+        }
+    }
+    if let Some(flyer) = stage_el(".launch-flyer") {
+        let _ = flyer.style().set_property("opacity", "1");
     }
 }
 

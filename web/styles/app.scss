@@ -309,10 +309,11 @@ body:not(.keys) .player-audio:hover {
   will-change: transform; }
 .launch-shade { position: absolute; inset: 0; background: #000; opacity: 0; }
 .launch-flyer img { width: 100%; height: 100%; object-fit: cover; display: block; transform-origin: center; }
-.launch-note { position: absolute; width: 80rem; margin-left: -40rem; text-align: center; color: var(--text-dim);
+// Above the black, so a failure mid-rush is never hidden by it.
+.launch-note { position: absolute; z-index: 1; width: 80rem; margin-left: -40rem; text-align: center; color: var(--text-dim);
   animation: scrim-in .3s; }
 .launch-note.error { color: var(--paper); font-weight: 600; }
-.launch-black { position: absolute; inset: 0; background: #000; opacity: 0; }
+.launch-black { position: absolute; inset: 0; z-index: 0; background: #000; opacity: 0; }
 
 // --- player -------------------------------------------------------------------
 .player-scrim { position: fixed; inset: 0; background: #000; z-index: 20; }

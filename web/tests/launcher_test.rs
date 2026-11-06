@@ -1,5 +1,7 @@
 use home_player_web::components::details_page::{Opening, PlayFrom};
-use home_player_web::launcher::{Launcher, Source};
+use home_player_web::launcher::{error_note, LaunchStage, Launcher, Source};
+use home_player_web::motion::Rect;
+use home_player_web::transition::Event;
 use home_player_web::model::Item;
 use home_player_web::transition::Phase;
 use leptos::*;
@@ -36,4 +38,47 @@ fn closing_the_held_player_abandons_the_launch() {
     launcher.player_closed();
     assert_eq!(launcher.phase.get_untracked(), Phase::Idle);
     assert_eq!(playing.get_untracked(), None);
+}
+
+#[wasm_bindgen_test]
+fn a_failure_says_how_to_get_out() {
+    assert_eq!(error_note("Video stream failed to load"), "Video stream failed to load. Press Back to go home.");
+    assert_eq!(error_note("It stopped."), "It stopped. Press Back to go home.");
+    // The timeout's own message already says it.
+    assert_eq!(error_note("Couldn't start. Press Back to go home."), "Couldn't start. Press Back to go home.");
+}
+
+/// Back, then Play again at once: the first launch's fade-out must not leave
+/// the second's picture invisible.
+#[wasm_bindgen_test]
+async fn a_launch_right_after_backing_out_shows_its_picture() {
+    use gloo_timers::future::TimeoutFuture;
+    use wasm_bindgen::JsCast;
+    let doc = web_sys::window().unwrap().document().unwrap();
+    let container = doc.create_element("div").unwrap().dyn_into::<web_sys::HtmlElement>().unwrap();
+    doc.body().unwrap().append_child(&container).unwrap();
+    let playing = create_rw_signal(None::<String>);
+    let details = create_rw_signal(None::<Opening>);
+    let launcher = Launcher::new(playing, details);
+    leptos::mount_to(container.clone(), move || view! { <LaunchStage launcher /> });
+    let source = || Source {
+        rect: Some(Rect { left: 100.0, top: 100.0, width: 200.0, height: 300.0 }),
+        ..Default::default()
+    };
+
+    launcher.play_film(&film(), PlayFrom::Resume, source());
+    TimeoutFuture::new(150).await;
+    launcher.send(Event::Back);
+    TimeoutFuture::new(30).await;
+    launcher.play_film(&film(), PlayFrom::Resume, source());
+    TimeoutFuture::new(60).await;
+
+    let flyer = doc.query_selector(".launch-flyer").unwrap().unwrap();
+    let style = web_sys::window().unwrap().get_computed_style(&flyer).unwrap().unwrap();
+    assert_eq!(style.get_property_value("opacity").unwrap(), "1");
+    // Nothing left over on the shade either (the stylesheet isn't loaded here,
+    // so its resting opacity can't be read; a leftover animation can).
+    let left_over = js_sys::eval("document.querySelector('.launch-shade').getAnimations().length").unwrap();
+    assert_eq!(left_over.as_f64(), Some(0.0));
+    container.remove();
 }
