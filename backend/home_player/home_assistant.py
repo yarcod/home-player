@@ -8,9 +8,14 @@ whatever lights and switches the household tagged for it.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import logging
 import re
+import time
+from collections import deque
+from collections.abc import Awaitable, Callable, Sequence
 
 import httpx
 from pydantic import BaseModel, Field
@@ -45,6 +50,10 @@ class HomeAssistantConfig(BaseModel):
     token: str  # a long-lived access token
     tv: str | None = None  # power on/off target
     receiver: str | None = None  # volume target
+    # The loudest the box itself will turn the receiver, on the receiver's own
+    # 0-98 scale (a Denon/Marantz front panel's absolute volume). Going past it
+    # takes a yes on screen. None for no limit.
+    volume_limit: int | None = Field(default=60, ge=0, le=98)
     # Entities shown in the UI, picked by an HA label so the household can
     # change the selection from HA without touching this config.
     label: str = "home_player"
@@ -58,6 +67,14 @@ class HomeAssistantError(Exception):
 
 class UnknownEntity(Exception):
     """Home Assistant has no state for that entity."""
+
+
+class VolumeAboveLimit(Exception):
+    """A volume step up would go past the safe limit nobody has lifted."""
+
+
+class VolumeTooFast(Exception):
+    """More volume steps up than anyone pressing a key could send."""
 
 
 def is_actionable(entity_id: str) -> bool:
@@ -196,3 +213,142 @@ class HomeAssistantClient:
 
     async def aclose(self) -> None:
         await self._client.aclose()
+
+
+def volume_from_state(state: dict) -> dict | None:
+    """The receiver's volume as the UI's volume bar takes it, or None while the
+    receiver is off and has no level to show. `level` is Home Assistant's 0-1;
+    for a Denon/Marantz that is the front panel's 0-98 scale divided by 100."""
+    attrs = state.get("attributes") or {}
+    level = attrs.get("volume_level")
+    if state.get("state") in ("off", "unavailable", "unknown") or not isinstance(level, int | float):
+        return None
+    return {
+        "type": "receiver_volume",
+        "level": round(float(level), 4),
+        "muted": bool(attrs.get("is_volume_muted")),
+    }
+
+
+class ReceiverVolume:
+    """Steps the receiver's volume, keeps it safe, and tells the UI.
+
+    Home Assistant reports the new level a moment after the step, so the bar
+    is moved at once by one step from the last known level, then corrected
+    from what the receiver reports. Only changes are published.
+
+    Safety, whatever sends the steps (a stuck key, a hung shell, a loop):
+    - at most MAX_UPS steps up in UPS_WINDOW seconds, so nothing can ramp
+      the receiver faster than a person holding the key;
+    - no step up past `limit` until someone says yes on screen (`unlock`),
+      and once it is back under the limit the next time asks again.
+    """
+
+    # One press on a Denon/Marantz is 0.5 dB, which HA reports as 0.005.
+    STEP = 0.005
+    # When to read the receiver back after a press, in seconds from the press.
+    DELAYS = (0.3, 0.8, 1.6)
+    # 12 steps (6 dB) in 3 s: a held key at the shell's 150 ms repeat gets
+    # 4 steps a second at most.
+    MAX_UPS = 12
+    UPS_WINDOW = 3.0
+    # A yes lasts for one listening session at most.
+    UNLOCK_FOR = 60 * 60
+
+    def __init__(
+        self,
+        client: HomeAssistantClient,
+        receiver: str,
+        publish: Callable[[dict], Awaitable[None]],
+        *,
+        limit: float | None = None,
+        delays: Sequence[float] = DELAYS,
+    ) -> None:
+        self._client = client
+        self._receiver = receiver
+        self._publish = publish
+        self._limit = limit
+        self._delays = tuple(delays)
+        self._shown: dict | None = None
+        self._confirm: asyncio.Task | None = None
+        self._ups: deque[float] = deque()
+        self._unlocked_until = 0.0
+
+    def unlock(self) -> None:
+        self._unlocked_until = time.monotonic() + self.UNLOCK_FOR
+
+    def _unlocked(self) -> bool:
+        return time.monotonic() < self._unlocked_until
+
+    def _message(self, level: float, muted: bool, *, at_limit: bool = False) -> dict:
+        msg = {"type": "receiver_volume", "level": round(level, 4), "muted": muted}
+        if self._limit is not None:
+            msg["limit"] = self._limit
+            msg["at_limit"] = at_limit
+        return msg
+
+    async def _check_up(self) -> None:
+        now = time.monotonic()
+        while self._ups and now - self._ups[0] > self.UPS_WINDOW:
+            self._ups.popleft()
+        if len(self._ups) >= self.MAX_UPS:
+            raise VolumeTooFast()
+        if self._limit is not None and not self._unlocked():
+            # The receiver's own answer, not only what was last shown: it may
+            # have been turned up on its knob or by another remote.
+            current = volume_from_state(await self._client.state(self._receiver))
+            levels = [v["level"] for v in (current, self._shown) if v is not None]
+            if levels and max(levels) + self.STEP > self._limit + 1e-6:
+                await self._show(self._message(max(levels), False, at_limit=True), force=True)
+                raise VolumeAboveLimit()
+        self._ups.append(now)
+
+    async def step(self, step: str) -> None:
+        if step == "up":
+            await self._check_up()
+        if self._shown is not None:
+            level, muted = self._shown["level"], self._shown["muted"]
+            if step == "mute":
+                muted = not muted
+            else:
+                change = self.STEP if step == "up" else -self.STEP
+                level = min(max(level + change, 0.0), 1.0)
+                muted = False
+            await self._show(self._message(level, muted))
+        await self._client.volume(self._receiver, step)
+        if self._confirm is not None:
+            self._confirm.cancel()
+        self._confirm = asyncio.create_task(self._read_back(after_mute=step == "mute"))
+
+    async def settled(self) -> None:
+        """Wait for the read-back after the last press (for tests)."""
+        if self._confirm is not None:
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._confirm
+
+    async def _read_back(self, *, after_mute: bool) -> None:
+        waited = 0.0
+        for at in self._delays:
+            await asyncio.sleep(max(at - waited, 0))
+            waited = at
+            try:
+                current = volume_from_state(await self._client.state(self._receiver))
+            except (HomeAssistantError, UnknownEntity) as exc:
+                logger.debug("could not read the receiver back: %s", exc)
+                return
+            if current is None:
+                self._shown = None
+                return
+            # A Denon/Marantz reports itself muted while no audio is passing,
+            # which says nothing about the volume press just made; only a
+            # mute press shows as muted.
+            muted = current["muted"] if after_mute else False
+            if self._limit is not None and current["level"] < self._limit - 1e-6:
+                self._unlocked_until = 0.0
+            await self._show(self._message(current["level"], muted))
+
+    async def _show(self, msg: dict, *, force: bool = False) -> None:
+        if msg == self._shown and not force:
+            return
+        self._shown = msg
+        await self._publish(msg)

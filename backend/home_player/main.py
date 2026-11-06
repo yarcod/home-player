@@ -29,7 +29,10 @@ from home_player.home_assistant import (
     ENTITY_ID,
     HomeAssistantClient,
     HomeAssistantError,
+    ReceiverVolume,
     UnknownEntity,
+    VolumeAboveLimit,
+    VolumeTooFast,
     is_actionable,
 )
 from home_player.arrivals import ArrivalStore
@@ -262,6 +265,9 @@ def create_app(
     # lifespan (as some tests do) still has one, and shutdown closes only what
     # this app made.
     _home_assistant: dict[str, HomeAssistantClient | None] = {"client": home_assistant}
+    # Built on the first volume press; it remembers the level the UI was last
+    # shown, so the next press can move the bar before HA reports back.
+    _receiver_volume: dict[str, ReceiverVolume | None] = {"rv": None}
     gm_cfg = _config.gpu_manager
     _launch_manager = launch_manager or LaunchManager(
         gpu_client,
@@ -509,13 +515,45 @@ def create_app(
         except HomeAssistantError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
 
+    def _receiver_volume_for(ha: HomeAssistantClient) -> ReceiverVolume:
+        if _receiver_volume["rv"] is None:
+            limit = ha.config.volume_limit
+            _receiver_volume["rv"] = ReceiverVolume(
+                ha,
+                ha.config.receiver,
+                _ws_manager.broadcast,
+                limit=None if limit is None else limit / 100,
+            )
+        return _receiver_volume["rv"]
+
+    # Someone said yes on screen to going louder than the safe limit: lift it
+    # and take the step that was refused.
+    @app.post("/home-assistant/receiver/volume/unlock")
+    async def home_assistant_volume_unlock():
+        ha = _require_home_assistant()
+        if not ha.config.receiver:
+            raise HTTPException(status_code=404, detail="No receiver configured")
+        rv = _receiver_volume_for(ha)
+        rv.unlock()
+        try:
+            await rv.step("up")
+        except VolumeTooFast as exc:
+            raise HTTPException(status_code=429, detail="Too many volume steps") from exc
+        except (UnknownEntity, HomeAssistantError) as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {"ok": True}
+
     @app.post("/home-assistant/receiver/volume")
     async def home_assistant_volume(body: VolumeBody):
         ha = _require_home_assistant()
         if not ha.config.receiver:
             raise HTTPException(status_code=404, detail="No receiver configured")
         try:
-            await ha.volume(ha.config.receiver, body.step)
+            await _receiver_volume_for(ha).step(body.step)
+        except VolumeAboveLimit as exc:
+            raise HTTPException(status_code=409, detail="Above the safe volume limit") from exc
+        except VolumeTooFast as exc:
+            raise HTTPException(status_code=429, detail="Too many volume steps") from exc
         except UnknownEntity as exc:
             raise HTTPException(
                 status_code=502, detail="Home Assistant does not know the receiver"

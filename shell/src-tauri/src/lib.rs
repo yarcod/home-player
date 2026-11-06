@@ -106,6 +106,8 @@ fn on_remote_key(app: &tauri::AppHandle, backend: &str, key: RemoteKey, last_vol
                 "/home-assistant/receiver/volume",
                 format!(r#"{{"step":"{step}"}}"#),
             );
+            // The receiver has no screen of its own here: show where it went.
+            windows::flash_volume(app);
         }
     }
 }
@@ -120,6 +122,7 @@ pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>) {
             commands::bridge_launch,
             commands::bridge_show_desktop,
             commands::bridge_hide_overlay,
+            commands::bridge_ask_volume_limit,
             commands::bridge_go_home,
             commands::bridge_power,
             commands::bridge_hold_front,

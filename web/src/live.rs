@@ -1,6 +1,6 @@
 use crate::api::fetch_rows;
 use crate::config::Capability;
-use crate::model::{InstallJobMsg, LaunchSession, Row, RowsUpdated};
+use crate::model::{InstallJobMsg, LaunchSession, ReceiverVolume, Row, RowsUpdated};
 use futures::StreamExt;
 use gloo_net::websocket::{futures::WebSocket, Message};
 use gloo_timers::future::TimeoutFuture;
@@ -41,6 +41,41 @@ pub fn parse_launch_session(text: &str) -> Option<LaunchSession> {
 pub fn parse_install_job(text: &str) -> Option<InstallJobMsg> {
     let msg: InstallJobMsg = serde_json::from_str(text).ok()?;
     (msg.msg_type == "install_job").then_some(msg)
+}
+
+/// Parses a `/ws` message as the receiver's volume; `None` for anything else.
+pub fn parse_receiver_volume(text: &str) -> Option<ReceiverVolume> {
+    #[derive(serde::Deserialize)]
+    struct Msg {
+        #[serde(rename = "type")]
+        msg_type: String,
+        #[serde(flatten)]
+        volume: ReceiverVolume,
+    }
+    let msg: Msg = serde_json::from_str(text).ok()?;
+    (msg.msg_type == "receiver_volume").then_some(msg.volume)
+}
+
+/// A connection of its own for the receiver's volume, so both the homescreen
+/// and the overlay window can draw the bar without sharing the rows' socket.
+pub fn spawn_receiver_volume<F>(base: String, on_volume: F)
+where
+    F: Fn(ReceiverVolume) + 'static,
+{
+    spawn_local(async move {
+        loop {
+            if let Ok(mut ws) = WebSocket::open(&ws_url(&base)) {
+                while let Some(Ok(msg)) = ws.next().await {
+                    if let Message::Text(text) = msg {
+                        if let Some(volume) = parse_receiver_volume(&text) {
+                            on_volume(volume);
+                        }
+                    }
+                }
+            }
+            TimeoutFuture::new(RECONNECT_MS).await;
+        }
+    });
 }
 
 /// Open the WS; on each `rows_updated` signal, RE-FETCH `GET /rows` with this client's

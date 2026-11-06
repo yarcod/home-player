@@ -18,6 +18,8 @@ pub const SYSTEM_SCOPE: &str = ".system-overlay";
 pub enum OverlayMode {
     Power,
     Game,
+    /// "Louder than the safe limit?", brought up by the volume bar.
+    Limit,
 }
 
 impl OverlayMode {
@@ -25,6 +27,7 @@ impl OverlayMode {
         match s {
             "power" => Some(OverlayMode::Power),
             "game" => Some(OverlayMode::Game),
+            "limit" => Some(OverlayMode::Limit),
             _ => None,
         }
     }
@@ -73,6 +76,7 @@ pub fn SystemOverlay() -> impl IntoView {
     let mode = create_rw_signal(None::<OverlayMode>);
     let busy = create_rw_signal(None::<&'static str>);
     let base = backend_base_url();
+    let base_for_limit = base.clone();
 
     // window.__HOMEPLAYER_OVERLAY__(mode), called by the shell as it shows the window.
     {
@@ -184,6 +188,31 @@ pub fn SystemOverlay() -> impl IntoView {
                                             mode.set(Some(OverlayMode::Power));
                                             dom_nav::after_render(|| dom_nav::enter_at(SYSTEM_SCOPE, "[data-primary]"));
                                         }>"Power…"</button>
+                            </div>
+                        </div>
+                    }.into_view()
+                }
+                (Some(OverlayMode::Limit), None) => {
+                    let base = base_for_limit.clone();
+                    view! {
+                        <div class="system-panel volume-limit" data-testid="volume-limit">
+                            <p class="volume-limit-title">"Louder than the safe volume?"</p>
+                            <p class="volume-limit-detail">
+                                "The receiver is at its safe limit. Going past it can hurt ears and speakers."
+                            </p>
+                            <div class="system-small">
+                                <button class="hero-btn primary" data-nav="keep" data-primary data-testid="volume-limit-keep"
+                                        on:click=move |_| close()>"Keep it here"</button>
+                                <button class="hero-btn" data-nav="louder" data-testid="volume-limit-louder"
+                                        on:click=move |_| {
+                                            let base = base.clone();
+                                            spawn_local(async move {
+                                                if let Err(e) = api::receiver_volume_unlock(&base).await {
+                                                    leptos::logging::warn!("volume unlock: {e}");
+                                                }
+                                            });
+                                            close();
+                                        }>"Yes, louder"</button>
                             </div>
                         </div>
                     }.into_view()
