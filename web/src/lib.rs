@@ -1682,32 +1682,33 @@ pub fn App() -> impl IntoView {
             // homescreen hidden behind it.
             if browsing.get_untracked() && overlay.get_untracked().is_none() {
                 // The filters and A–Z rail have their own focus until left again.
-                let in_header = dom_nav::has_focus(browse::HEADER_SCOPE);
-                let in_rail = dom_nav::has_focus(browse::RAIL_SCOPE);
-                if in_header || in_rail {
-                    let scope = if in_header { browse::HEADER_SCOPE } else { browse::RAIL_SCOPE };
-                    let leaves = (in_header && matches!(dir, Direction::Down))
-                        || (in_rail && matches!(dir, Direction::Left));
+                if dom_nav::has_focus(browse::HEADER_SCOPE) {
+                    if browse::bar_press(dir) == browse::BarPress::BackToList {
+                        // The list may have been scrolled away from its
+                        // focused card in the meantime; bring it back.
+                        browse_focus.update(|_| {});
+                    }
+                    return;
+                }
+                if dom_nav::has_focus(browse::RAIL_SCOPE) {
                     match dir {
                         Direction::Select => {
-                            dom_nav::activate(scope);
+                            dom_nav::activate(browse::RAIL_SCOPE);
                         }
-                        _ if leaves => {
-                            dom_nav::release(scope);
-                            // The list may have been scrolled away from its
-                            // focused card in the meantime; bring it back.
+                        Direction::Left => {
+                            dom_nav::release(browse::RAIL_SCOPE);
                             browse_focus.update(|_| {});
                         }
                         // The rail is one column, so Right has nowhere to go
                         // and must not step along it as if it were Down.
-                        Direction::Right if in_rail => {}
-                        d => dom_nav::step(scope, d),
+                        Direction::Right => {}
+                        d => dom_nav::step(browse::RAIL_SCOPE, d),
                     }
                     return;
                 }
                 let f = browse_focus.get_untracked();
                 if matches!(dir, Direction::Up) && f.row == 0 {
-                    dom_nav::step(browse::HEADER_SCOPE, dir);
+                    browse::enter_bar();
                     return;
                 }
                 let items = browse_items.get_untracked();
@@ -2142,7 +2143,6 @@ pub fn App() -> impl IntoView {
                             }
                         })
                         items=browse_items total=browse_total focus=browse_focus
-                        on_close=Callback::new(move |_| browsing.set(false))
                         on_activate=Callback::new(open_details) />
                 }
             })}

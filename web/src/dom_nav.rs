@@ -135,6 +135,11 @@ pub fn enter_at(scope: &str, selector: &str) {
     }
 }
 
+/// Whether `scope` has any controls to go to.
+pub fn has_controls(scope: &str) -> bool {
+    !controls(scope).is_empty()
+}
+
 /// Whether focus is on one of `scope`'s controls.
 pub fn has_focus(scope: &str) -> bool {
     active_index(&controls(scope)).is_some()

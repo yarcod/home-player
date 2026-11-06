@@ -122,6 +122,62 @@ pub fn rail_position(focused: usize, visible: Option<(usize, usize)>) -> usize {
 /// The filters and buttons above the grid, and the A–Z rail, for remote navigation.
 pub const HEADER_SCOPE: &str = ".browse-nav";
 pub const RAIL_SCOPE: &str = alpha_rail::SCOPE;
+/// The filter chips: a row of their own, walked with Left and Right.
+pub const CHIPS_SCOPE: &str = ".browse-chips";
+/// The heading's line, which holds the store's Open button when there is one.
+pub const STORE_SCOPE: &str = ".browse-header";
+
+/// Where a press left focus while it was in the bar above the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BarPress {
+    Stayed,
+    BackToList,
+}
+
+/// Up from the top of the list: onto the filter in use, so the one you came
+/// back up to is the one you chose. A list without filters (requests) goes to
+/// the store's button if there is one. False if nothing above took focus.
+pub fn enter_bar() -> bool {
+    dom_nav::enter_at(CHIPS_SCOPE, ".active");
+    if dom_nav::has_focus(CHIPS_SCOPE) {
+        return true;
+    }
+    dom_nav::enter_at(STORE_SCOPE, "[data-nav]");
+    dom_nav::has_focus(STORE_SCOPE)
+}
+
+/// A press while focus is in the bar. The filters are one row, so Left and Right
+/// move along it and Up and Down leave it, rather than stepping along it as a
+/// flat list of controls would.
+pub fn bar_press(dir: Direction) -> BarPress {
+    let in_store = dom_nav::has_focus(STORE_SCOPE);
+    match dir {
+        Direction::Select => {
+            dom_nav::activate(HEADER_SCOPE);
+        }
+        Direction::Down if in_store => {
+            dom_nav::enter_at(CHIPS_SCOPE, ".active");
+            if !dom_nav::has_focus(CHIPS_SCOPE) {
+                dom_nav::release(STORE_SCOPE);
+                return BarPress::BackToList;
+            }
+        }
+        Direction::Down => {
+            dom_nav::release(CHIPS_SCOPE);
+            return BarPress::BackToList;
+        }
+        Direction::Up if !in_store => {
+            // Stays on the filters when there is no store button above them.
+            let store = dom_nav::has_controls(STORE_SCOPE);
+            if store {
+                dom_nav::enter_at(STORE_SCOPE, "[data-nav]");
+            }
+        }
+        Direction::Left | Direction::Right if !in_store => dom_nav::step(CHIPS_SCOPE, dir),
+        _ => {}
+    }
+    BarPress::Stayed
+}
 
 /// The backend refuses to serve more than this in one request.
 const MAX_REQUEST: usize = 200;
@@ -181,7 +237,6 @@ pub fn BrowseScreen(
     items: RwSignal<Vec<Item>>,
     total: RwSignal<usize>,
     focus: RwSignal<Focus>,
-    on_close: Callback<()>,
     on_activate: Callback<Item>,
     /// `None` browses the owned catalogue; `Some(media)` shows the requests
     /// held back from that row. Same grid, chips and rail either way — a
@@ -273,7 +328,9 @@ pub fn BrowseScreen(
                     Ok(page) => batch(|| {
                         total.set(page.total);
                         letters.set(page.letters);
-                        if is_library {
+                        // Only when they differ: setting them redraws the chips,
+                        // which takes focus off the one just chosen.
+                        if is_library && genres.with_untracked(|g| *g != page.genres) {
                             genres.set(page.genres);
                         }
                         if reset {
@@ -420,8 +477,6 @@ pub fn BrowseScreen(
                         </button>
                     })
                 }}
-                <button class="browse-close" data-testid="browse-close" data-nav="close"
-                        on:click=move |_| on_close.call(())>"Close"</button>
             </div>
 
             <div class="browse-chips browse-nav" data-testid="browse-chips"

@@ -108,13 +108,12 @@ body.keys .browse-grid, body.keys .alpha-rail, body.keys .series-body { pointer-
 .hero-info { margin-top: 1.6rem; }
 // Pointing is focusing: whatever a click would do looks the same either way. Not
 // once the remote has taken over, when a parked pointer means nothing.
-.hero-btn.focused, .hero-btn:focus, .gpu-profile-btn:focus, .browse-chip:focus, .browse-close:focus,
+.hero-btn.focused, .hero-btn:focus, .gpu-profile-btn:focus, .browse-chip:focus,
 .launch-confirm:focus, .launch-cancel:focus, .overlay-source:focus, .series-season:focus, .player-close:focus,
 .player-subtitles:focus, .player-audio:focus,
 body:not(.keys) .hero-btn:hover,
 body:not(.keys) .gpu-profile-btn:hover,
 body:not(.keys) .browse-chip:hover,
-body:not(.keys) .browse-close:hover,
 body:not(.keys) .launch-confirm:hover,
 body:not(.keys) .launch-cancel:hover,
 body:not(.keys) .overlay-source:hover,
@@ -427,10 +426,7 @@ body:not(.keys) .player-audio:hover {
 .browse-header { display: flex; align-items: baseline; gap: 2.4rem; }
 .browse-title { font-size: 5.2rem; font-weight: 600; letter-spacing: -.02em; line-height: 1.1; }
 .browse-count { color: var(--text-dim); }
-.browse-close { margin-left: auto; height: 6.2rem; padding: 0 3rem; border-radius: 99rem; font-weight: 600; outline: none;
-                background: var(--glass); border: .15rem solid var(--hair); transition: transform .18s ease, background .18s ease, box-shadow .18s ease; }
 .browse-open-store { margin-left: auto; }
-.browse-open-store + .browse-close { margin-left: 1.2rem; }
 .browse-chips { display: flex; gap: 1.2rem; margin: 2rem -4rem 1rem -1rem; padding: 1rem 4rem 1rem 1rem; overflow-x: auto; scrollbar-width: none; }
 .browse-chips::-webkit-scrollbar { display: none; }
 .browse-chip { flex: none; height: 5.6rem; padding: 0 2.6rem; border-radius: 99rem; font-weight: 600; outline: none;
