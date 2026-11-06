@@ -46,12 +46,11 @@ pub struct Transition {
     pub kind: Kind,
     pub phase: Phase,
     ready: bool,
-    lifted: bool,
 }
 
 impl Transition {
     pub fn idle() -> Self {
-        Self { kind: Kind::Film, phase: Phase::Idle, ready: false, lifted: false }
+        Self { kind: Kind::Film, phase: Phase::Idle, ready: false }
     }
 
     /// Advance on one event and return what the caller must do. Pairs not
@@ -61,7 +60,6 @@ impl Transition {
             (Phase::Idle, Event::Pressed(kind)) => {
                 self.kind = kind;
                 self.ready = false;
-                self.lifted = false;
                 self.phase = Phase::Lifting;
                 vec![Effect::StartLoad, Effect::StartLift]
             }
@@ -71,7 +69,6 @@ impl Transition {
                 vec![]
             }
             (Phase::Lifting, Event::LiftDone) => {
-                self.lifted = true;
                 if self.ready {
                     self.phase = Phase::Committing;
                     vec![Effect::StartCommit]

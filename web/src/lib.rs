@@ -1814,7 +1814,6 @@ pub fn App() -> impl IntoView {
     let caps_for_browse = caps.clone();
     let base_for_series = base.clone();
     let caps_for_series = caps.clone();
-    let active_launch_for_overlay = active_launch.clone();
     let active_launch_for_context = active_launch.clone();
     let base_for_context = base.clone();
     let base_for_ha = base.clone();
@@ -2173,61 +2172,22 @@ pub fn App() -> impl IntoView {
                 })
             }
             {move || overlay.get().map(|item| {
-                // A job that has finished exists only in the WS-fed map, so
-                // graft it on before rendering — otherwise a failed install
-                // just silently restores the Install button.
-                // Prefer the row's copy: once installed, the game can be played
-                // from here without closing and reopening this.
+                // Prefer the row's copy, which a refresh may have changed.
                 let item = rows.with(|rows| {
                     rows.iter().flat_map(|r| r.items.iter()).find(|i| i.id == item.id).cloned()
                 }).unwrap_or(item);
-                let item = match installs.get().get(&item.id) {
-                    Some(job) if job.state != "done" => item.with_install_job(job),
-                    _ => item,
-                };
-                let base = base.clone();
-                let base_for_play = base.clone();
-                let base_for_install = base.clone();
-                let base_for_cancel = base.clone();
-                let item_for_install = item.id.clone();
-                let item_for_cancel = item.id.clone();
-                let active_launch_for_play = active_launch_for_overlay.clone();
+                // A game opens its page, never this, so Play here is never a game's.
                 view! {
                     <DetailOverlay
                         item
-                        base
-                        on_install=Callback::new(move |_| install_game(&base_for_install, &item_for_install, installs))
-                        on_cancel_install=Callback::new(move |job_id: String| {
-                            cancel_game_install(&base_for_cancel, &item_for_cancel, job_id)
-                        })
+                        base=base.clone()
                         on_close=Callback::new(move |_| overlay.set(None))
                         on_series=Callback::new(move |id: String| {
                             overlay.set(None);
                             series.set(Some(id));
                         })
-                        on_source=Callback::new(move |source: String| {
-                            overlay.set(None);
-                            requests_media.set(None);
-                            // Remounts with the filter if the library was open.
-                            browsing.set(false);
-                            browse_source.set(source);
-                            browsing.set(true);
-                        })
                         on_play=Callback::new(move |_| {
                             if let Some(it) = overlay.get_untracked() {
-                                // Spec: GPU orchestration — Play on a game shows launch
-                                // progress instead of dispatching Moonlight blind.
-                                let started_game_launch = try_start_game_launch(
-                                    &base_for_play,
-                                    &it,
-                                    launch,
-                                    ui,
-                                    active_launch_for_play.clone(),
-                                );
-                                if started_game_launch {
-                                    overlay.set(None);
-                                    return;
-                                }
                                 let action = it.action.clone();
                                 spawn_local(async move {
                                     match dispatch(&action).await {
