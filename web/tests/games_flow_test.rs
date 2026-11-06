@@ -137,6 +137,7 @@ async fn back_from_game_page_calls_leave_and_shows_pill() {
 
     // The backend answers with when it lets go, and home says how the PC is doing.
     let now = js_sys::Date::now() / 1000.0;
+    home_player_web::launch_flow::clear_waking();
     home_player_web::launch_flow::note_waking(&waking(None), now - 49.0);
     session.set(Some(waking(Some(now + 600.0))));
     TimeoutFuture::new(20).await;
@@ -161,4 +162,28 @@ async fn back_from_game_page_calls_leave_and_shows_pill() {
 
     unstub_fetch();
     container.remove();
+}
+
+#[wasm_bindgen_test]
+async fn a_leave_waits_for_the_claim_it_follows() {
+    use home_player_web::launch_flow::{claim_settled, track_claim};
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let (answer, answered) = futures::channel::oneshot::channel::<()>();
+    track_claim("gamesync:9", async move {
+        let _ = answered.await;
+    });
+    let left = Rc::new(Cell::new(false));
+    let flag = left.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        claim_settled("gamesync:9").await;
+        flag.set(true);
+    });
+    TimeoutFuture::new(20).await;
+    assert!(!left.get(), "the leave went before the claim was answered");
+    answer.send(()).unwrap();
+    TimeoutFuture::new(20).await;
+    assert!(left.get());
+    // Nothing in flight: no wait at all.
+    claim_settled("gamesync:none").await;
 }

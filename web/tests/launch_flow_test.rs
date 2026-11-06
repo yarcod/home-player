@@ -1,6 +1,6 @@
 use home_player_web::launch_flow::{
-    classify_launch_msg, launch_input_action, page_back, pc_status_line, profile_mismatch, LaunchInputAction,
-    LaunchMsgAction, PageBack,
+    classify_launch_msg, clear_waking, launch_input_action, note_waking, page_back, pc_status_line, profile_mismatch,
+    waking_since, LaunchInputAction, LaunchMsgAction, PageBack,
 };
 use home_player_web::model::{Action, ActionType, LaunchSession};
 use home_player_web::nav::Direction;
@@ -189,4 +189,29 @@ fn back_from_a_game_page_keeps_a_granted_claim_only() {
     for phase in ["pending_confirmation", "app_running", "failed"] {
         assert_eq!(page_back(Some(&session("game-a", phase, None))), PageBack::Cancel, "phase={phase}");
     }
+}
+
+#[wasm_bindgen_test]
+fn the_countdown_is_the_pcs_not_the_games() {
+    clear_waking();
+    // Waking for A; Back, then B's page opens 30 s in.
+    note_waking(&session("game-a", "waking_vm", None), 1000.0);
+    note_waking(&session("game-b", "allocating", None), 1030.0);
+    let b = session("game-b", "waking_vm", None);
+    note_waking(&b, 1030.0);
+    assert_eq!(
+        pc_status_line(Some(&b), 1030.0, waking_since()).as_deref(),
+        Some("Getting the gaming PC ready · about 60 s")
+    );
+    // A resize restarts the PC: its next wake counts afresh.
+    note_waking(&session("game-b", "reconfiguring_gpu", None), 1040.0);
+    assert_eq!(waking_since(), None);
+    note_waking(&b, 1100.0);
+    assert_eq!(waking_since(), Some(1100.0));
+    // Up, or given up: nothing is waking.
+    note_waking(&session("game-b", "ready", Some(moonlight_action())), 1150.0);
+    assert_eq!(waking_since(), None);
+    note_waking(&b, 1200.0);
+    note_waking(&session("game-b", "failed", None), 1210.0);
+    assert_eq!(waking_since(), None);
 }

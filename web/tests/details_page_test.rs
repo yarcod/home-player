@@ -192,6 +192,16 @@ fn mount_game(
     warm: Option<&str>,
     prompted: Rc<RefCell<Vec<Prompt>>>,
 ) -> web_sys::HtmlElement {
+    mount_game_fresh(item, session, warm, prompted, create_rw_signal(None))
+}
+
+fn mount_game_fresh(
+    item: Item,
+    session: Option<LaunchSession>,
+    warm: Option<&str>,
+    prompted: Rc<RefCell<Vec<Prompt>>>,
+    fresh: RwSignal<Option<Item>>,
+) -> web_sys::HtmlElement {
     let warm = warm.map(str::to_string);
     mount(move || {
         let session = create_rw_signal(session);
@@ -204,6 +214,7 @@ fn mount_game(
             on_source: None,
             on_profile: Callback::new(|_: String| {}),
             on_prompt: Callback::new(move |p: Prompt| prompted.borrow_mut().push(p)),
+            fresh: fresh.into(),
         };
         view! {
             <DetailsPage item base="http://127.0.0.1:1".to_string() from=None
@@ -290,5 +301,18 @@ async fn a_prompt_before_play_shows_on_the_page() {
     assert_eq!(confirm.text_content().as_deref(), Some("Suspend it"));
     confirm.dyn_into::<web_sys::HtmlElement>().unwrap().click();
     assert_eq!(*prompted.borrow(), vec![Prompt::Confirm]);
+    container.remove();
+}
+
+#[wasm_bindgen_test]
+async fn an_install_finishing_on_the_page_brings_play() {
+    let fresh = create_rw_signal(None::<Item>);
+    let container = mount_game_fresh(game("not_installed"), None, None, Rc::default(), fresh);
+    TimeoutFuture::new(50).await;
+    assert!(container.query_selector("[data-nav=play]").unwrap().is_none());
+    fresh.set(Some(game("installed")));
+    TimeoutFuture::new(20).await;
+    assert!(container.query_selector("[data-nav=play]").unwrap().is_some(), "Play once installed");
+    assert!(container.query_selector("[data-nav=install]").unwrap().is_none());
     container.remove();
 }

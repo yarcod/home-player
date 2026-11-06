@@ -1,6 +1,10 @@
 use crate::model::LaunchSession;
 use crate::nav::Direction;
+use futures::future::{FutureExt, LocalBoxFuture, Shared};
 use std::cell::RefCell;
+use std::collections::HashMap;
+use std::future::Future;
+use wasm_bindgen_futures::spawn_local;
 
 /// What's being launched, for the loading screen. Kept apart from `LaunchSession`
 /// because that is replaced wholesale by every message from the backend, which
@@ -94,31 +98,72 @@ pub const PROFILE_MISMATCH_TEXT: &str =
     "This game needs a bigger share of the graphics card. The PC restarts, about 90 s.";
 
 thread_local! {
-    /// The item whose launch is waking the PC, and when its first `waking_vm` came.
-    static WAKING: RefCell<Option<(String, f64)>> = const { RefCell::new(None) };
+    /// When the gaming PC started waking, from the first `waking_vm`. It's the
+    /// PC that wakes, not the game: a claim for another game while it wakes
+    /// keeps counting from the same moment.
+    static WAKING: RefCell<Option<f64>> = const { RefCell::new(None) };
 }
 
-/// Note a launch message: the first `waking_vm` for an item starts its countdown.
+/// Note a launch message. The first `waking_vm` starts the countdown; the PC
+/// being up (`ready`), giving up (`failed`) or going off to be resized
+/// (`reconfiguring_gpu`) ends it, so the next wake counts afresh.
 pub fn note_waking(session: &LaunchSession, now_s: f64) {
-    if session.phase != "waking_vm" {
-        return;
-    }
     WAKING.with(|w| {
         let mut w = w.borrow_mut();
-        if w.as_ref().map(|(id, _)| id != &session.item_id).unwrap_or(true) {
-            *w = Some((session.item_id.clone(), now_s));
+        match session.phase.as_str() {
+            "waking_vm" => {
+                if w.is_none() {
+                    *w = Some(now_s);
+                }
+            }
+            "ready" | "failed" | "reconfiguring_gpu" => *w = None,
+            _ => {}
         }
     });
 }
 
-/// A new launch starts its own countdown.
+/// The PC is no longer being woken for anyone (a launch was cancelled).
 pub fn clear_waking() {
     WAKING.with(|w| *w.borrow_mut() = None);
 }
 
-/// When `item_id`'s launch started waking the PC, in epoch seconds.
-pub fn waking_since(item_id: &str) -> Option<f64> {
-    WAKING.with(|w| w.borrow().as_ref().filter(|(id, _)| id == item_id).map(|(_, at)| *at))
+/// When the gaming PC started waking, in epoch seconds.
+pub fn waking_since() -> Option<f64> {
+    WAKING.with(|w| *w.borrow())
+}
+
+type Claim = Shared<LocalBoxFuture<'static, ()>>;
+
+thread_local! {
+    /// Each item's latest claim request, until the backend has answered it.
+    static CLAIMS: RefCell<HashMap<String, Claim>> = RefCell::new(HashMap::new());
+}
+
+/// Run `request` (the claim for `item_id`) so that `claim_settled` can wait for it.
+pub fn track_claim(item_id: &str, request: impl Future<Output = ()> + 'static) {
+    let claim = request.boxed_local().shared();
+    CLAIMS.with(|c| c.borrow_mut().insert(item_id.to_string(), claim.clone()));
+    let item_id = item_id.to_string();
+    let mine = claim.clone();
+    spawn_local(async move {
+        claim.await;
+        // Only forget our own entry; a newer claim may have replaced it.
+        CLAIMS.with(|c| {
+            let mut c = c.borrow_mut();
+            if c.get(&item_id).map(|k| k.ptr_eq(&mine)) == Some(true) {
+                c.remove(&item_id);
+            }
+        });
+    });
+}
+
+/// Once `item_id`'s claim request has been answered, so a leave or cancel sent
+/// after it can't overtake it and leave a claim nothing will ever release.
+pub async fn claim_settled(item_id: &str) {
+    let claim = CLAIMS.with(|c| c.borrow().get(item_id).cloned());
+    if let Some(claim) = claim {
+        claim.await;
+    }
 }
 
 /// Seconds of waking left, counted from the first `waking_vm`; never below nothing.

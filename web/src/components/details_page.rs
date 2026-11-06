@@ -97,6 +97,8 @@ pub struct GameExtras {
     /// A GPU share was chosen: save it and claim again with it.
     pub on_profile: Callback<String>,
     pub on_prompt: Callback<Prompt>,
+    /// The game as it is now, once an install finished while the page was up.
+    pub fresh: Signal<Option<Item>>,
 }
 
 /// What opens a page: the item, the rect its picture flies from, and the
@@ -456,15 +458,18 @@ pub fn DetailsPage(
     };
     let buttons = match (game_view.as_ref(), resume) {
         // Nothing to play until it's installed, or where it's only shown.
-        (Some(g), _) => g
-            .playable
-            .then(|| {
-                view! {
-                    <button class="hero-btn primary" data-nav="play" data-primary="true" on:mouseenter=point_at
-                        on:click=play(PlayFrom::Start)>"Play"</button>
-                }
+        (Some(g), _) => {
+            let playable = g.playable;
+            (move || {
+                playable.get().then(|| {
+                    view! {
+                        <button class="hero-btn primary" data-nav="play" data-primary="true" on:mouseenter=point_at
+                            on:click=play(PlayFrom::Start)>"Play"</button>
+                    }
+                })
             })
-            .into_view(),
+            .into_view()
+        }
         (None, resume) => match resume {
         Some(label) => view! {
             <button class="hero-btn primary" data-nav="resume" data-primary="true" on:mouseenter=point_at
@@ -525,7 +530,7 @@ fn point_at(ev: web_sys::MouseEvent) {
 /// status of the gaming PC, prompts that come up before Play, and the GPU choice.
 struct GameView {
     /// Play is offered: the game is installed and can be streamed.
-    playable: bool,
+    playable: Signal<bool>,
     badge: View,
     buttons: View,
     below: View,
@@ -537,28 +542,31 @@ fn is_prompt(phase: &str) -> bool {
 }
 
 fn game_section(item: &Item, base: &str, extras: GameExtras) -> GameView {
-    let GameExtras { session, warm_profile, on_install, on_cancel_install, on_source, on_profile, on_prompt } = extras;
+    let GameExtras { session, warm_profile, on_install, on_cancel_install, on_source, on_profile, on_prompt, fresh } =
+        extras;
     let id = item.id.clone();
     // Only this game's launch speaks here.
     let mine = {
         let id = id.clone();
         Signal::derive(move || session.get().filter(|s| s.item_id == id))
     };
-    let playable = item.action.action_type != ActionType::Details;
 
     // A finished job lives only in the app's WS-fed map, so it's grafted on here:
     // otherwise a failed install just silently brings back the Install button.
+    // Once an install is done, the app hands over the game as it is now.
     let installs = use_context::<RwSignal<HashMap<String, InstallJob>>>();
     let shown = {
         let item = item.clone();
         Signal::derive(move || {
+            let item = fresh.get().filter(|f| f.id == item.id).unwrap_or_else(|| item.clone());
             let job = installs.and_then(|m| m.with(|m| m.get(&item.id).cloned()));
             match job {
                 Some(job) if job.state != "done" => item.with_install_job(&job),
-                _ => item.clone(),
+                _ => item,
             }
         })
     };
+    let playable = Signal::derive(move || shown.with(|i| i.action.action_type != ActionType::Details));
 
     let source = item.source().map(str::to_string);
     let badge = source
@@ -617,6 +625,10 @@ fn game_section(item: &Item, base: &str, extras: GameExtras) -> GameView {
                         class:selected=move || selected.get().as_deref() == Some(for_class.as_str())
                         on:mouseenter=point_at
                         on:click=move |_| {
+                            // The share already chosen is already claimed.
+                            if selected.get_untracked().as_deref() == Some(for_click.as_str()) {
+                                return;
+                            }
                             selected.set(Some(for_click.clone()));
                             on_profile.call(for_click.clone());
                         }>
@@ -628,12 +640,11 @@ fn game_section(item: &Item, base: &str, extras: GameExtras) -> GameView {
     };
 
     let now = clock();
-    let status = {
-        let id = id.clone();
-        move || {
-            mine.with(|s| pc_status_line(s.as_ref(), now.get(), waking_since(&id)))
-                .map(|line| view! { <p class="details-status" aria-live="polite">{line}</p> })
-        }
+    let status = move || {
+        // The clock only matters while there's a launch to tell about.
+        let s = mine.get()?;
+        pc_status_line(Some(&s), now.get(), waking_since())
+            .map(|line| view! { <p class="details-status" aria-live="polite">{line}</p> })
     };
     // Backing out of one game kept the GPU at its size; this one wants another,
     // which means a resize and a restart. Said while it's getting ready.

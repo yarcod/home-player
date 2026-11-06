@@ -1,6 +1,7 @@
 use leptos::*;
 
 pub mod api;
+pub mod app_events;
 pub mod art;
 pub mod bridge;
 pub mod components;
@@ -298,7 +299,6 @@ fn start_launch(
     let item_id = target.item_id.clone();
     let store = target.store.clone();
     set_launch_target(target);
-    clear_waking();
     *active_launch.borrow_mut() = Some(item_id.clone());
     batch(|| {
         ui.quiet.set(!show_overlay);
@@ -307,13 +307,18 @@ fn start_launch(
         }
         launch.set(Some(launch_message(&item_id, "allocating", None)));
     });
-    spawn_local(async move {
+    let claimed = item_id.clone();
+    launch_flow::track_claim(&claimed, async move {
         let result = match &store {
             Some(source) => api::launch_store(&base, source, replace).await,
             None => api::launch_game(&base, &item_id, profile.as_deref(), replace).await,
         };
         let Err(error) = result else { return };
         leptos::logging::error!("launch failed: {error:?}");
+        // Another launch has taken over since: this one's failure isn't news.
+        if active_launch.borrow().as_deref() != Some(item_id.as_str()) {
+            return;
+        }
         // Terminal either way: clear the active session so any later stray
         // message for this item is ignored.
         *active_launch.borrow_mut() = None;
@@ -443,6 +448,9 @@ fn leave_game_page(
             let base = base.to_string();
             let item_id = item.id.clone();
             spawn_local(async move {
+                // After the claim itself, or the leave could arrive first and the
+                // claim then be kept by nobody.
+                launch_flow::claim_settled(&item_id).await;
                 if let Err(e) = api::launch_leave(&base, &item_id).await {
                     leptos::logging::error!("launch_leave failed: {e}");
                 }
@@ -580,11 +588,13 @@ fn cancel_launch(base: &str, launch: RwSignal<Option<LaunchSession>>, active_lau
         let base = base.to_string();
         let item_id = s.item_id.clone();
         spawn_local(async move {
+            launch_flow::claim_settled(&item_id).await;
             if let Err(e) = api::launch_cancel(&base, &item_id).await {
                 leptos::logging::error!("launch_cancel failed: {e}");
             }
         });
     }
+    clear_waking();
     // Clear active first so any launch_session message racing this cancel
     // (e.g. a `failed`) classifies as Ignore instead of resurrecting the
     // overlay we're about to dismiss.
@@ -631,6 +641,22 @@ fn cancel_game_install(base: &str, item_id: &str, job_id: String) {
     });
 }
 
+/// The game as the backend has it now that its install is done, launchable. A
+/// few tries, as game-sync may take a moment to report it installed.
+async fn installed_copy(base: &str, caps: &[config::Capability], item: &Item) -> Option<Item> {
+    for attempt in 0..3 {
+        if attempt > 0 {
+            gloo_timers::future::TimeoutFuture::new(3_000).await;
+        }
+        if let Ok(found) = api::fetch_catalogue(base, caps, item.source(), Some(&item.title), 50, 0).await {
+            if let Some(now) = found.items.into_iter().find(|i| i.id == item.id && is_launchable_game(i)) {
+                return Some(now);
+            }
+        }
+    }
+    None
+}
+
 /// What a game's page needs from the app.
 struct GamePage {
     base: String,
@@ -649,13 +675,15 @@ struct GamePage {
     browsing: RwSignal<bool>,
     browse_source: RwSignal<String>,
     rows: RwSignal<Vec<Row>>,
+    /// The game as it is now, once an install finished on the page.
+    fresh: RwSignal<Option<Item>>,
 }
 
 /// A game's page's launch and controls, wired to the app.
 fn game_extras(page: GamePage) -> GameExtras {
     let GamePage {
         base, item, launch, ui, warm_profile, details, installs, active_launch, leave, close, requests_media,
-        browsing, browse_source, rows,
+        browsing, browse_source, rows, fresh,
     } = page;
     let id = item.id.clone();
     let on_install = Callback::new({
@@ -688,6 +716,7 @@ fn game_extras(page: GamePage) -> GameExtras {
                     return;
                 }
                 let still_open = details.with_untracked(|d| d.as_ref().map(|o| o.item.id == item.id)) == Some(true);
+                let item = fresh.get_untracked().filter(|f| f.id == item.id).unwrap_or(item);
                 if still_open && is_launchable_game(&item) {
                     let target = target_for(&base, &item);
                     start_launch(&base, target, Some(profile), false, false, launch, ui, active_launch);
@@ -728,6 +757,7 @@ fn game_extras(page: GamePage) -> GameExtras {
         on_source: Some(on_source),
         on_profile,
         on_prompt,
+        fresh: fresh.into(),
     }
 }
 
@@ -852,6 +882,38 @@ pub fn App() -> impl IntoView {
     // cancel, from acting on the wrong session.
     let active_launch: ActiveLaunch = Rc::new(RefCell::new(None));
     provide_context(installs);
+    // A game's page whose install finished while it was up: the game as it is
+    // now, so Play appears there, and the PC starts getting ready then.
+    let fresh_game = create_rw_signal(None::<Item>);
+    {
+        let base = base.clone();
+        let caps = caps.clone();
+        let active_launch = active_launch.clone();
+        let refreshing = store_value(None::<String>);
+        create_effect(move |_| {
+            let Some(item) = details.with(|d| d.as_ref().map(|o| o.item.clone())) else {
+                refreshing.set_value(None);
+                return;
+            };
+            if item.item_type != ItemType::Game || is_launchable_game(&item) {
+                return;
+            }
+            let done = installs.with(|m| m.get(&item.id).map(|j| j.state == "done")) == Some(true);
+            if !done || refreshing.get_value().as_deref() == Some(item.id.as_str()) {
+                return;
+            }
+            refreshing.set_value(Some(item.id.clone()));
+            let (base, caps, active_launch) = (base.clone(), caps.clone(), active_launch.clone());
+            spawn_local(async move {
+                let Some(now) = installed_copy(&base, &caps, &item).await else { return };
+                let still_open = details.with_untracked(|d| d.as_ref().map(|o| o.item.id == now.id)) == Some(true);
+                if still_open {
+                    fresh_game.set(Some(now.clone()));
+                    claim_for_page(&base, &now, launch, ui, warm_profile, active_launch);
+                }
+            });
+        });
+    }
     // Store clients that can be opened, and the store a flare asked to show.
     let stores = create_rw_signal(Vec::<(String, String)>::new());
     let browse_source = create_rw_signal(String::new());
@@ -2037,13 +2099,16 @@ pub fn App() -> impl IntoView {
                             browsing,
                             browse_source,
                             rows,
+                            fresh: fresh_game,
                         });
                         let base_for_play = base.clone();
                         let active_launch = active_launch.clone();
                         return view! {
                             <DetailsPage item base=base.clone() from picture=shown game=extras
                                 on_play=Callback::new(move |_| {
-                                    play_game_page(&base_for_play, &for_play, launch, ui, details, active_launch.clone())
+                                    let item = fresh_game.get_untracked().filter(|f| f.id == for_play.id);
+                                    let item = item.as_ref().unwrap_or(&for_play);
+                                    play_game_page(&base_for_play, item, launch, ui, details, active_launch.clone())
                                 })
                                 on_close on_series />
                         };

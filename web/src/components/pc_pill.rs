@@ -44,10 +44,9 @@ pub fn pill_text(session: Option<&LaunchSession>, now_s: f64, waking_since_s: Op
 pub fn PcPill(session: Signal<Option<LaunchSession>>) -> impl IntoView {
     let now = clock();
     move || {
-        session.with(|s| {
-            let since = s.as_ref().and_then(|s| waking_since(&s.item_id));
-            pill_text(s.as_ref(), now.get(), since)
-        })
-        .map(|text| view! { <div class="pc-pill" data-testid="pc-pill" aria-live="polite">{text}</div> })
+        // The clock only matters while a claim is being kept.
+        let s = session.get().filter(|s| s.release_at.is_some())?;
+        pill_text(Some(&s), now.get(), waking_since())
+            .map(|text| view! { <div class="pc-pill" data-testid="pc-pill" aria-live="polite">{text}</div> })
     }
 }
