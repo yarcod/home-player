@@ -106,6 +106,8 @@ fn on_remote_key(app: &tauri::AppHandle, backend: &str, key: RemoteKey, last_vol
                 "/home-assistant/receiver/volume",
                 format!(r#"{{"step":"{step}"}}"#),
             );
+            // The receiver has no screen of its own here: show where it went.
+            windows::flash_volume(app);
         }
     }
 }

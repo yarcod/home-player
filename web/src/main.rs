@@ -1,4 +1,5 @@
 use home_player_web::components::system_overlay::{is_overlay_view, SystemOverlay};
+use home_player_web::components::volume_bar::LiveVolumeBar;
 use home_player_web::App;
 use leptos::*;
 
@@ -10,4 +11,7 @@ fn main() {
     } else {
         mount_to_body(App);
     }
+    // Both windows show the receiver's volume: the homescreen when it is in
+    // front, the overlay over anything else.
+    mount_to_body(LiveVolumeBar);
 }

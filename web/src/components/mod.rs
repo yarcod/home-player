@@ -18,3 +18,4 @@ pub mod pc_pill;
 pub mod home_assistant;
 pub mod system_overlay;
 pub mod update_notice;
+pub mod volume_bar;

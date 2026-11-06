@@ -274,3 +274,11 @@ impl Item {
         next
     }
 }
+
+/// The receiver's volume, pushed over `/ws` as `{type:"receiver_volume",...}`
+/// after each volume press. `level` is Home Assistant's 0-1.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct ReceiverVolume {
+    pub level: f64,
+    pub muted: bool,
+}

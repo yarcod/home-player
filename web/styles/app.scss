@@ -552,3 +552,21 @@ html:has(.system-overlay), body:has(.system-overlay) { background: transparent; 
 .update-notice { position: fixed; right: 4rem; bottom: 3rem; z-index: 3; margin: 0; pointer-events: none;
                  padding: .8rem 1.8rem; border-radius: 3rem; background: var(--glass); color: #f3b14d;
                  font-size: 2rem; }
+
+// The receiver's volume after a press (volume_bar.rs). Top of everything, the
+// player and the overlay's menus included; takes no input.
+.volume-bar { position: fixed; top: 4rem; left: 50%; z-index: 100; pointer-events: none;
+              display: flex; align-items: center; gap: 2rem; padding: 1.6rem 3rem; min-width: 56rem;
+              border-radius: 99rem; background: color-mix(in oklab, var(--a1) 70%, transparent);
+              border: .2rem solid var(--hair); @include frosted(2rem); color: var(--text);
+              opacity: 0; transform: translate(-50%, -1.6rem);
+              transition: opacity .35s ease, transform .35s ease; }
+.volume-bar.shown { opacity: 1; transform: translate(-50%, 0); transition-duration: .15s; }
+.volume-icon { width: 4.4rem; height: 4.4rem; flex: none; }
+.volume-track { flex: 1; height: 1.2rem; border-radius: 99rem; background: var(--glass); overflow: hidden; }
+.volume-fill { height: 100%; border-radius: inherit; background: var(--paper); box-shadow: 0 0 2rem var(--glow);
+               transition: width .15s ease; }
+.volume-number { flex: none; min-width: 7rem; text-align: right; font-size: 3.6rem; font-weight: 600;
+                 font-variant-numeric: tabular-nums; }
+.volume-bar.muted .volume-fill { opacity: .35; box-shadow: none; }
+.volume-bar.muted .volume-number { font-size: 2.8rem; color: var(--text-dim); }
