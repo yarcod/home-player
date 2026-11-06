@@ -61,7 +61,11 @@ pub fn watch(mut child: Child) {
         scan_output(err, id, started.clone());
     }
     let child = Arc::new(Mutex::new(child));
-    *CURRENT.lock().unwrap() = Some((id, child.clone()));
+    // A stream replaced (another game started over one still running) says
+    // nothing more, so it can't hold the remote either: the new one isn't up yet.
+    if CURRENT.lock().unwrap().replace((id, child.clone())).is_some() {
+        LIVE.store(false, Ordering::SeqCst);
+    }
     std::thread::spawn(move || {
         let code = loop {
             match child.lock().unwrap().try_wait() {
@@ -134,5 +138,29 @@ mod tests {
         assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists(), "the stream was not killed");
         stop();
         assert!(CURRENT.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_new_stream_over_a_live_one_starts_not_live() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let mut old = Command::new("sh")
+            .args(["-c", r#"echo "Received first video packet"; sleep 30"#])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Watched through a copy of its pipe, so the test keeps the handle to kill it.
+        let pipe = old.stdout.take().unwrap();
+        let watched = Command::new("cat").stdin(pipe).stdout(Stdio::piped()).spawn().unwrap();
+        watch(watched);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(is_live(), "the first stream is up");
+
+        let new = Command::new("sleep").arg("30").stdout(Stdio::piped()).spawn().unwrap();
+        watch(new);
+        assert!(!is_live(), "the new stream is still connecting: the remote is the kiosk's");
+
+        stop();
+        let _ = old.kill();
+        let _ = old.wait();
     }
 }
