@@ -142,8 +142,10 @@ body:not(.keys) .player-audio:hover {
 // Resting at a hero edge: the ring shows how long until the slide changes.
 .edge-turn { position: fixed; width: 9.6rem; height: 9.6rem; margin-top: -4.8rem; border-radius: 50%; display: grid;
              place-items: center; background: var(--glass); border: .15rem solid var(--hair); @include frosted(2rem);
-             opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 4; }
-.edge-turn.on { opacity: 1; }
+             opacity: 0; pointer-events: none; transition: opacity .2s, visibility 0s .2s; z-index: 4; visibility: hidden; }
+// Hidden, not just transparent: every frosted layer is blurred again on every frame
+// anything moves, seen or not.
+.edge-turn.on { opacity: 1; visibility: visible; transition: opacity .2s; }
 .edge-turn.left { left: calc(var(--rail-x) + var(--rail-w) + 1.2rem); }
 .edge-turn.right { right: 2.8rem; }
 .edge-chevron { width: 3.6rem; height: 3.6rem; }
@@ -178,10 +180,12 @@ body:not(.keys) .player-audio:hover {
 .rail-scrim.on { opacity: .8; }
 
 // --- rows ---------------------------------------------------------------------
-// Rows rise over the art, once, on a sheet of frost whose top edge melts away.
+// Rows rise over the art, once, on a tinted sheet whose top edge melts away. Not
+// frosted: WebKit blurs every backdrop again on every frame anything on the page
+// moves, and this one spans the screen, so it cost the TV more than the drift itself.
 .rows { position: relative; z-index: 2; padding-bottom: 16rem; min-height: 30vh; animation: rise 1.2s cubic-bezier(.16,.84,.24,1) both; }
 @keyframes rise { from { transform: translateY(26rem); } }
-.rows::before { content: ""; position: absolute; inset: -12rem 0 0; pointer-events: none; @include frosted(2rem);
+.rows::before { content: ""; position: absolute; inset: -12rem 0 0; pointer-events: none;
   background: linear-gradient(to bottom, transparent, color-mix(in oklab, var(--a1) 34%, transparent) 26rem, color-mix(in oklab, var(--a1) 62%, transparent) 70rem);
   -webkit-mask-image: linear-gradient(to bottom, transparent, #000 15rem); mask-image: linear-gradient(to bottom, transparent, #000 15rem); }
 .content-row { position: relative; margin-bottom: 1.2rem; }
