@@ -26,6 +26,7 @@ use crate::components::browse::BrowseScreen;
 use crate::components::context_menu::{ContextMenu, CONTEXT_SCOPE};
 use crate::components::home_assistant::{HomeAssistantScreen, HA_COLUMNS, HA_SCOPE};
 use crate::components::settings::SettingsScreen;
+use crate::components::update_notice::UpdateNotice;
 use crate::components::hero::{EdgeTurn, HeroBanner, Wall};
 use crate::components::launch_overlay::LaunchOverlay;
 use crate::components::overlay::{DetailOverlay, OVERLAY_SCOPE};
@@ -93,6 +94,8 @@ pub fn section_start(has_slides: bool) -> Focus {
 /// A stream that hasn't started by now isn't going to. Generous, as Moonlight has
 /// to reach a VM that may have only just woken.
 const STREAM_START_TIMEOUT_MS: u32 = 120_000;
+/// How often the home screen re-reads the update status.
+const UPDATE_NOTICE_REFRESH_MS: u64 = 60 * 60 * 1000;
 
 /// The launch screen's root, for remote navigation.
 const LAUNCH_SCOPE: &str = ".launch-overlay";
@@ -409,6 +412,7 @@ pub fn App() -> impl IntoView {
         });
     }
     // Hold the loading screen until the stream is up, and say so if it never was.
+    let base_for_stream_end = base.clone();
     stream_events::register_stream_events(move |event| {
         let waiting = launch.get_untracked();
         match event {
@@ -418,6 +422,12 @@ pub fn App() -> impl IntoView {
                 }
             }
             StreamEvent::Ended { clean, started } => {
+                let base = base_for_stream_end.clone();
+                spawn_local(async move {
+                    if let Err(e) = api::report_stream_ended(&base).await {
+                        web_sys::console::warn_1(&format!("home-player: could not report the stream's end: {e}").into());
+                    }
+                });
                 if let Some(session) = waiting.filter(|s| s.phase == "connecting") {
                     if started && clean {
                         launch.set(None);
@@ -1040,6 +1050,29 @@ pub fn App() -> impl IntoView {
     let active_launch_for_context = active_launch.clone();
     let base_for_context = base.clone();
     let base_for_ha = base.clone();
+    let update_notice = create_rw_signal(None::<String>);
+    {
+        // The kiosk page stays up for days, so ask again now and then. A failed
+        // ask keeps whatever is showing.
+        let fetch = {
+            let base = base.clone();
+            move || {
+                let base = base.clone();
+                spawn_local(async move {
+                    if let Ok(status) = api::fetch_update_status(&base).await {
+                        update_notice.set(status.notice);
+                    }
+                });
+            }
+        };
+        fetch();
+        if let Ok(handle) = set_interval_with_handle(
+            fetch,
+            std::time::Duration::from_millis(UPDATE_NOTICE_REFRESH_MS),
+        ) {
+            on_cleanup(move || handle.clear());
+        }
+    }
     view! {
         <main id="home-player-root" data-testid="root">
             // Nothing to show yet: say why, rather than presenting a black
@@ -1060,6 +1093,7 @@ pub fn App() -> impl IntoView {
                 }.into_view(),
             })}
             <div class="room"></div>
+            <UpdateNotice notice=update_notice.into() />
             <Wall art=Signal::derive({
                 let base = base_for_view.clone();
                 move || current_slide.with(|s| {

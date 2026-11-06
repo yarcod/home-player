@@ -233,6 +233,20 @@ pub async fn launch_cancel(base: &str, item_id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Tell the backend this box's Moonlight has exited, so a game left running on
+/// the VM no longer counts as someone using the TV.
+pub async fn report_stream_ended(base: &str) -> Result<(), String> {
+    let url = format!("{}/system/stream-ended", base.trim_end_matches('/'));
+    let resp = Request::post(&url)
+        .send()
+        .await
+        .map_err(|e| format!("POST {url} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("{url} returned {}", resp.status()));
+    }
+    Ok(())
+}
+
 /// Fetch the server-stored GPU profile override for a game, if any.
 pub async fn get_gpu_profile(base: &str, item_id: &str) -> Result<Option<String>, String> {
     let url = format!("{}/games/{}/gpu-profile", base.trim_end_matches('/'), item_id);
@@ -538,6 +552,21 @@ pub struct HaStatus {
 
 fn ha_url(base: &str, path: &str) -> String {
     format!("{}/home-assistant{path}", base.trim_end_matches('/'))
+}
+
+/// What `/system/update-status` says: a line to show, or nothing.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+pub struct UpdateStatus {
+    pub notice: Option<String>,
+}
+
+pub async fn fetch_update_status(base: &str) -> Result<UpdateStatus, String> {
+    let url = format!("{}/system/update-status", base.trim_end_matches('/'));
+    let resp = Request::get(&url).send().await.map_err(|e| format!("GET {url} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("{url} returned {}", resp.status()));
+    }
+    resp.json().await.map_err(|e| e.to_string())
 }
 
 pub async fn fetch_home_assistant(base: &str) -> Result<HaStatus, String> {

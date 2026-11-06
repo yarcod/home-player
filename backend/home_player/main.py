@@ -17,6 +17,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 from typing import Literal
 
+from home_player.activity import PlaybackActivity
 from home_player.art_cache import MAX_PROXY_SIZE, ArtCache
 from home_player.cache import RowCache
 from home_player.capabilities import parse_client_capabilities
@@ -161,6 +162,32 @@ async def poll_provider(provider, cache: RowCache, on_update=None) -> None:
         await asyncio.sleep(provider.poll_interval)
 
 
+_STALE_SECONDS = 3 * 24 * 3600
+
+
+def _update_notice(path: Path) -> str | None:
+    """Read the updater's state file. Anything unreadable means no notice."""
+    try:
+        state = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(state, dict):
+        return None
+    # Still on the revision it rejected, and waiting for a person.
+    if state.get("reason") == "rollback-failed":
+        return "Update failed and could not be rolled back"
+    if state.get("reason") == "bad" or state.get("rolled_back_at"):
+        return "Latest update was rolled back"
+    for key, message in (
+        ("build_age_seconds", "No new updates for 3 nights"),
+        ("age_seconds", "Update waiting for 3 nights"),
+    ):
+        age = state.get(key)
+        if isinstance(age, (int, float)) and age >= _STALE_SECONDS:
+            return message
+    return None
+
+
 def _upstream_auth(provider_config: dict) -> dict[str, str]:
     api_token = provider_config.get("api_token")
     if not api_token:
@@ -199,7 +226,13 @@ def create_app(
     _sunshine_host = sunshine_host or SunshineHost(_config.sunshine)
     # What this backend last streamed, to tell a resume from a conflict and to
     # name it in the prompt. Empty after a restart, which only loses the name.
-    _stream: dict[str, str | None] = {"item_id": None, "title": None, "app": None}
+    # `live` is whether this box is streaming it now: set by a launch, cleared
+    # when the shell says Moonlight ended or Sunshine is seen free. The rest is
+    # kept after that, so launching the same game again still resumes it.
+    _stream: dict[str, str | bool | None] = {
+        "item_id": None, "title": None, "app": None, "vm_host": None, "live": False,
+    }
+    _playback = PlaybackActivity()
     _poll_tasks: list[asyncio.Task] = []
     # Made on first use rather than here, so an app built without running its
     # lifespan (as some tests do) still has one, and shutdown closes only what
@@ -334,11 +367,41 @@ def create_app(
     app.state.watched_ids = set()
     # Injectable so the debounce is testable without sleeping.
     app.state.clock = time.monotonic
+    app.state.stream = _stream
     _last_refresh = {"at": None}
 
     @app.get("/health")
     async def health():
         return {"status": "ok"}
+
+    @app.get("/system/activity")
+    async def system_activity() -> dict:
+        """Whether the TV is in use, for the updater to hold off on."""
+        reasons = []
+        if _playback.active(app.state.clock()):
+            reasons.append("playback")
+        # Only a stream this box started and has not seen end. A game left
+        # running on the VM after Moonlight closed is not someone watching.
+        # Only a definite "free" ends it: a probe that got no reply (a blip, a
+        # VM mid-boot) counts as still streaming, or one timeout would let an
+        # update switch under someone playing.
+        if _stream["live"] and _stream["app"]:
+            running = await _sunshine_host.answer(_stream["vm_host"])
+            if running is False:
+                _stream["live"] = False
+            else:
+                reasons.append("stream")
+        return {"busy": bool(reasons), "reasons": reasons}
+
+    @app.post("/system/stream-ended", status_code=204)
+    async def system_stream_ended() -> None:
+        """The shell's Moonlight exited: this box is no longer streaming."""
+        _stream["live"] = False
+
+    @app.get("/system/update-status")
+    async def system_update_status() -> dict:
+        """A line to show when unattended updates have stopped, else null."""
+        return {"notice": _update_notice(Path(_config.system.update_state_path))}
 
     @app.get("/whoami")
     async def whoami(x_ipid_identity: str | None = Header(default=None)):
@@ -523,8 +586,10 @@ def create_app(
                     status_code=502,
                     detail={"code": "close_failed", "message": "Couldn't stop what's running."},
                 )
-        _stream.update(item_id=item_id, title=title, app=app)
+        _stream.update(item_id=item_id, title=title, app=app, vm_host=vm_host, live=True)
         await _launch_manager.start(item_id, vm_host, app, profile)
+
+    app.state.start_stream = _start_stream
 
     @app.get("/stores")
     async def list_stores() -> list[dict]:
@@ -853,6 +918,9 @@ def create_app(
         forward = getattr(provider, "report_playback", None)
         if forward is None:
             raise HTTPException(status_code=404, detail=f"No playback reporting for provider {provider_id}")
+        # Before forwarding: the TV is in use even when Jellyfin is unreachable.
+        _playback.note(report.event, report.play_session_id, app.state.clock(),
+                       paused=report.is_paused)
         try:
             await forward(
                 item_id=item_id,

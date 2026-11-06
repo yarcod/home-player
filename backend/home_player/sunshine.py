@@ -45,12 +45,21 @@ class SunshineHost:
 
     async def busy(self, vm_host: str) -> bool:
         """Whether an app is running. A VM that is off isn't running anything."""
+        return await self.answer(vm_host) is True
+
+    async def answer(self, vm_host: str) -> bool | None:
+        """Whether an app is running, or None when Sunshine could not be asked.
+
+        Only a reply is an answer: a timeout or a VM still booting says nothing
+        about whether a game is running, so callers that must not mistake a
+        network blip for "free" can tell the two apart.
+        """
         host = self._config.host if self._config else vm_host
         try:
             # Plain HTTP and needs no pairing, unlike the rest of the protocol.
             resp = await self._client.get(f"http://{host}:47989/serverinfo")
         except httpx.HTTPError:
-            return False
+            return None
         return "SUNSHINE_SERVER_BUSY" in resp.text
 
     async def close_app(self, vm_host: str, wait_seconds: float = 30.0, poll: float = 1.0) -> bool:

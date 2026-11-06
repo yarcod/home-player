@@ -459,3 +459,8 @@ html:has(.system-overlay), body:has(.system-overlay) { background: transparent; 
 .system-sleep:focus, body:not(.keys) .system-sleep:hover { background: var(--paper); color: var(--ink);
   transform: scale(1.05); box-shadow: 0 0 6rem var(--glow); }
 .system-busy { font-size: 4.4rem; font-weight: 600; }
+
+// Corner note that updates have stopped. Floats, takes no input, moves nothing.
+.update-notice { position: fixed; right: 4rem; bottom: 3rem; z-index: 3; margin: 0; pointer-events: none;
+                 padding: .8rem 1.8rem; border-radius: 3rem; background: var(--glass); color: #f3b14d;
+                 font-size: 2rem; }
