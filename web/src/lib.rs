@@ -425,6 +425,18 @@ fn begin_stream(
     start_stream(action, launch, None);
 }
 
+/// Tell the backend this box's Moonlight is streaming (`live`) or no longer
+/// is, for what counts as the TV being in use.
+fn report_stream(base: &str, live: bool) {
+    let base = base.to_string();
+    spawn_local(async move {
+        let result = if live { api::report_stream_started(&base).await } else { api::report_stream_ended(&base).await };
+        if let Err(e) = result {
+            web_sys::console::warn_1(&format!("home-player: could not report the stream's state: {e}").into());
+        }
+    });
+}
+
 /// Play on a game's page. If the PC is ready, in; otherwise the launch goes in
 /// when it is (see `classify_launch_msg`), or starts again if it had stopped.
 fn play_game_page(
@@ -1029,12 +1041,19 @@ pub fn App() -> impl IntoView {
         let _ = gloo_utils::window().add_event_listener_with_callback("focus", on_focus.as_ref().unchecked_ref());
         on_focus.forget();
     }
+    // A stream the launcher stopped itself says nothing of its own: the TV
+    // must not stay marked as in use (and nightly updates held off) by it.
+    {
+        let base = base.clone();
+        launcher.on_stream_stopped(move || report_stream(&base, false));
+    }
     // Hold the loading screen until the stream is up, and say so if it never was.
     let base_for_stream_end = base.clone();
     stream_events::register_stream_events(move |event| {
         let waiting = launch.get_untracked();
         match event {
             StreamEvent::Started => {
+                report_stream(&base_for_stream_end, true);
                 // A game waiting in the spotlight goes in, if this is its stream.
                 // First, so the spotlight's words can fade from what they said.
                 launcher.stream_started();
@@ -1043,12 +1062,7 @@ pub fn App() -> impl IntoView {
                 }
             }
             StreamEvent::Ended { clean, started } => {
-                let base = base_for_stream_end.clone();
-                spawn_local(async move {
-                    if let Err(e) = api::report_stream_ended(&base).await {
-                        web_sys::console::warn_1(&format!("home-player: could not report the stream's end: {e}").into());
-                    }
-                });
+                report_stream(&base_for_stream_end, false);
                 if let Some(session) = waiting.filter(|s| s.phase == "connecting") {
                     if started && clean {
                         launch.set(None);

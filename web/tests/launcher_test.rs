@@ -229,3 +229,34 @@ async fn a_game_waits_in_the_spotlight_until_the_stream_starts() {
     js_sys::eval("delete window.__HOMEPLAYER_BRIDGE__").unwrap();
     container.remove();
 }
+
+/// Moonlight stopped by the kiosk itself (Back or a failure) says nothing of its
+/// own, so the launcher says it ended, or the TV would stay marked as in use.
+#[wasm_bindgen_test]
+fn stopping_a_launch_s_own_stream_says_it_ended() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let playing = create_rw_signal(None::<String>);
+    let details = create_rw_signal(None::<Opening>);
+    let launcher = Launcher::new(playing, details);
+    let stopped = Rc::new(Cell::new(0));
+    let count = stopped.clone();
+    launcher.on_stream_stopped(move || count.set(count.get() + 1));
+
+    // Nothing spawned for it: nothing stopped, nothing to say.
+    launcher.play_game(Source::default(), Rc::new(|_| {}));
+    launcher.send(Event::Back);
+    assert_eq!(stopped.get(), 0);
+
+    launcher.play_game(Source::default(), Rc::new(|_| {}));
+    launcher.stream_spawned(launcher.dispatch_token());
+    launcher.send(Event::Back);
+    assert_eq!(stopped.get(), 1);
+
+    // A failure stops it too, once.
+    launcher.play_game(Source::default(), Rc::new(|_| {}));
+    launcher.stream_spawned(launcher.dispatch_token());
+    launcher.send(Event::Failed("The stream stopped before the game started.".into()));
+    launcher.send(Event::Back);
+    assert_eq!(stopped.get(), 2);
+}

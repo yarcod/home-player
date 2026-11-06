@@ -144,6 +144,9 @@ pub struct Launcher {
     abandon: StoredValue<Option<Rc<dyn Fn(bool)>>>,
     /// Moonlight was spawned for this game's launch.
     spawned: StoredValue<bool>,
+    /// Told when the launcher stops a stream it spawned, which says nothing of
+    /// its own (see `on_stream_stopped`).
+    stream_stopped: StoredValue<Option<Rc<dyn Fn()>>>,
     /// Bumped per launch and on abandoning one, so a motion finishing late for
     /// an abandoned launch can't step the next.
     run: StoredValue<u32>,
@@ -168,6 +171,7 @@ impl Launcher {
             app_flight: store_value(None),
             abandon: store_value(None),
             spawned: store_value(false),
+            stream_stopped: store_value(None),
             run: store_value(0),
             timer: store_value(0),
         };
@@ -180,6 +184,13 @@ impl Launcher {
             }
         });
         launcher
+    }
+
+    /// Call `f` whenever the launcher stops a stream it spawned. Moonlight
+    /// stopped this way doesn't say it ended, so whoever counts the TV as in
+    /// use must be told here.
+    pub fn on_stream_stopped(&self, f: impl Fn() + 'static) {
+        self.stream_stopped.set_value(Some(Rc::new(f)));
     }
 
     /// A launch is on screen and owns the remote: Back abandons it.
@@ -413,6 +424,9 @@ impl Launcher {
         if spawned {
             self.spawned.set_value(false);
             spawn_local(bridge::stop_stream());
+            if let Some(stopped) = self.stream_stopped.get_value() {
+                stopped();
+            }
         }
         spawned
     }

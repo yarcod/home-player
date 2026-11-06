@@ -233,20 +233,6 @@ pub async fn launch_cancel(base: &str, item_id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Tell the backend this box's Moonlight has exited, so a game left running on
-/// the VM no longer counts as someone using the TV.
-pub async fn report_stream_ended(base: &str) -> Result<(), String> {
-    let url = format!("{}/system/stream-ended", base.trim_end_matches('/'));
-    let resp = Request::post(&url)
-        .send()
-        .await
-        .map_err(|e| format!("POST {url} failed: {e}"))?;
-    if !resp.ok() {
-        return Err(format!("{url} returned {}", resp.status()));
-    }
-    Ok(())
-}
-
 /// Mark an item watched or unwatched. The backend then refreshes the rows.
 pub async fn set_played(base: &str, item_id: &str, played: bool) -> Result<(), String> {
     let url = format!("{}/items/{}/played", base.trim_end_matches('/'), item_id);
@@ -272,6 +258,34 @@ async fn send_ok(url: &str, req: gloo_net::http::RequestBuilder) -> Result<(), S
 /// for a while, and cancels anything earlier.
 pub async fn launch_leave(base: &str, item_id: &str) -> Result<(), String> {
     let url = format!("{}/games/{}/launch/leave", base.trim_end_matches('/'), item_id);
+    let resp = Request::post(&url)
+        .send()
+        .await
+        .map_err(|e| format!("POST {url} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("{url} returned {}", resp.status()));
+    }
+    Ok(())
+}
+
+/// Tell the backend this box's Moonlight is streaming, so the TV counts as in
+/// use. Not on launch: a game's page starts one only to wake the PC.
+pub async fn report_stream_started(base: &str) -> Result<(), String> {
+    let url = format!("{}/system/stream-started", base.trim_end_matches('/'));
+    let resp = Request::post(&url)
+        .send()
+        .await
+        .map_err(|e| format!("POST {url} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("{url} returned {}", resp.status()));
+    }
+    Ok(())
+}
+
+/// Tell the backend this box's Moonlight has exited, so a game left running on
+/// the VM no longer counts as someone using the TV.
+pub async fn report_stream_ended(base: &str) -> Result<(), String> {
+    let url = format!("{}/system/stream-ended", base.trim_end_matches('/'));
     let resp = Request::post(&url)
         .send()
         .await
