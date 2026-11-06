@@ -33,6 +33,7 @@ from home_player.home_assistant import (
 from home_player.arrivals import ArrivalStore
 from home_player.gpu_profiles import GpuProfileStore
 from home_player.icons import MEDIA_TYPES, find_icon
+from home_player.providers.waydroid import DEFAULT_ICON_DIR as DEFAULT_WAYDROID_ICON_DIR, icon_path
 from home_player.identity import read_caller_identity
 from home_player.installs import InstallRelay
 from home_player.launch import LaunchManager
@@ -998,6 +999,19 @@ def create_app(
             content=path.read_bytes(),
             media_type=MEDIA_TYPES[path.suffix.lower()],
             headers={"Cache-Control": "public, max-age=86400"},
+        )
+
+    @app.get("/waydroid-icon/{package}")
+    async def waydroid_icon(package: str):
+        icon_dir = _config.providers.get("waydroid", {}).get("icon_dir", DEFAULT_WAYDROID_ICON_DIR)
+        path = icon_path(icon_dir, package)
+        if path is None:
+            raise HTTPException(status_code=404, detail="Icon not found")
+        return Response(
+            content=path.read_bytes(),
+            media_type="image/png",
+            # Android rewrites them when an app updates, so not for long.
+            headers={"Cache-Control": "public, max-age=3600"},
         )
 
     @app.get("/proxy/{provider_id}/{path:path}")

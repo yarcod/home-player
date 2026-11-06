@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+from pathlib import Path
 
 from home_player.models import Action, ActionCandidate, ActionType, Capability, CardStyle, Item, ItemType, Row
 from home_player.providers import Provider
@@ -9,6 +10,18 @@ from home_player.providers import Provider
 logger = logging.getLogger(__name__)
 
 _PACKAGE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$")
+# Android keeps each app's icon in the kiosk user's home; a root service copies
+# them here, as `<package>.png`, for this service to read.
+DEFAULT_ICON_DIR = "/var/lib/waydroid-icons"
+
+
+def icon_path(icon_dir: str | Path, package: str) -> Path | None:
+    """The icon file for `package`, or None for a name that isn't a package
+    (so can't climb out of `icon_dir`) or an app with no icon."""
+    if not _PACKAGE.match(package):
+        return None
+    path = Path(icon_dir) / f"{package}.png"
+    return path if path.is_file() else None
 
 
 class WaydroidProvider(Provider):
@@ -20,6 +33,7 @@ class WaydroidProvider(Provider):
         # backend can't discover apps anyway: Waydroid's entries live in the
         # kiosk user's home, which this service can't read.
         self._apps = config.get("apps", [])
+        self._icon_dir = Path(config.get("icon_dir", DEFAULT_ICON_DIR))
 
     async def poll(self) -> list[Row]:
         items = [item for app in self._apps if (item := self._item(app))]
@@ -45,6 +59,8 @@ class WaydroidProvider(Provider):
             id=full_id,
             title=name,
             type=ItemType.APP,
+            # Only once Android has made one, or the card would show a hole.
+            poster_url=f"/waydroid-icon/{package}" if icon_path(self._icon_dir, package) else None,
             actions=[
                 ActionCandidate(type=ActionType.EXEC, value=command, requires=Capability.EXEC),
                 ActionCandidate(type=ActionType.DETAILS, value=full_id, requires=Capability.DETAILS),
