@@ -460,10 +460,13 @@ class TestLifespan:
         art_dir = tmp_path / "art"
         app = _app(vm, art_dir, registry=self._registry(monkeypatch, tmp_path))
         async with app.router.lifespan_context(app):
-            for _ in range(200):
-                if _art_files(art_dir):
-                    break
-                await asyncio.sleep(0.01)
+            # The first poll hands the cache every cover; wait for the pass that
+            # mirrors them to finish rather than for the first file to appear,
+            # which can be a different cover than the one asserted on below.
+            cache = app.state.art_cache
+            while cache._mirror_task is None:
+                await asyncio.sleep(0)
+            await cache._mirror_task
             vm.online = False
             resp = await _get(app, "/proxy/gamesync/covers/b.jpg")
         assert resp.content == b"art"
