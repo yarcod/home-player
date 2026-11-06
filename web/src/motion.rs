@@ -88,6 +88,17 @@ pub async fn animate(
     ms: u32,
     easing: &str,
 ) -> bool {
+    animate_after(el, keyframes, ms, 0, easing).await
+}
+
+/// `animate`, starting `delay` ms from now and holding the first keyframe until then.
+pub async fn animate_after(
+    el: &web_sys::Element,
+    keyframes: &[&[(&str, &str)]],
+    ms: u32,
+    delay: u32,
+    easing: &str,
+) -> bool {
     let frames = js_sys::Array::new();
     for frame in keyframes {
         let obj = js_sys::Object::new();
@@ -101,7 +112,8 @@ pub async fn animate(
     for (k, v) in [
         ("duration", JsValue::from_f64(ms as f64)),
         ("easing", JsValue::from_str(easing)),
-        ("fill", JsValue::from_str("forwards")),
+        ("delay", JsValue::from_f64(delay as f64)),
+        ("fill", JsValue::from_str("both")),
     ] {
         let _ = js_sys::Reflect::set(&opts, &JsValue::from_str(k), &v);
     }
@@ -127,4 +139,75 @@ pub async fn decoded(src: &str) -> bool {
     };
     img.set_src(src);
     JsFuture::from(img.decode()).await.is_ok()
+}
+
+/// Cancel every animation on `el`, so it shows its own style again. Finished
+/// animations hold their last frame, and would otherwise stack under the next.
+pub fn cancel_all(el: &web_sys::Element) {
+    let Ok(get) = js_sys::Reflect::get(el, &JsValue::from_str("getAnimations")) else {
+        return;
+    };
+    let Ok(list) = get.unchecked_into::<js_sys::Function>().call0(el) else {
+        return;
+    };
+    for anim in js_sys::Array::from(&list).iter() {
+        if let Ok(cancel) = js_sys::Reflect::get(&anim, &JsValue::from_str("cancel")) {
+            let _ = cancel.unchecked_into::<js_sys::Function>().call0(&anim);
+        }
+    }
+}
+
+/// How an element laid out at `base` is transformed and clipped to show its
+/// picture exactly over `at`: scaled to cover it, centred on it, and clipped to
+/// its shape. So a picture can move between differently shaped boxes using only
+/// transform and clip-path, with `transform-origin` at its centre.
+/// Returns (transform, clip-path); `zoom` scales further about the centre.
+pub fn pose(base: Rect, at: Rect, radius: f64, zoom: f64) -> (String, String) {
+    let s = (at.width / base.width).max(at.height / base.height);
+    let dx = (at.left + at.width / 2.0) - (base.left + base.width / 2.0);
+    let dy = (at.top + at.height / 2.0) - (base.top + base.height / 2.0);
+    let ix = ((base.width - at.width / s) / 2.0).max(0.0);
+    let iy = ((base.height - at.height / s) / 2.0).max(0.0);
+    (
+        format!("translate({dx:.2}px, {dy:.2}px) scale({:.5})", s * zoom),
+        format!("inset({iy:.2}px {ix:.2}px round {:.2}px)", radius / s),
+    )
+}
+
+/// Where a picture of `aspect` (width / height) waits for its content: centred,
+/// 64% of the screen high, a little above the middle to leave room for a line
+/// beneath. Never wider than 64% of the screen.
+pub fn wait_spot(aspect: f64, width: f64, height: f64) -> Rect {
+    let mut h = height * 0.64;
+    let mut w = h * aspect;
+    if w > width * 0.64 {
+        w = width * 0.64;
+        h = w / aspect;
+    }
+    Rect { left: (width - w) / 2.0, top: (height - h) / 2.0 - height * 0.03, width: w, height: h }
+}
+
+/// How much further the waiting picture grows in the rush: well past every edge.
+pub fn rush_zoom(at: Rect, width: f64, height: f64) -> f64 {
+    (width / at.width).max(height / at.height) * 1.7
+}
+
+/// The window's size in CSS pixels.
+pub fn viewport() -> (f64, f64) {
+    let Some(win) = web_sys::window() else { return (1920.0, 1080.0) };
+    let w = win.inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(1920.0);
+    let h = win.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(1080.0);
+    (w, h)
+}
+
+/// `prop`'s value as `el` shows it now, mid-animation included. For starting a
+/// new motion exactly where an interrupted one left off.
+pub fn computed(el: &web_sys::Element, prop: &str) -> Option<String> {
+    web_sys::window()?
+        .get_computed_style(el)
+        .ok()
+        .flatten()?
+        .get_property_value(prop)
+        .ok()
+        .filter(|v| !v.is_empty())
 }

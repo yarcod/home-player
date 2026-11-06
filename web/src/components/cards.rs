@@ -164,6 +164,7 @@ pub fn LandscapeCard(
     view! {
         <div class="card landscape" class:focused=move || focused.get()
              data-testid="card-landscape"
+             data-item=item.id.clone()
              on:mouseenter=move |ev: web_sys::MouseEvent| {
                  crate::scroll::note_pointer_focus(ev.client_x());
                  on_hover.call(())
@@ -198,6 +199,7 @@ pub fn LandscapeInsetCard(
     view! {
         <div class="card landscape-inset" class:focused=move || focused.get()
              data-testid="card-landscape-inset"
+             data-item=item.id.clone()
              on:mouseenter=move |ev: web_sys::MouseEvent| {
                  crate::scroll::note_pointer_focus(ev.client_x());
                  on_hover.call(())
@@ -275,6 +277,7 @@ pub fn PosterCard(
         <div class="card poster" class:focused=move || focused.get()
              class:celebrating=celebrating
              data-testid="card-poster"
+             data-item=item.id.clone()
              on:animationend=move |ev: web_sys::AnimationEvent| {
                  if !ends_the_send_off(&ev.animation_name()) { return }
                  if let Some((base, key)) = send_off.clone() {

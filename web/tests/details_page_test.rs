@@ -1,0 +1,126 @@
+use gloo_timers::future::TimeoutFuture;
+use home_player_web::components::details_page::{resume_label, DetailsPage, PlayFrom};
+use home_player_web::model::{Action, ActionType, Item, ItemType};
+use leptos::*;
+use std::cell::RefCell;
+use std::rc::Rc;
+use wasm_bindgen::JsCast;
+use wasm_bindgen_test::*;
+
+wasm_bindgen_test_configure!(run_in_browser);
+
+fn film(progress: Option<f64>) -> Item {
+    Item {
+        id: "jellyfin:movie:m".into(),
+        title: "Eragon".into(),
+        subtitle: None,
+        item_type: ItemType::Movie,
+        image_url: Some("/proxy/jellyfin/backdrop.jpg".into()),
+        poster_url: Some("/proxy/jellyfin/poster.jpg".into()),
+        logo_url: None,
+        progress,
+        metadata: serde_json::json!({"year": 2006, "runtime_minutes": 104, "description": "A farm boy finds an egg."}),
+        action: Action { action_type: ActionType::Url, value: "/play/m".into() },
+    }
+}
+
+fn episode() -> Item {
+    Item {
+        id: "jellyfin:episode:e".into(),
+        title: "Severance".into(),
+        subtitle: Some("S2 E3 · Who Is Alive?".into()),
+        item_type: ItemType::Episode,
+        image_url: Some("/proxy/jellyfin/series-backdrop.jpg".into()),
+        poster_url: Some("/proxy/jellyfin/still.jpg".into()),
+        logo_url: Some("/proxy/jellyfin/logo.png".into()),
+        progress: None,
+        metadata: serde_json::json!({
+            "series_id": "abc", "season_number": 2, "episode_number": 3,
+            "episode_title": "Who Is Alive?", "runtime_minutes": 50
+        }),
+        action: Action { action_type: ActionType::Url, value: "/play/e".into() },
+    }
+}
+
+fn mount(view_fn: impl FnOnce() -> View + 'static) -> web_sys::HtmlElement {
+    let doc = web_sys::window().unwrap().document().unwrap();
+    let container = doc.create_element("div").unwrap().dyn_into::<web_sys::HtmlElement>().unwrap();
+    doc.body().unwrap().append_child(&container).unwrap();
+    leptos::mount_to(container.clone(), view_fn);
+    container
+}
+
+fn buttons(container: &web_sys::HtmlElement) -> Vec<web_sys::HtmlElement> {
+    let list = container.query_selector_all(".details-page button").unwrap();
+    (0..list.length())
+        .filter_map(|i| list.item(i))
+        .filter_map(|n| n.dyn_into::<web_sys::HtmlElement>().ok())
+        .collect()
+}
+
+#[wasm_bindgen_test]
+async fn film_page_shows_resume_and_start() {
+    let played = Rc::new(RefCell::new(Vec::<PlayFrom>::new()));
+    let sink = played.clone();
+    let container = mount(move || view! {
+        <DetailsPage item=film(Some(0.42)) base="http://b".to_string() from=None
+            on_play=Callback::new(move |from: PlayFrom| sink.borrow_mut().push(from))
+            on_close=Callback::new(|_| {}) />
+    }.into_view());
+    TimeoutFuture::new(50).await;
+
+    let labels: Vec<String> = buttons(&container).iter().map(|b| b.text_content().unwrap_or_default()).collect();
+    assert_eq!(labels, vec!["Resume from 43:41".to_string(), "Play from the beginning".to_string()]);
+
+    let resume = container.query_selector("[data-nav=resume]").unwrap().expect("resume button");
+    let active = web_sys::window().unwrap().document().unwrap().active_element().unwrap();
+    assert!(active.is_same_node(Some(&resume)), "Resume must have focus");
+
+    resume.dyn_into::<web_sys::HtmlElement>().unwrap().click();
+    buttons(&container)[1].click();
+    assert_eq!(*played.borrow(), vec![PlayFrom::Resume, PlayFrom::Start]);
+    container.remove();
+}
+
+#[wasm_bindgen_test]
+async fn film_without_progress_shows_play_only() {
+    let container = mount(|| view! {
+        <DetailsPage item=film(None) base="http://b".to_string() from=None
+            on_play=Callback::new(|_| {}) on_close=Callback::new(|_| {}) />
+    }.into_view());
+    TimeoutFuture::new(50).await;
+    let labels: Vec<String> = buttons(&container).iter().map(|b| b.text_content().unwrap_or_default()).collect();
+    assert_eq!(labels, vec!["Play".to_string()]);
+    container.remove();
+}
+
+#[wasm_bindgen_test]
+async fn episode_page_shows_still_and_go_to_series() {
+    let opened = Rc::new(RefCell::new(None::<(String, Option<i32>)>));
+    let sink = opened.clone();
+    let container = mount(move || view! {
+        <DetailsPage item=episode() base="http://b".to_string() from=None
+            on_play=Callback::new(|_| {}) on_close=Callback::new(|_| {})
+            on_series=Callback::new(move |at: (String, Option<i32>)| *sink.borrow_mut() = Some(at)) />
+    }.into_view());
+    TimeoutFuture::new(50).await;
+
+    let slot = container.query_selector(".details-poster img").unwrap().expect("the slot's picture");
+    assert_eq!(slot.get_attribute("src").as_deref(), Some("http://b/proxy/jellyfin/still.jpg"));
+    let text = container.text_content().unwrap_or_default();
+    assert!(text.contains("S2 · E3 · Who Is Alive?"), "{text}");
+
+    let series = container.query_selector("[data-nav=series]").unwrap().expect("Go to series");
+    assert_eq!(series.text_content().as_deref(), Some("Go to series"));
+    series.dyn_into::<web_sys::HtmlElement>().unwrap().click();
+    assert_eq!(*opened.borrow(), Some(("abc".to_string(), Some(2))));
+    container.remove();
+}
+
+#[wasm_bindgen_test]
+fn resume_label_formats() {
+    assert_eq!(resume_label(Some(0.5), Some(120)).as_deref(), Some("Resume from 1:00:00"));
+    assert_eq!(resume_label(Some(0.42), Some(104)).as_deref(), Some("Resume from 43:41"));
+    assert_eq!(resume_label(Some(0.0), Some(120)), None);
+    assert_eq!(resume_label(None, Some(120)), None);
+}

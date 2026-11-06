@@ -22,7 +22,7 @@ fn detail(next_up: &str) -> SeriesDetail {
 
 #[wasm_bindgen_test]
 fn opens_on_the_season_of_the_next_episode() {
-    assert_eq!(opening_season(&detail(r#""b""#)), 1);
+    assert_eq!(opening_season(&detail(r#""b""#), None), 1);
 }
 
 #[wasm_bindgen_test]
@@ -32,7 +32,7 @@ fn opens_on_the_first_season_when_everything_is_watched() {
         season.episodes[0].metadata = serde_json::json!({"played": true});
     }
     assert_eq!(next_episode(&found), None);
-    assert_eq!(opening_season(&found), 0);
+    assert_eq!(opening_season(&found, None), 0);
 }
 
 #[wasm_bindgen_test]
@@ -43,7 +43,18 @@ fn with_nothing_next_the_first_unwatched_episode_stands_in() {
     found.seasons[0].episodes[0].metadata = serde_json::json!({"played": true});
     found.seasons[1].episodes[0].metadata = serde_json::json!({});
     assert_eq!(next_episode(&found).as_deref(), Some("b"));
-    assert_eq!(opening_season(&found), 1);
+    assert_eq!(opening_season(&found, None), 1);
+}
+
+#[wasm_bindgen_test]
+fn opening_season_prefers_wanted() {
+    let mut found = detail(r#""b""#);
+    let third = found.seasons[1].clone();
+    found.seasons.push(home_player_web::api::Season { number: 3, title: "Season 3".into(), ..third });
+    // Asked for by number, as an episode's page knows its season.
+    assert_eq!(opening_season(&found, Some(3)), 2);
+    // A season the series doesn't have falls back to the next episode's.
+    assert_eq!(opening_season(&found, Some(9)), 1);
 }
 
 #[wasm_bindgen_test]

@@ -62,3 +62,46 @@ fn focus_starts_on_the_hero_only_if_there_is_one() {
     assert!(home_player_web::section_start(true).on_hero);
     assert!(!home_player_web::section_start(false).on_hero);
 }
+
+fn item(kind: &str, action: &str) -> home_player_web::model::Item {
+    serde_json::from_str(&format!(
+        r#"{{"id":"x","title":"X","type":"{kind}","action":{{"type":"{action}","value":"v"}}}}"#
+    ))
+    .unwrap()
+}
+
+#[wasm_bindgen_test]
+fn select_on_film_opens_details_not_player() {
+    use home_player_web::{select_route, SelectRoute};
+    // Films and episodes go through their page; Play there starts them.
+    assert_eq!(select_route(&item("movie", "url")), SelectRoute::DetailsPage);
+    assert_eq!(select_route(&item("episode", "url")), SelectRoute::DetailsPage);
+    // Everything else keeps its own way in.
+    assert_eq!(select_route(&item("series", "details")), SelectRoute::Series);
+    assert_eq!(select_route(&item("game", "moonlight")), SelectRoute::Overlay);
+    assert_eq!(select_route(&item("upcoming", "details")), SelectRoute::Dispatch);
+    assert_eq!(select_route(&item("app", "exec")), SelectRoute::Dispatch);
+}
+
+#[wasm_bindgen_test]
+fn rows_deferred_while_transition_active() {
+    use home_player_web::transition::Phase;
+    use home_player_web::{offer_rows, release_rows};
+    let mut pending = None;
+    let older = rows();
+    let mut newer = rows();
+    newer.pop();
+
+    // Mid-launch nothing is rebuilt; only the newest rows are kept.
+    assert_eq!(offer_rows(&mut pending, &Phase::Holding, older), None);
+    assert_eq!(offer_rows(&mut pending, &Phase::Holding, newer.clone()), None);
+    assert_eq!(release_rows(&mut pending, &Phase::Committing), None);
+
+    // Back at rest they apply, once.
+    assert_eq!(release_rows(&mut pending, &Phase::Idle), Some(newer.clone()));
+    assert_eq!(release_rows(&mut pending, &Phase::Idle), None);
+
+    // At rest, rows go straight through.
+    assert_eq!(offer_rows(&mut pending, &Phase::Idle, newer.clone()), Some(newer.clone()));
+    assert_eq!(offer_rows(&mut pending, &Phase::Content, newer.clone()), Some(newer));
+}

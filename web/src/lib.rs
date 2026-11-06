@@ -12,6 +12,7 @@ pub mod hero;
 pub mod history;
 pub mod input;
 pub mod launch_flow;
+pub mod launcher;
 pub mod live;
 pub mod motion;
 pub mod model;
@@ -26,6 +27,7 @@ pub mod transition;
 use crate::components::browse;
 use crate::components::browse::BrowseScreen;
 use crate::components::context_menu::{ContextMenu, CONTEXT_SCOPE};
+use crate::components::details_page::{self, DetailsPage, PlayFrom, DETAILS_SCOPE};
 use crate::components::home_assistant::{HomeAssistantScreen, HA_COLUMNS, HA_SCOPE};
 use crate::components::settings::SettingsScreen;
 use crate::components::update_notice::UpdateNotice;
@@ -39,6 +41,9 @@ use crate::components::series::{SeriesScreen, EPISODES_SCOPE, SEASONS_SCOPE};
 use crate::config::{backend_base_url, resolve_image_url};
 use crate::dispatch::{dispatch, DispatchOutcome};
 use crate::hero::{pointer_edge, select_slides, step_slide, HOLD_AFTER_INPUT_MS};
+use crate::launcher::{LaunchStage, Launcher};
+use crate::motion::Rect;
+use crate::transition::{Event, Phase};
 use crate::launch_flow::{
     classify_launch_msg, is_connecting, launch_input_action, launch_target, set_launch_target, LaunchInputAction,
     LaunchMsgAction, LaunchTarget,
@@ -91,6 +96,92 @@ pub fn selected_action(rows: &[Row], focus: Focus, slide: Option<&Item>) -> Opti
 /// Where focus starts in a section: on the hero if it has one.
 pub fn section_start(has_slides: bool) -> Focus {
     Focus { row: 0, col: 0, on_hero: has_slides }
+}
+
+/// Where Select on an item leads.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SelectRoute {
+    /// The game catalogue.
+    Browse,
+    /// The requests overflow.
+    Requests,
+    /// A series' seasons.
+    Series,
+    /// A game's details sheet.
+    Overlay,
+    /// A film's or episode's own page.
+    DetailsPage,
+    /// Whatever its action does.
+    Dispatch,
+}
+
+/// A film or episode that can be streamed, so it has a page and goes in through
+/// its poster.
+pub fn is_film(item: &Item) -> bool {
+    matches!(item.item_type, ItemType::Movie | ItemType::Episode) && item.action.action_type == ActionType::Url
+}
+
+pub fn select_route(item: &Item) -> SelectRoute {
+    if item.is_browse_entry() {
+        SelectRoute::Browse
+    } else if item.is_requests_overflow() {
+        SelectRoute::Requests
+    } else if item.item_type == ItemType::Series {
+        SelectRoute::Series
+    } else if item.item_type == ItemType::Game {
+        SelectRoute::Overlay
+    } else if is_film(item) {
+        SelectRoute::DetailsPage
+    } else {
+        SelectRoute::Dispatch
+    }
+}
+
+/// Rows can be rebuilt now: nothing is mid-launch.
+fn rows_at_rest(phase: &Phase) -> bool {
+    matches!(phase, Phase::Idle | Phase::Content)
+}
+
+/// New rows arrived. At rest they're returned to apply; mid-launch they wait in
+/// `pending`, newest only, so nothing heavy runs under the motion.
+pub fn offer_rows(pending: &mut Option<Vec<Row>>, phase: &Phase, rows: Vec<Row>) -> Option<Vec<Row>> {
+    if rows_at_rest(phase) {
+        *pending = None;
+        Some(rows)
+    } else {
+        *pending = Some(rows);
+        None
+    }
+}
+
+/// The rows held back during a launch, once it's over.
+pub fn release_rows(pending: &mut Option<Vec<Row>>, phase: &Phase) -> Option<Vec<Row>> {
+    if rows_at_rest(phase) {
+        pending.take()
+    } else {
+        None
+    }
+}
+
+/// The card on home showing `item_id`, with its rect and the picture it shows.
+/// None if it isn't in the DOM or is off screen, as nothing should fly from there.
+fn card_on_screen(item_id: &str) -> Option<(web_sys::Element, Rect, Option<String>)> {
+    let selector = format!(".rows [data-item=\"{}\"]", item_id.replace('"', "\\\""));
+    let card = gloo_utils::document().query_selector(&selector).ok().flatten()?;
+    let rect = motion::rect_of(&card);
+    let (width, height) = motion::viewport();
+    let visible = rect.width > 0.0 && rect.left < width && rect.left + rect.width > 0.0
+        && rect.top < height && rect.top + rect.height > 0.0;
+    let picture = card.query_selector("img.card-art").ok().flatten().and_then(|img| img.get_attribute("src"));
+    visible.then_some((card, rect, picture))
+}
+
+/// The hero's picture as it's drawn now (drift included) and its source, for Play
+/// to go straight into it.
+fn hero_art_on_screen() -> Option<(Rect, Option<String>)> {
+    let list = gloo_utils::document().query_selector_all(".wall img.in").ok()?;
+    let img = list.item(list.length().checked_sub(1)?)?.dyn_into::<web_sys::Element>().ok()?;
+    Some((motion::rect_of(&img), img.get_attribute("src")))
 }
 
 /// A stream that hasn't started by now isn't going to. Generous, as Moonlight has
@@ -229,10 +320,18 @@ fn start_stream(action: Action, launch: RwSignal<Option<LaunchSession>>) {
     });
 }
 
+/// Open a film's or episode's page, its poster setting off from its card if
+/// that's on screen.
+fn open_details_page(item: Item, details: RwSignal<Option<(Item, Option<Rect>)>>) {
+    let from = card_on_screen(&item.id).map(|(_, rect, _)| rect);
+    details.set(Some((item, from)));
+}
+
 /// Activate an item: the one path both the `Select` key and a card click take, so
-/// a mouse/touch tap behaves exactly like the remote. Games open their details;
-/// everything else dispatches its action, with a `details` outcome opening the
-/// overlay for the item that was activated.
+/// a mouse/touch tap behaves exactly like the remote (see `select_route`). Films
+/// and episodes open their page, games their details; everything else dispatches
+/// its action, with a `details` outcome opening the overlay for the item.
+#[allow(clippy::too_many_arguments)]
 fn activate_item(
     item: Item,
     playing: RwSignal<Option<String>>,
@@ -241,31 +340,40 @@ fn activate_item(
     requests_media: RwSignal<Option<String>>,
     library_kind: RwSignal<Option<String>>,
     series: RwSignal<Option<String>>,
+    details: RwSignal<Option<(Item, Option<Rect>)>>,
 ) {
     // Handled here rather than in the Select branch so a mouse click on the
     // card does the same thing as the remote.
-    if item.is_browse_entry() {
-        requests_media.set(None);
-        library_kind.set(None);
-        browsing.set(true);
-        return;
-    }
-    if item.is_requests_overflow() {
-        requests_media.set(Some(item.overflow_media().to_string()));
-        library_kind.set(None);
-        browsing.set(true);
-        return;
-    }
-    // A series has no one thing to play, so it opens its seasons.
-    if item.item_type == ItemType::Series {
-        series.set(item.series_id().map(str::to_string));
-        return;
-    }
-    // A game opens its details, with Play focused, so each game has a visible Play
-    // button and a way to see where it comes from. Hero Play skips this.
-    if item.item_type == ItemType::Game {
-        overlay.set(Some(item));
-        return;
+    match select_route(&item) {
+        SelectRoute::Browse => {
+            requests_media.set(None);
+            library_kind.set(None);
+            browsing.set(true);
+            return;
+        }
+        SelectRoute::Requests => {
+            requests_media.set(Some(item.overflow_media().to_string()));
+            library_kind.set(None);
+            browsing.set(true);
+            return;
+        }
+        // A series has no one thing to play, so it opens its seasons.
+        SelectRoute::Series => {
+            series.set(item.series_id().map(str::to_string));
+            return;
+        }
+        // A game opens its details, with Play focused, so each game has a visible Play
+        // button and a way to see where it comes from. Hero Play skips this.
+        SelectRoute::Overlay => {
+            overlay.set(Some(item));
+            return;
+        }
+        // Play on the page goes in through the poster.
+        SelectRoute::DetailsPage => {
+            open_details_page(item, details);
+            return;
+        }
+        SelectRoute::Dispatch => {}
     }
     let action = item.action.clone();
     spawn_local(async move {
@@ -372,6 +480,38 @@ pub fn App() -> impl IntoView {
     let focus = create_rw_signal(Focus { row: 0, col: 0, on_hero: true });
     let playing = create_rw_signal(None::<String>);
     let overlay = create_rw_signal(None::<crate::model::Item>);
+    // A film's or episode's page, and the card rect its poster came from.
+    let details = create_rw_signal(None::<(Item, Option<Rect>)>);
+    let launcher = Launcher::new(playing, details);
+    // The season an episode's page asked the seasons screen to open on.
+    let series_season = create_rw_signal(None::<i32>);
+    // The card a page's poster came from stays empty until the poster is back.
+    {
+        let hidden = store_value(None::<web_sys::HtmlElement>);
+        create_effect(move |_| {
+            let id = details.with(|d| d.as_ref().filter(|(_, from)| from.is_some()).map(|(i, _)| i.id.clone()));
+            if let Some(card) = hidden.get_value() {
+                let _ = card.style().remove_property("visibility");
+            }
+            let card = id
+                .and_then(|id| card_on_screen(&id))
+                .and_then(|(card, _, _)| card.dyn_into::<web_sys::HtmlElement>().ok());
+            if let Some(card) = &card {
+                let _ = card.style().set_property("visibility", "hidden");
+            }
+            hidden.set_value(card);
+        });
+    }
+    // Rows that arrived mid-launch, applied once it's over.
+    let pending_rows = store_value(None::<Vec<Row>>);
+    create_effect(move |_| {
+        let phase = launcher.phase.get();
+        let mut released = None;
+        pending_rows.update_value(|p| released = release_rows(p, &phase));
+        if let Some(r) = released {
+            rows.set(r);
+        }
+    });
     let launch = create_rw_signal(None::<LaunchSession>);
     // The owned-catalogue screen. Kept out of the row so the homescreen
     // never carries hundreds of titles.
@@ -473,7 +613,12 @@ pub fn App() -> impl IntoView {
         let caps = caps.clone();
         let active_launch = active_launch.clone();
         live::spawn_live_updates(base, caps, move |r| {
-            rows.set(with_browse_entry(r));
+            let phase = launcher.phase.get_untracked();
+            let mut ready = None;
+            pending_rows.update_value(|p| ready = offer_rows(p, &phase, with_browse_entry(r)));
+            if let Some(r) = ready {
+                rows.set(r);
+            }
             load_error.set(None);
         }, move |session: LaunchSession| {
             // Only ever apply a message addressed to the launch the user
@@ -517,10 +662,23 @@ pub fn App() -> impl IntoView {
     // entry parked means a pop always has something to consume: we close the
     // topmost layer and re-park, so Back unwinds the UI rather than leaving
     // the page.
+    // Back on a film's page: its poster goes back to its card, if that's still there.
+    let close_details = move || {
+        let to = details.with_untracked(|d| d.as_ref().and_then(|(item, _)| card_on_screen(&item.id)).map(|(_, r, _)| r));
+        if !details_page::request_close(to) {
+            details.set(None);
+        }
+    };
     {
         let closed_a_layer = move || {
-            if playing.get_untracked().is_some() {
+            if launcher.active() {
+                launcher.send(Event::Back);
+                true
+            } else if playing.get_untracked().is_some() {
                 playing.set(None);
+                true
+            } else if details.get_untracked().is_some() {
+                close_details();
                 true
             } else if overlay.get_untracked().is_some() {
                 overlay.set(None);
@@ -653,6 +811,8 @@ pub fn App() -> impl IntoView {
     let open_details = move |item: Item| {
         if item.item_type == ItemType::Series {
             series.set(item.series_id().map(str::to_string));
+        } else if is_film(&item) {
+            open_details_page(item, details);
         } else {
             overlay.set(Some(item));
         }
@@ -728,6 +888,20 @@ pub fn App() -> impl IntoView {
         });
     }
 
+    // The hero's Play on a film skips its page and goes straight into the hero's
+    // own picture. False for anything else.
+    let play_hero_film = move |item: &Item| -> bool {
+        if !is_film(item) {
+            return false;
+        }
+        let (start, picture) = hero_art_on_screen().unwrap_or_else(|| {
+            let (w, h) = motion::viewport();
+            (Rect { left: 0.0, top: 0.0, width: w, height: h }, None)
+        });
+        launcher.play_film(item, PlayFrom::Resume, picture, start);
+        true
+    };
+
     // Input handling.
     {
         let base_for_input = base.clone();
@@ -735,7 +909,11 @@ pub fn App() -> impl IntoView {
         let active_launch_for_input = active_launch.clone();
         // Every layer shut and the Home section at its start, from anywhere.
         let go_home = move || {
+            if launcher.active() {
+                launcher.send(Event::Back);
+            }
             playing.set(None);
+            details.set(None);
             choose_section(Section::Home);
         };
         input::register_input(move |dir| {
@@ -771,6 +949,31 @@ pub fn App() -> impl IntoView {
                         }
                     }
                     LaunchInputAction::Swallow => {}
+                }
+                return;
+            }
+            // A launch on screen owns the remote. Back abandons it; nothing else
+            // reaches the player loading out of sight, or it would start unseen.
+            if launcher.active() {
+                match dir {
+                    Direction::Back => launcher.send(Event::Back),
+                    Direction::Home => go_home(),
+                    _ => {}
+                }
+                return;
+            }
+            // A film's page owns the remote while it's up.
+            if details.get_untracked().is_some() && playing.get_untracked().is_none() {
+                match dir {
+                    Direction::Back => close_details(),
+                    Direction::Home => go_home(),
+                    Direction::Select => {
+                        dom_nav::activate(DETAILS_SCOPE);
+                    }
+                    Direction::Up | Direction::Down | Direction::Left | Direction::Right => {
+                        dom_nav::step(DETAILS_SCOPE, dir)
+                    }
+                    _ => {}
                 }
                 return;
             }
@@ -991,6 +1194,9 @@ pub fn App() -> impl IntoView {
                     }
                     if let Some(item) = focused_item(&current, f, slide.as_ref()) {
                         // The hero's Play button plays; only cards open details.
+                        if f.on_hero && play_hero_film(&item) {
+                            return;
+                        }
                         if f.on_hero
                             && try_start_game_launch(
                                 &base_for_input,
@@ -1009,6 +1215,7 @@ pub fn App() -> impl IntoView {
                             requests_media,
                             library_kind,
                             series,
+                            details,
                         );
                     }
                 }
@@ -1075,6 +1282,7 @@ pub fn App() -> impl IntoView {
             on_cleanup(move || handle.clear());
         }
     }
+    let base_for_details = base.clone();
     view! {
         <main id="home-player-root" data-testid="root">
             // Nothing to show yet: say why, rather than presenting a black
@@ -1173,6 +1381,7 @@ pub fn App() -> impl IntoView {
                                         || overlay.get().is_some() || settings_open.get()
                                         || playing.get().is_some() || browsing.get()
                                         || series.get().is_some() || launch.get().is_some()
+                                        || details.get().is_some() || launcher.phase.get() != Phase::Idle
                                 })
                                 on_slide_end=Callback::new(move |_| turn_slide(1))
                                 on_slide_pick=Callback::new(move |picked: usize| {
@@ -1182,6 +1391,9 @@ pub fn App() -> impl IntoView {
                                     focus.set(Focus { row: 0, col: btn, on_hero: true })
                                 })
                                 on_play=Callback::new(move |_| {
+                                    if play_hero_film(&hi_for_play) {
+                                        return;
+                                    }
                                     // Spec: GPU orchestration — Play on a game shows launch
                                     // progress instead of dispatching Moonlight blind.
                                     let started_game_launch = try_start_game_launch(
@@ -1251,6 +1463,7 @@ pub fn App() -> impl IntoView {
                                     requests_media,
                                     library_kind,
                                     series,
+                                    details,
                                 );
                             }
                         });
@@ -1298,7 +1511,14 @@ pub fn App() -> impl IntoView {
                                     });
                                     return;
                                 }
-                                activate_item(it, playing, overlay, browsing, requests_media, library_kind, series);
+                                // Play from the menu skips the page, like the hero's.
+                                if is_film(&it) {
+                                    if let Some((_, rect, picture)) = card_on_screen(&it.id) {
+                                        launcher.play_film(&it, PlayFrom::Resume, picture, rect);
+                                        return;
+                                    }
+                                }
+                                activate_item(it, playing, overlay, browsing, requests_media, library_kind, series, details);
                             })
                             on_info=Callback::new(move |_| {
                                 context_item.set(None);
@@ -1343,6 +1563,8 @@ pub fn App() -> impl IntoView {
                 let caps = caps_for_series;
                 move || series.get().map(|series_id| view! {
                     <SeriesScreen base=base.clone() caps=caps.clone() series_id
+                        // One visit's worth, like the library's source.
+                        initial_season=series_season.try_update(|s| s.take()).flatten()
                         playing=Signal::derive(move || playing.get().is_some())
                         on_play=Callback::new(move |item: Item| {
                             let action = item.action.clone();
@@ -1458,10 +1680,41 @@ pub fn App() -> impl IntoView {
                     />
                 }
             })}
+            {
+                let base = base_for_details;
+                move || details.get().map(|(item, from)| {
+                    let for_play = item.clone();
+                    let poster = item.poster_url.as_ref().or(item.image_url.as_ref()).map(|u| resolve_image_url(&base, u));
+                    view! {
+                        <DetailsPage item base=base.clone() from
+                            on_play=Callback::new(move |from: PlayFrom| {
+                                let start = details_page::poster_rect().unwrap_or_else(|| {
+                                    details_page::slot_rect(
+                                        for_play.item_type == ItemType::Episode,
+                                        motion::viewport().0,
+                                    )
+                                });
+                                launcher.play_film(&for_play, from, poster.clone(), start);
+                            })
+                            on_close=Callback::new(move |_| details.set(None))
+                            on_series=Callback::new(move |(id, season): (String, Option<i32>)| {
+                                batch(|| {
+                                    details.set(None);
+                                    series_season.set(season);
+                                    series.set(Some(id));
+                                });
+                            }) />
+                    }
+                })
+            }
             {move || playing.get().map(|url| view! {
                 <PlayerView url base=backend_base_url() play_pause
-                                            on_close=Callback::new(move |_| playing.set(None)) />
+                    held=Signal::derive(move || launcher.held.get())
+                    on_ready=Callback::new(move |_| launcher.send(Event::Ready))
+                    from_start=launcher.from_start.get_untracked()
+                    on_close=Callback::new(move |_| playing.set(None)) />
             })}
+            <LaunchStage launcher />
             {
                 let base_for_confirm = base_for_launch.clone();
                 let base_for_replace = base_for_launch.clone();

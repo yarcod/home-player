@@ -279,6 +279,40 @@ body:not(.keys) .player-audio:hover {
 .gpu-profile-btn.recommended { border: .3rem solid var(--paper); }
 .gpu-profile-btn.selected { background: var(--paper); color: var(--ink); }
 
+// --- details page (films and episodes) ----------------------------------------------
+// Full screen, the poster in a slot on the left. The poster sits outside the ground
+// so the page can fade around it while it flies.
+.details-page { position: fixed; inset: 0; z-index: 17; }
+.details-ground { position: absolute; inset: 0; @include room-fill; }
+.details-backdrop { position: absolute; top: 0; right: 0; width: 78%; height: 100%; object-fit: cover; opacity: .75;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 45%), linear-gradient(to bottom, #000 55%, transparent);
+  mask-image: linear-gradient(to right, transparent, #000 45%), linear-gradient(to bottom, #000 55%, transparent);
+  -webkit-mask-composite: source-in; mask-composite: intersect; }
+.details-col { position: absolute; left: 52rem; top: 26rem; width: 82rem; display: flex; flex-direction: column; align-items: flex-start; }
+.details-page.episode .details-col { left: 70rem; width: 100rem; }
+.details-logo { display: block; max-width: 56rem; max-height: 15rem; object-fit: contain; object-position: left bottom; }
+.details-title { font-weight: 600; font-size: 7.2rem; line-height: 1.05; letter-spacing: -.02em; }
+.details-episode { font-weight: 600; font-size: 3.2rem; margin-top: 1.6rem; }
+.details-description { margin-top: 1.6rem; max-width: 78rem; line-height: 1.45; display: -webkit-box;
+  -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
+.details-buttons { display: flex; gap: 1.6rem; margin-top: 4rem; }
+.details-poster { position: absolute; left: 16.4rem; top: 26rem; width: 30rem; aspect-ratio: 2/3; border-radius: 1.8rem;
+  overflow: hidden; background: #000; box-shadow: 0 3rem 9rem rgba(0,0,0,.8); transform-origin: center; will-change: transform; }
+.details-page.episode .details-poster { width: 48rem; aspect-ratio: 16/9; }
+.details-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+// --- launch stage -------------------------------------------------------------------
+// Above the held player, which loads underneath it. The flyer is placed and moved by
+// launcher.rs with transform and clip-path only; the black is shown by animation alone.
+.launch-stage { position: fixed; inset: 0; z-index: 21; pointer-events: none; }
+.launch-flyer { position: absolute; display: none; overflow: hidden; background: #000; transform-origin: center;
+  will-change: transform, filter; }
+.launch-flyer img { width: 100%; height: 100%; object-fit: cover; display: block; transform-origin: center; }
+.launch-note { position: absolute; width: 80rem; margin-left: -40rem; text-align: center; color: var(--text-dim);
+  animation: scrim-in .3s; }
+.launch-note.error { color: var(--paper); font-weight: 600; }
+.launch-black { position: absolute; inset: 0; background: #000; opacity: 0; }
+
 // --- player -------------------------------------------------------------------
 .player-scrim { position: fixed; inset: 0; background: #000; z-index: 20; }
 .player-scrim.held { opacity: 0; pointer-events: none; }

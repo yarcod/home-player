@@ -12,6 +12,7 @@ pub mod audio_menu;
 pub mod player_view;
 pub mod subtitle_menu;
 pub mod context_menu;
+pub mod details_page;
 pub mod home_assistant;
 pub mod system_overlay;
 pub mod update_notice;

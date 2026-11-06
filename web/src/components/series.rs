@@ -36,10 +36,15 @@ pub fn next_episode(detail: &SeriesDetail) -> Option<String> {
         })
 }
 
-/// The season to open on: the one holding the next episode, else the first.
-pub fn opening_season(detail: &SeriesDetail) -> usize {
-    next_episode(detail)
-        .and_then(|id| detail.seasons.iter().position(|s| s.episodes.iter().any(|e| e.id == id)))
+/// The season to open on: `wanted` (a season number) if the series has it, else
+/// the one holding the next episode, else the first.
+pub fn opening_season(detail: &SeriesDetail, wanted: Option<i32>) -> usize {
+    wanted
+        .and_then(|n| detail.seasons.iter().position(|s| s.number == n))
+        .or_else(|| {
+            next_episode(detail)
+                .and_then(|id| detail.seasons.iter().position(|s| s.episodes.iter().any(|e| e.id == id)))
+        })
         .unwrap_or(0)
 }
 
@@ -130,6 +135,9 @@ pub fn SeriesScreen(
     #[prop(into)]
     playing: Signal<bool>,
     on_play: Callback<Item>,
+    /// The season to open on, by number, as an episode's page asks for its own.
+    #[prop(optional_no_strip)]
+    initial_season: Option<i32>,
 ) -> impl IntoView {
     let detail = create_rw_signal(None::<SeriesDetail>);
     let error = create_rw_signal(None::<String>);
@@ -145,6 +153,9 @@ pub fn SeriesScreen(
             spawn_local(async move {
                 match api::fetch_series(&base, &caps, &series_id).await {
                     Ok(found) => {
+                        // Only the first load honours the season asked for; after
+                        // playing, what's next decides.
+                        let wanted = if loaded_once.get_value() { None } else { initial_season };
                         if !loaded_once.get_value() {
                             loaded_once.set_value(true);
                             art::light_by(
@@ -154,7 +165,7 @@ pub fn SeriesScreen(
                         }
                         // Also after an episode has played: what's next has moved on,
                         // perhaps into the next season.
-                        selected.set(opening_season(&found));
+                        selected.set(opening_season(&found, wanted));
                         detail.set(Some(found));
                         error.set(None);
                         dom_nav::after_render(|| {
