@@ -26,6 +26,12 @@ _TIMEOUT_SECONDS = 5.0
 # TV that does not answer. Read at call time, so tests can shorten it.
 _STATE_TIMEOUT_SECONDS = 2.0
 
+# Over DisplayPort the adapter can hold no address until the link is back,
+# which comes a second or two after the box wakes; the key that woke it asks
+# for the TV before that. Keep claiming for this long, this often.
+_LINK_WAIT_SECONDS = 10.0
+_RETRY_EVERY_SECONDS = 0.5
+
 # Transmit results cec-ctl prints for a message nobody took.
 _FAILED = ("Not Acknowledged", "Arbitration Lost", "Low Drive", "Timeout", "Aborted")
 
@@ -104,20 +110,23 @@ class CecTv:
         return ["-d", self._config.device, *rest]
 
     async def _ready(self) -> str | None:
-        """Claim a logical address if there is none; the physical address."""
+        """Claim a logical address if there is none, waiting for a link that is
+        still coming back; the physical address."""
         _, out = await self._run(self._args())
         claimed, phys = parse_status(out)
-        if claimed:
-            return phys
-        code, out = await self._run(self._args("--playback", "--osd-name", self._config.osd_name))
-        if code != 0:
-            logger.warning("CEC: claiming an address failed: %s", out.strip())
-        _, out = await self._run(self._args())
-        claimed, phys = parse_status(out)
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _LINK_WAIT_SECONDS
+        while not claimed:
+            code, out = await self._run(self._args("--playback", "--osd-name", self._config.osd_name))
+            _, status = await self._run(self._args())
+            claimed, phys = parse_status(status)
+            if claimed or loop.time() >= deadline:
+                break
+            await asyncio.sleep(_RETRY_EVERY_SECONDS)
         if not claimed:
             # No address while the TV holds no physical address, as some do in
             # standby. Still try: whether the message goes out is the test.
-            logger.warning("CEC: the adapter has no address after claiming one")
+            logger.warning("CEC: the adapter has no address after claiming one: %s", out.strip())
         return phys
 
     async def _send(self, *message: str) -> None:

@@ -13,6 +13,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from home_player import cec
 from home_player.cec import CecConfig, CecError, CecTv, parse_power, parse_status
 from home_player.config import AppConfig, load_config
 from home_player.home_assistant import HomeAssistantClient, HomeAssistantConfig
@@ -49,6 +50,13 @@ CLAIMED = textwrap.dedent(
 
 SENT = "Transmit from Playback Device 1 to TV (4 to 0):\nCEC_MSG_STANDBY (0x36)\n"
 NACKED = "Transmit from Playback Device 1 to TV (4 to 0):\nCEC_MSG_STANDBY (0x36)\n\tTx, Not Acknowledged (0x0a), Max Retries\n"
+
+
+@pytest.fixture(autouse=True)
+def _short_link_wait(monkeypatch):
+    # The real wait for a link after a wake is seconds long.
+    monkeypatch.setattr(cec, "_LINK_WAIT_SECONDS", 0.05, raising=False)
+    monkeypatch.setattr(cec, "_RETRY_EVERY_SECONDS", 0.01, raising=False)
 
 
 class FakeCecCtl:
@@ -139,6 +147,38 @@ class TestCommands:
         with pytest.raises(CecError):
             await CecTv(CecConfig(device="/dev/cec0"), run=never_claims).power("on")
         assert calls[-1] == ["-d", "/dev/cec0", "--to", "0", "--image-view-on"]
+
+    async def test_on_waits_for_the_link_after_a_wake(self, monkeypatch):
+        # Over DisplayPort the adapter can claim nothing until the link is back,
+        # a second or two after the box wakes; Image View On sent before that
+        # goes nowhere and the TV stays dark.
+        monkeypatch.setattr(cec, "_RETRY_EVERY_SECONDS", 0.0)
+        calls = []
+        claims = 0
+
+        async def link_back_on_third_claim(args):
+            nonlocal claims
+            calls.append(args)
+            if args[-2:] == ["--osd-name", "HomePlayer"]:
+                claims += 1
+                return (0, "") if claims >= 3 else (1, "Network is down")
+            if len(args) == 2:
+                return 0, CLAIMED if claims >= 3 else UNCLAIMED
+            return 0, SENT
+
+        await CecTv(CecConfig(device="/dev/cec0"), run=link_back_on_third_claim).power("on")
+        assert claims == 3
+        assert calls[-2] == ["-d", "/dev/cec0", "--to", "0", "--image-view-on"]
+
+    async def test_waiting_for_the_link_gives_up(self, monkeypatch):
+        monkeypatch.setattr(cec, "_RETRY_EVERY_SECONDS", 0.01)
+        monkeypatch.setattr(cec, "_LINK_WAIT_SECONDS", 0.05)
+
+        async def never(args):
+            return (0, UNCLAIMED) if len(args) == 2 else (1, "Network is down")
+
+        with pytest.raises(CecError):
+            await CecTv(CecConfig(device="/dev/cec0"), run=never).power("on")
 
     async def test_cec_ctl_missing_is_an_error(self):
         tv = CecTv(CecConfig(device="/dev/cec0", command="/nonexistent/cec-ctl"))
