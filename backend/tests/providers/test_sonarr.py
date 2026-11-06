@@ -69,6 +69,15 @@ class TestSonarrProvider:
             assert item.poster_url.startswith("/proxy/sonarr/")
             assert item.image_url.startswith("/proxy/sonarr/")
 
+    async def test_images_use_sonarrs_resized_covers(self, provider):
+        # Sonarr keeps smaller copies beside each cover; the originals are far
+        # larger than any card on the TV.
+        with patch.object(provider, "_get", new_callable=AsyncMock, return_value=CALENDAR_RESPONSE):
+            rows = await provider.poll()
+            item = rows[0].items[0]
+            assert item.poster_url == "/proxy/sonarr/api/v3/mediacover/5/poster-500.jpg"
+            assert item.image_url == "/proxy/sonarr/api/v3/mediacover/5/fanart-1280.jpg"
+
     async def test_episode_has_details_candidate_only(self, provider):
         from home_player.models import Capability
         with patch.object(provider, "_get", new_callable=AsyncMock, return_value=CALENDAR_RESPONSE):

@@ -65,12 +65,12 @@ def _series_item(series_id: int, episodes: list[dict]) -> Item:
 
     images = series.get("images", [])
     poster = next(
-        (f"/proxy/sonarr/api/v3/mediacover/{series_id}/poster.jpg"
+        (f"/proxy/sonarr/api/v3/mediacover/{series_id}/poster-500.jpg"
          for i in images if i["coverType"] == "poster"),
         None,
     )
     fanart = next(
-        (f"/proxy/sonarr/api/v3/mediacover/{series_id}/fanart.jpg"
+        (f"/proxy/sonarr/api/v3/mediacover/{series_id}/fanart-1280.jpg"
          for i in images if i["coverType"] == "fanart"),
         None,
     )

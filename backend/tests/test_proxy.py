@@ -75,6 +75,48 @@ class TestProxy:
         assert captured["Authorization"] == 'MediaBrowser Token="test-token"'
         assert captured["X-Api-Key"] == "test-token"
 
+    async def test_forwards_only_numeric_sizing_params(self):
+        # The UI asks Jellyfin for screen-sized art; anything else in the query
+        # (credentials above all) must never reach the upstream.
+        captured = {}
+        config = AppConfig(providers={
+            "jellyfin": {"url": "http://jellyfin.local:8096", "api_token": "test-token"},
+        })
+        mock_client = MagicMock()
+
+        @asynccontextmanager
+        async def mock_stream(method, url, headers=None):
+            captured["url"] = url
+            yield _make_stream_response(content=b"img")
+
+        mock_client.stream = mock_stream
+        app = create_app(config=config, proxy_client=mock_client)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            resp = await c.get(
+                "/proxy/jellyfin/Items/abc/Images/Primary"
+                "?maxWidth=600&api_key=stolen&foo=bar&quality=high&fillHeight=300"
+            )
+        assert resp.status_code == 200
+        assert captured["url"] == (
+            "http://jellyfin.local:8096/Items/abc/Images/Primary?maxWidth=600&fillHeight=300"
+        )
+
+    async def test_no_query_means_no_question_mark(self):
+        captured = {}
+        config = AppConfig(providers={"jellyfin": {"url": "http://jellyfin.local:8096"}})
+        mock_client = MagicMock()
+
+        @asynccontextmanager
+        async def mock_stream(method, url, headers=None):
+            captured["url"] = url
+            yield _make_stream_response(content=b"img")
+
+        mock_client.stream = mock_stream
+        app = create_app(config=config, proxy_client=mock_client)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            await c.get("/proxy/jellyfin/Items/abc/Images/Primary")
+        assert captured["url"] == "http://jellyfin.local:8096/Items/abc/Images/Primary"
+
     async def test_unknown_provider_404(self, client):
         resp = await client.get("/proxy/unknown/some/path")
         assert resp.status_code == 404
