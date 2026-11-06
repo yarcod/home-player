@@ -48,6 +48,11 @@
     stopStream: function () {
       return getInvoke()("bridge_stop_stream");
     },
+    // Send an Android app back to Android's home and stop holding, without
+    // sending the homescreen to its own home (where focus was stays).
+    leaveApp: function () {
+      return getInvoke()("bridge_leave_app");
+    },
     // action: "suspend" | "reboot" | "poweroff"
     power: function (action) {
       return getInvoke()("bridge_power", { action: action });

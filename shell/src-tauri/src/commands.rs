@@ -61,6 +61,17 @@ pub fn bridge_go_home(app: tauri::AppHandle) {
     crate::windows::go_home(&app);
 }
 
+/// Leave an Android app opened from the homescreen: stop holding what opens,
+/// and send the app to Android's home, which closes its window. Unlike
+/// `bridge_go_home`, the homescreen is not sent to its own home, so the
+/// remote's focus stays where the app was opened from.
+#[tauri::command]
+pub fn bridge_leave_app() {
+    // Off this thread, which may be the UI's: KWin must not be able to stall it.
+    std::thread::spawn(|| crate::hold::invoke_logged(crate::hold::RELEASE));
+    crate::android::leave();
+}
+
 /// Sleep, restart or shut down. The menu closes first, so the box does not
 /// wake to it.
 #[tauri::command]
