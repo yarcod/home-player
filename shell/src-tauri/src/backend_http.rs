@@ -27,6 +27,12 @@ pub fn request(authority: &str, path: &str, body: &str) -> String {
 
 /// POST `body` to `path` and return the status code.
 pub fn post(base: &str, path: &str, body: &str) -> Result<u16, String> {
+    // Home Assistant may be slow to answer; a volume step is not worth more.
+    post_within(base, path, body, Duration::from_secs(8))
+}
+
+/// `post`, giving up on the answer after `wait`.
+pub fn post_within(base: &str, path: &str, body: &str, wait: Duration) -> Result<u16, String> {
     let authority = authority(base).ok_or_else(|| format!("not an http:// backend: {base}"))?;
     let addr = authority
         .to_socket_addrs()
@@ -34,8 +40,7 @@ pub fn post(base: &str, path: &str, body: &str) -> Result<u16, String> {
         .next()
         .ok_or_else(|| format!("no address for {authority}"))?;
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).map_err(|e| e.to_string())?;
-    // Home Assistant may be slow to answer; a volume step is not worth more.
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(8)));
+    let _ = stream.set_read_timeout(Some(wait));
     stream
         .write_all(request(&authority, path, body).as_bytes())
         .map_err(|e| e.to_string())?;

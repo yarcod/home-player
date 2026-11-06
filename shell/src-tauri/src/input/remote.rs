@@ -8,13 +8,28 @@
 //! which drive the receiver over the network rather than the box's own sound.
 //! The desktop must be told to leave those alone; see `shell/README.md`.
 
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use home_player_shell_core::input::mapping::{map_remote_key, RemoteKey};
+use home_player_shell_core::input::mapping::{map_remote_key, RemoteKey, KEY_POWER};
 
 const EV_KEY: u16 = 0x01;
+const RELEASE: i32 = 0;
 const PRESS: i32 = 1;
 const REPEAT: i32 = 2;
+
+/// What the reader reports, in order, for one raw event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteEvent {
+    /// Any key or button going down: a person is at the box. Comes before the
+    /// key's own event, so its handler knows whether the TV was off.
+    Person,
+    Key(RemoteKey),
+    /// Power came back up, which tells a tap from a hold.
+    PowerReleased,
+}
 
 /// Translate one raw evdev event into a remote key: on press, and on
 /// auto-repeat for the keys that repeat.
@@ -30,10 +45,60 @@ pub fn classify_evdev(ev_type: u16, code: u16, value: i32) -> Option<RemoteKey> 
     }
 }
 
+/// Everything one raw event means, in the order to act on it.
+pub fn remote_events(ev_type: u16, code: u16, value: i32) -> Vec<RemoteEvent> {
+    let mut out = Vec::new();
+    if ev_type != EV_KEY {
+        return out;
+    }
+    // Every key, not only the ones mapped here: an arrow or OK says a person
+    // is there as well as Power does. Auto-repeat is the same person.
+    if value == PRESS {
+        out.push(RemoteEvent::Person);
+    }
+    if let Some(key) = classify_evdev(ev_type, code, value) {
+        out.push(RemoteEvent::Key(key));
+    }
+    if code == KEY_POWER && value == RELEASE {
+        out.push(RemoteEvent::PowerReleased);
+    }
+    out
+}
+
+/// How often to look for remotes that appeared. The remote's dongle is
+/// re-plugged on every resume (terranse living-room.nix), which ends the
+/// reader on its old device; this is how soon the new one is read.
+const RESCAN_EVERY: Duration = Duration::from_secs(2);
+
+/// A device node, told apart from a later one at the same path: a re-plugged
+/// device often gets its old eventN back, but udev makes a new node for it.
+pub type NodeId = (PathBuf, u64, i64);
+
+fn node_id(path: &Path) -> Option<NodeId> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(path).ok()?;
+    Some((path.to_path_buf(), meta.ino(), meta.ctime_nsec() + meta.ctime() * 1_000_000_000))
+}
+
+fn event_nodes() -> Vec<NodeId> {
+    let Ok(dir) = std::fs::read_dir("/dev/input") else { return Vec::new() };
+    dir.filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with("event"))
+        .filter_map(|e| node_id(&e.path()))
+        .collect()
+}
+
+/// The nodes in `present` not yet looked at, and `seen` trimmed to what is
+/// still there, so it does not grow with every re-plug.
+pub fn unseen(present: &[NodeId], seen: &mut HashSet<NodeId>) -> Vec<NodeId> {
+    seen.retain(|n| present.contains(n));
+    present.iter().filter(|n| !seen.contains(*n)).cloned().collect()
+}
+
 /// Watch every device that has one of the keys, one thread each, as a read
-/// blocks until that device sends something. Gamepads are left to the gamepad
-/// reader.
-pub fn spawn_remote_reader(on_key: Arc<dyn Fn(RemoteKey) + Send + Sync>) {
+/// blocks until that device sends something, and pick up remotes that are
+/// plugged in later. Gamepads are left to the gamepad reader.
+pub fn spawn_remote_reader(on_events: Arc<dyn Fn(&[RemoteEvent]) + Send + Sync>) {
     use evdev::Key;
     let wanted = [
         Key::KEY_HOMEPAGE,
@@ -45,27 +110,38 @@ pub fn spawn_remote_reader(on_key: Arc<dyn Fn(RemoteKey) + Send + Sync>) {
         Key::KEY_MUTE,
         Key::BTN_RIGHT,
     ];
-    let devices = evdev::enumerate().map(|(_path, dev)| dev).filter(move |d| {
+    let is_remote = move |d: &evdev::Device| {
         d.supported_keys().map_or(false, |k| {
             wanted.iter().any(|w| k.contains(*w)) && !k.contains(Key::BTN_SOUTH)
         })
-    });
-    for mut dev in devices {
-        let on_key = on_key.clone();
-        std::thread::spawn(move || loop {
-            match dev.fetch_events() {
-                Ok(events) => {
+    };
+    // Nodes looked at: being read, or not a remote. A reader that ends takes
+    // its node out, so the same device is read again if it comes back.
+    let seen: Arc<Mutex<HashSet<NodeId>>> = Arc::default();
+    std::thread::spawn(move || loop {
+        let fresh = unseen(&event_nodes(), &mut seen.lock().unwrap());
+        for node in fresh {
+            seen.lock().unwrap().insert(node.clone());
+            let Ok(mut dev) = evdev::Device::open(&node.0) else { continue };
+            if !is_remote(&dev) {
+                continue;
+            }
+            let (on_events, seen) = (on_events.clone(), seen.clone());
+            std::thread::spawn(move || {
+                while let Ok(events) = dev.fetch_events() {
                     for ev in events {
-                        if let Some(key) = classify_evdev(ev.event_type().0, ev.code(), ev.value()) {
-                            on_key(key);
+                        let events = remote_events(ev.event_type().0, ev.code(), ev.value());
+                        if !events.is_empty() {
+                            on_events(&events);
                         }
                     }
                 }
-                // Unplugged (or the receiver went to sleep): nothing more to read.
-                Err(_) => return,
-            }
-        });
-    }
+                // Unplugged (or the receiver went to sleep): look for it again.
+                seen.lock().unwrap().remove(&node);
+            });
+        }
+        std::thread::sleep(RESCAN_EVERY);
+    });
 }
 
 #[cfg(test)]
@@ -102,6 +178,52 @@ mod tests {
         assert_eq!(classify_evdev(0x01, 28, 1), None);
         assert_eq!(classify_evdev(0x01, 158, 1), None);
         assert_eq!(classify_evdev(0x01, 14, 1), None);
+    }
+
+    #[test]
+    fn any_key_going_down_is_a_person_first() {
+        // KEY_UP: not the shell's key, but a person pressed it.
+        assert_eq!(remote_events(0x01, 103, 1), vec![RemoteEvent::Person]);
+        assert_eq!(
+            remote_events(0x01, 116, 1),
+            vec![RemoteEvent::Person, RemoteEvent::Key(RemoteKey::Power)]
+        );
+        // BTN_LEFT, from the air mouse.
+        assert_eq!(remote_events(0x01, 272, 1), vec![RemoteEvent::Person]);
+    }
+
+    #[test]
+    fn letting_go_of_power_is_reported() {
+        assert_eq!(remote_events(0x01, 116, 0), vec![RemoteEvent::PowerReleased]);
+        assert_eq!(remote_events(0x01, 172, 0), vec![]);
+    }
+
+    #[test]
+    fn a_held_key_is_not_a_new_person() {
+        assert_eq!(remote_events(0x01, 115, 2), vec![RemoteEvent::Key(RemoteKey::VolumeUp)]);
+        assert_eq!(remote_events(0x01, 116, 2), vec![]);
+        assert_eq!(remote_events(0x01, 103, 2), vec![]);
+    }
+
+    #[test]
+    fn motion_is_not_a_person() {
+        // EV_REL: an air mouse lying on the table can drift.
+        assert_eq!(remote_events(0x02, 0, 1), vec![]);
+        assert_eq!(remote_events(0x00, 0, 0), vec![]);
+    }
+
+    #[test]
+    fn a_replugged_device_is_read_again() {
+        let node = |path: &str, ino| (PathBuf::from(path), ino, 0);
+        let mut seen = HashSet::new();
+        let first = vec![node("/dev/input/event5", 10), node("/dev/input/event6", 11)];
+        assert_eq!(unseen(&first, &mut seen), first);
+        seen.extend(first.iter().cloned());
+        assert_eq!(unseen(&first, &mut seen), vec![]);
+        // Same path, new node: udev made it for the re-plugged dongle.
+        let again = vec![node("/dev/input/event5", 20), node("/dev/input/event6", 11)];
+        assert_eq!(unseen(&again, &mut seen), vec![node("/dev/input/event5", 20)]);
+        assert!(!seen.contains(&node("/dev/input/event5", 10)), "gone nodes are forgotten");
     }
 
     #[test]

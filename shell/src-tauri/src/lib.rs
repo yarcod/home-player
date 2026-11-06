@@ -17,6 +17,9 @@ use std::time::{Duration, Instant};
 use bridge::Bridge;
 use commands::AppState;
 use home_player_shell_core::input::RemoteKey;
+use home_player_shell_core::tv::{PowerButton, PowerPress, TvAnswer, TvWake, LONG_PRESS};
+#[cfg(target_os = "linux")]
+use input::remote::RemoteEvent;
 use input::{forward::js_call, InputEvent, InputSink};
 use ipid::IpidTransport;
 
@@ -51,12 +54,21 @@ impl InputSink for WebviewSink {
 }
 
 /// The key that woke the box can arrive once it is up; the power key must not
-/// then open the power menu over the screen you just woke.
+/// then put it straight back to sleep, or open the power menu over the screen
+/// you just woke.
 const WAKE_GRACE: Duration = Duration::from_secs(5);
 
 /// Held volume keys repeat at the keyboard's rate, far quicker than a receiver
 /// over the network can step.
 const VOLUME_EVERY: Duration = Duration::from_millis(150);
+
+/// How long a tap of Power waits for the TV to go off before the box sleeps.
+/// CEC answers in a fraction of a second; a TV that does not answer is no
+/// reason to stay awake.
+const TV_OFF_WAIT: Duration = Duration::from_secs(3);
+
+const TV_ON: &str = "/home-assistant/tv/on";
+const TV_OFF: &str = "/home-assistant/tv/off";
 
 /// The receiver step a volume key asks for.
 pub fn volume_step(key: RemoteKey) -> Option<&'static str> {
@@ -68,47 +80,144 @@ pub fn volume_step(key: RemoteKey) -> Option<&'static str> {
     }
 }
 
-/// What a remote key read past the webview does.
-fn on_remote_key(app: &tauri::AppHandle, backend: &str, key: RemoteKey, last_volume: &Mutex<Option<Instant>>) {
-    match key {
-        RemoteKey::Home => windows::go_home(app),
-        RemoteKey::RightClick => {
-            if android::is_open() {
-                windows::go_home(app);
-            }
+/// How the backend's answer to "TV on" reads.
+pub fn tv_answer(status: Result<u16, String>) -> TvAnswer {
+    match status {
+        Ok(code) if (200..300).contains(&code) => TvAnswer::On,
+        Ok(404) => TvAnswer::NoTv,
+        Ok(code) => {
+            eprintln!("POST {TV_ON}: backend answered {code}");
+            TvAnswer::Failed
         }
-        RemoteKey::Power => {
-            if !resume::resumed_within(WAKE_GRACE) {
-                windows::show_overlay(app, windows::OverlayMode::Power);
-            }
+        Err(e) => {
+            eprintln!("POST {TV_ON}: {e}");
+            TvAnswer::Failed
         }
-        RemoteKey::Menu => {
-            // In front, the overlay and the homescreen hear Menu themselves:
-            // the overlay closes, the homescreen opens its context menu. Only
-            // over something else — a game, the desktop — is it ours to act on.
-            if windows::overlay_open(app) {
-                if !windows::overlay_window(app).is_some_and(|w| w.is_focused().unwrap_or(false)) {
-                    windows::hide_overlay(app);
+    }
+}
+
+/// The remote's keys read past the webview, and the TV and sleep they drive.
+#[cfg(target_os = "linux")]
+struct Remote {
+    app: tauri::AppHandle,
+    backend: String,
+    last_volume: Mutex<Option<Instant>>,
+    tv: Mutex<TvWake>,
+    power: Mutex<PowerButton>,
+}
+
+#[cfg(target_os = "linux")]
+impl Remote {
+    fn on_events(self: &Arc<Self>, events: &[RemoteEvent]) {
+        let was_dark = events.contains(&RemoteEvent::Person) && self.person();
+        for event in events {
+            match *event {
+                RemoteEvent::Person => {}
+                RemoteEvent::Key(key) => self.on_key(key, was_dark),
+                RemoteEvent::PowerReleased => {
+                    let press = self.power.lock().unwrap().release(Instant::now());
+                    self.on_power(press);
                 }
-            } else if !windows::main_in_front(app) {
-                windows::show_overlay(app, windows::OverlayMode::Game);
             }
         }
-        RemoteKey::VolumeUp | RemoteKey::VolumeDown | RemoteKey::Mute => {
-            let mut last = last_volume.lock().unwrap();
-            if last.is_some_and(|at| at.elapsed() < VOLUME_EVERY) && key != RemoteKey::Mute {
-                return;
-            }
-            *last = Some(Instant::now());
-            let step = volume_step(key).unwrap_or("up");
-            backend_http::post_in_background(
-                backend.to_string(),
-                "/home-assistant/receiver/volume",
-                format!(r#"{{"step":"{step}"}}"#),
-            );
-            // The receiver has no screen of its own here: show where it went.
-            windows::flash_volume(app);
+    }
+
+    /// A person pressed something: bring the TV on if it is off. Returns
+    /// whether it was off.
+    fn person(self: &Arc<Self>) -> bool {
+        // The box may have woken a moment ago without the watcher noticing yet.
+        resume::notice();
+        let (was_dark, ask) = {
+            let mut tv = self.tv.lock().unwrap();
+            (tv.is_dark(), tv.person(Instant::now()))
+        };
+        if ask {
+            let me = self.clone();
+            std::thread::spawn(move || {
+                let answer = tv_answer(backend_http::post(&me.backend, TV_ON, ""));
+                me.tv.lock().unwrap().answered(answer, Instant::now());
+            });
         }
+        was_dark
+    }
+
+    fn on_key(self: &Arc<Self>, key: RemoteKey, tv_was_dark: bool) {
+        let app = &self.app;
+        match key {
+            RemoteKey::Home => windows::go_home(app),
+            RemoteKey::RightClick => {
+                if android::is_open() {
+                    windows::go_home(app);
+                }
+            }
+            RemoteKey::Power => {
+                // To a person in front of a dark TV, Power means "on", and
+                // the TV coming on is the answer; nor may the press that woke
+                // the box put it back to sleep.
+                if tv_was_dark || resume::resumed_within(WAKE_GRACE) {
+                    return;
+                }
+                let id = self.power.lock().unwrap().press(Instant::now());
+                let me = self.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(LONG_PRESS);
+                    let press = me.power.lock().unwrap().held(id, Instant::now());
+                    me.on_power(press);
+                });
+            }
+            RemoteKey::Menu => {
+                // In front, the overlay and the homescreen hear Menu themselves:
+                // the overlay closes, the homescreen opens its context menu. Only
+                // over something else — a game, the desktop — is it ours to act on.
+                if windows::overlay_open(app) {
+                    if !windows::overlay_window(app).is_some_and(|w| w.is_focused().unwrap_or(false)) {
+                        windows::hide_overlay(app);
+                    }
+                } else if !windows::main_in_front(app) {
+                    windows::show_overlay(app, windows::OverlayMode::Game);
+                }
+            }
+            RemoteKey::VolumeUp | RemoteKey::VolumeDown | RemoteKey::Mute => {
+                let mut last = self.last_volume.lock().unwrap();
+                if last.is_some_and(|at| at.elapsed() < VOLUME_EVERY) && key != RemoteKey::Mute {
+                    return;
+                }
+                *last = Some(Instant::now());
+                let step = volume_step(key).unwrap_or("up");
+                backend_http::post_in_background(
+                    self.backend.clone(),
+                    "/home-assistant/receiver/volume",
+                    format!(r#"{{"step":"{step}"}}"#),
+                );
+                // The receiver has no screen of its own here: show where it went.
+                windows::flash_volume(&self.app);
+            }
+        }
+    }
+
+    fn on_power(&self, press: Option<PowerPress>) {
+        match press {
+            Some(PowerPress::Long) => windows::show_overlay(&self.app, windows::OverlayMode::Power),
+            Some(PowerPress::Short) => self.sleep(),
+            None => {}
+        }
+    }
+
+    /// The TV off, then the box to sleep: what the power menu's Sleep does.
+    fn sleep(&self) {
+        windows::hide_overlay(&self.app);
+        self.tv.lock().unwrap().went_dark();
+        let backend = self.backend.clone();
+        std::thread::spawn(move || {
+            match backend_http::post_within(&backend, TV_OFF, "", TV_OFF_WAIT) {
+                Ok(code) if (200..300).contains(&code) => {}
+                Ok(code) => eprintln!("POST {TV_OFF}: backend answered {code}"),
+                Err(e) => eprintln!("POST {TV_OFF}: {e}"),
+            }
+            if let Err(e) = power::run(power::PowerAction::Suspend) {
+                eprintln!("{e}");
+            }
+        });
     }
 }
 
@@ -195,26 +304,25 @@ pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>) {
             input::cec::spawn_cec_reader(sink);
 
             // A remote's Home, Menu, Power and volume keys, which must work
-            // whatever is in front.
+            // whatever is in front, and any key a person presses, which
+            // brings the TV on if the box woke without one.
             #[cfg(target_os = "linux")]
             {
-                let app = handle.clone();
-                let backend = backend.clone();
-                let last_volume = Mutex::new(None);
-                input::remote::spawn_remote_reader(Arc::new(move |key| {
-                    on_remote_key(&app, &backend, key, &last_volume)
+                let remote = Arc::new(Remote {
+                    app: handle.clone(),
+                    backend: backend.clone(),
+                    last_volume: Mutex::new(None),
+                    tv: Mutex::new(TvWake::new()),
+                    power: Mutex::new(PowerButton::new()),
+                });
+                // Whatever woke the box, the TV went off with it; it stays off
+                // until a person presses something (core::tv).
+                let woke = remote.clone();
+                resume::watch(move || woke.tv.lock().unwrap().went_dark());
+                input::remote::spawn_remote_reader(Arc::new(move |events: &[RemoteEvent]| {
+                    remote.on_events(events)
                 }));
             }
-
-            // The TV went off with the box; bring it back with it, unless the
-            // box woke itself for the night update.
-            let wake_backend = backend.clone();
-            resume::watch(move || {
-                if resume::waking_on_schedule() {
-                    return;
-                }
-                backend_http::post_in_background(wake_backend.clone(), "/home-assistant/tv/on", String::new());
-            });
 
             Ok(())
         })
@@ -258,5 +366,13 @@ mod tests {
         assert_eq!(volume_step(RemoteKey::VolumeDown), Some("down"));
         assert_eq!(volume_step(RemoteKey::Mute), Some("mute"));
         assert_eq!(volume_step(RemoteKey::Power), None);
+    }
+
+    #[test]
+    fn the_backends_answer_to_tv_on() {
+        assert_eq!(tv_answer(Ok(200)), TvAnswer::On);
+        assert_eq!(tv_answer(Ok(404)), TvAnswer::NoTv);
+        assert_eq!(tv_answer(Ok(502)), TvAnswer::Failed);
+        assert_eq!(tv_answer(Err("refused".into())), TvAnswer::Failed);
     }
 }
