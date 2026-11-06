@@ -45,7 +45,7 @@ use crate::components::row::ContentRow;
 use crate::components::series::{SeriesScreen, EPISODES_SCOPE, SEASONS_SCOPE};
 use crate::config::{backend_base_url, resolve_image_url};
 use crate::dispatch::{dispatch, DispatchOutcome};
-use crate::hero::{pointer_edge, select_slides, step_slide, HOLD_AFTER_INPUT_MS};
+use crate::hero::{carousel_settled, pointer_edge, select_slides, step_slide, HOLD_AFTER_INPUT_MS};
 use crate::launcher::{LaunchStage, Launcher, Source};
 use crate::motion::Rect;
 use crate::transition::{Event, Phase};
@@ -894,10 +894,15 @@ pub fn App() -> impl IntoView {
     // hero's buttons, where a slide changing would change what a click does.
     let input_recent = create_rw_signal(false);
     let input_token = store_value(0u32);
+    // Turns the timer made since the last input; enough of them and it rests.
+    let idle_turns = create_rw_signal(0usize);
     let note_input = move || {
         let token = input_token.get_value().wrapping_add(1);
         input_token.set_value(token);
         input_recent.set(true);
+        if idle_turns.get_untracked() != 0 {
+            idle_turns.set(0);
+        }
         set_timeout(
             move || {
                 if input_token.get_value() == token {
@@ -1947,8 +1952,12 @@ pub fn App() -> impl IntoView {
                                     input_recent.get() || pointer_on_control.get()
                                         || scrolled.get() || rail_open.get()
                                         || away.get() || hero_covered.get()
+                                        || slides.with(|s| carousel_settled(idle_turns.get(), s.len()))
                                 })
-                                on_slide_end=Callback::new(move |_| turn_slide(1))
+                                on_slide_end=Callback::new(move |_| {
+                                    idle_turns.update(|n| *n += 1);
+                                    turn_slide(1)
+                                })
                                 on_slide_pick=Callback::new(move |picked: usize| {
                                     slide_id.set(slides.with_untracked(|s| s.get(picked).map(|i| i.id.clone())));
                                 })

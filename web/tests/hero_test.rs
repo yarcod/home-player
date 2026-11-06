@@ -1,5 +1,6 @@
 use home_player_web::hero::{
-    clock, hero_facts, pointer_edge, rating_label, select_slides, step_slide, Fact, MAX_SLIDES,
+    carousel_settled, clock, hero_facts, pointer_edge, rating_label, select_slides, step_slide, Fact,
+    MAX_SLIDES, SETTLE_ROUNDS,
 };
 use home_player_web::model::{Item, Row};
 use wasm_bindgen_test::*;
@@ -189,4 +190,20 @@ fn a_series_never_says_how_long_is_left() {
     )
     .unwrap();
     assert_eq!(hero_facts(&series)[0], Fact::Plain("2020".into()));
+}
+
+/// Left alone, the carousel goes round a couple of times and then rests, so a TV
+/// left on the home screen draws nothing.
+#[wasm_bindgen_test]
+fn an_untouched_carousel_settles_after_its_rounds() {
+    assert!(!carousel_settled(0, 6));
+    assert!(!carousel_settled(SETTLE_ROUNDS * 6 - 1, 6));
+    assert!(carousel_settled(SETTLE_ROUNDS * 6, 6));
+}
+
+/// One slide has no timer to hold.
+#[wasm_bindgen_test]
+fn a_single_slide_never_counts_as_settled() {
+    assert!(!carousel_settled(100, 1));
+    assert!(!carousel_settled(100, 0));
 }

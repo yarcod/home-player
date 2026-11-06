@@ -8,6 +8,17 @@ pub const HOLD_AFTER_INPUT_MS: u64 = 6_000;
 
 pub const MAX_SLIDES: usize = 6;
 
+/// How many times an untouched carousel goes round before it rests on a slide.
+/// Each frame of its motion costs the TV a repaint of every frosted panel, and the
+/// kiosk sits on the home screen for days.
+pub const SETTLE_ROUNDS: usize = 2;
+
+/// Whether the carousel has turned `idle_turns` times with nobody touching it for
+/// long enough to rest. Any input starts it again.
+pub fn carousel_settled(idle_turns: usize, slide_count: usize) -> bool {
+    slide_count > 1 && idle_turns >= SETTLE_ROUNDS * slide_count
+}
+
 /// How far in from each side a resting pointer turns the slide, in rem. The
 /// scroll zones on the rows are wider, but a hero has things to point at.
 pub const EDGE_ZONE_REM: f64 = 15.0;
