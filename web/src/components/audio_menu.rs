@@ -42,6 +42,8 @@ pub fn AudioMenu(
                                         class="hero-btn audio-option"
                                         class:active=is_active
                                         data-testid=format!("audio-option-{idx}")
+                                        data-nav=format!("audio-{idx}")
+                                        data-primary=is_active.then_some("")
                                         on:click=move |_| on_select.call(idx)>
                                         {label}
                                     </button>
@@ -50,7 +52,7 @@ pub fn AudioMenu(
                         }).collect_view()}
                     </ul>
                     <div class="overlay-actions">
-                        <button class="hero-btn" data-testid="audio-menu-close"
+                        <button class="hero-btn" data-testid="audio-menu-close" data-nav="audio-close"
                             on:click=move |_| on_close.call(())>"Close"</button>
                     </div>
                 </div>

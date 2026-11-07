@@ -20,6 +20,7 @@ pub mod motion;
 pub mod model;
 pub mod nav;
 pub mod player;
+pub mod player_keys;
 pub mod reporter;
 pub mod scroll;
 pub mod sections;
@@ -1015,6 +1016,8 @@ pub fn App() -> impl IntoView {
     let load_error = create_rw_signal(None::<String>);
     // Incremented on every play/pause key; PlayerView watches it.
     let play_pause = create_rw_signal(0u32);
+    // Every other remote key while a film is up, numbered like play_pause.
+    let player_keys = create_rw_signal((0u32, Direction::Back));
     // The item id of the launch the user currently has open, shared by every
     // launch entry point, the WS handler, and cancel. Only messages for this
     // item are ever applied (see `classify_launch_msg`) — this is what stops
@@ -1588,6 +1591,18 @@ pub fn App() -> impl IntoView {
             // Transport keys belong to the player and to nothing else, so
             // they are handled before any navigation and ignored otherwise —
             // Space must not scroll the homescreen.
+            // A film on screen takes the remote: Left and Right seek, Select
+            // pauses, Up reaches its buttons and ≡ its subtitles. Back closes
+            // its menus, then it.
+            if playing.get_untracked().is_some()
+                && !matches!(dir, Direction::PlayPause | Direction::Home)
+            {
+                player_keys.update(|(n, d)| {
+                    *n = n.wrapping_add(1);
+                    *d = dir;
+                });
+                return;
+            }
             if matches!(dir, Direction::PlayPause) {
                 if playing.get_untracked().is_some() {
                     play_pause.update(|n| *n = n.wrapping_add(1));
@@ -2316,7 +2331,7 @@ pub fn App() -> impl IntoView {
                 launch.get().filter(|_| ui.quiet.get() && details.with(|d| d.is_none()) && launcher.phase.get() == Phase::Idle)
             }) />
             {move || playing.get().map(|url| view! {
-                <PlayerView url base=backend_base_url() play_pause
+                <PlayerView url base=backend_base_url() play_pause keys=player_keys
                     held=Signal::derive(move || launcher.held.get())
                     on_ready=Callback::new(move |_| launcher.send(Event::Ready))
                     on_error=Callback::new(move |why: String| launcher.player_failed(why))

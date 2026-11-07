@@ -406,3 +406,75 @@ fn chrome_stays_while_loading_or_failed() {
 fn chrome_idle_delay_is_a_few_seconds() {
     assert!((2_000..=5_000).contains(&CHROME_IDLE_MS));
 }
+
+async fn tick() {
+    let t = js_sys::Promise::new(&mut |resolve, _| {
+        web_sys::window().unwrap()
+            .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 20)
+            .unwrap();
+    });
+    wasm_bindgen_futures::JsFuture::from(t).await.unwrap();
+}
+
+fn press(keys: leptos::RwSignal<(u32, home_player_web::nav::Direction)>, dir: home_player_web::nav::Direction) {
+    use leptos::SignalUpdate;
+    keys.update(|(n, d)| {
+        *n += 1;
+        *d = dir;
+    });
+}
+
+/// Back from the remote closes a film with no menu open.
+#[wasm_bindgen_test]
+async fn remote_back_closes_the_player() {
+    use home_player_web::nav::Direction;
+    let container = mount_container();
+    let closed = Rc::new(Cell::new(0));
+    let keys = leptos::create_rw_signal((0u32, Direction::Back));
+    {
+        let closed = closed.clone();
+        leptos::mount_to(container.clone(), move || {
+            leptos::view! {
+                <PlayerView play_pause=leptos::create_rw_signal(0u32) url="http://example.com/video.mp4".to_string()
+                    base="http://127.0.0.1:9600".to_string() keys
+                    on_close=Callback::new(move |_| closed.set(closed.get() + 1)) />
+            }
+        });
+    }
+    tick().await;
+    assert_eq!(closed.get(), 0, "mounting is no key press");
+    press(keys, Direction::Back);
+    tick().await;
+    assert_eq!(closed.get(), 1);
+    remove_container(&container);
+}
+
+/// Up puts focus on the player's buttons, so the remote can reach them;
+/// Select then presses the focused one.
+#[wasm_bindgen_test]
+async fn remote_up_reaches_the_buttons() {
+    use home_player_web::nav::Direction;
+    let container = mount_container();
+    let closed = Rc::new(Cell::new(0));
+    let keys = leptos::create_rw_signal((0u32, Direction::Back));
+    {
+        let closed = closed.clone();
+        leptos::mount_to(container.clone(), move || {
+            leptos::view! {
+                <PlayerView play_pause=leptos::create_rw_signal(0u32) url="http://example.com/video.mp4".to_string()
+                    base="http://127.0.0.1:9600".to_string() keys
+                    on_close=Callback::new(move |_| closed.set(closed.get() + 1)) />
+            }
+        });
+    }
+    tick().await;
+    press(keys, Direction::Up);
+    tick().await;
+    let active = web_sys::window().unwrap().document().unwrap().active_element().unwrap();
+    assert_eq!(active.get_attribute("data-testid").as_deref(), Some("player-close"),
+        "with no tracks, Close is the only button");
+    press(keys, Direction::Select);
+    tick().await;
+    assert_eq!(closed.get(), 1);
+    remove_container(&container);
+}

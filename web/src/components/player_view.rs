@@ -6,6 +6,9 @@ use crate::player::{
     apply_text_modes, attach_source, detect_audio_codecs, detect_video_codecs,
     is_negotiation_url, negotiation_request_url, AttachHandle,
 };
+use crate::dom_nav;
+use crate::nav::Direction;
+use crate::player_keys::{player_key, seek_target, PlayerKey, CONTROLS_SCOPE, MENU_SCOPE};
 use crate::reporter::{resume_seconds, send_report, spawn_progress_loop, ReportContext};
 use leptos::*;
 use leptos::html::Video;
@@ -71,6 +74,10 @@ pub fn PlayerView(
     /// waiting on a held player needn't wait for its own timeout.
     #[prop(optional)]
     on_error: Option<Callback<String>>,
+    /// Remote keys while the film is up, numbered so the same key twice is
+    /// two presses (see `player_keys`). Play/pause and Home go elsewhere.
+    #[prop(optional)]
+    keys: Option<RwSignal<(u32, Direction)>>,
 ) -> impl IntoView {
     let video_ref: NodeRef<Video> = create_node_ref();
     let attach_handle: Rc<RefCell<Option<AttachHandle>>> = Rc::new(RefCell::new(None));
@@ -515,11 +522,76 @@ pub fn PlayerView(
             }
         });
     }
+    // Focus on the player's own buttons, from the remote: they must not
+    // fade out from under it.
+    let on_controls = create_rw_signal(false);
+    if let Some(keys) = keys {
+        let wake = wake.clone();
+        create_effect(move |prev: Option<u32>| {
+            let (n, dir) = keys.get();
+            if prev.is_none() || prev == Some(n) {
+                return n;
+            }
+            wake();
+            let menu = menu_open.get_untracked() || audio_menu_open.get_untracked();
+            let on_buttons = dom_nav::has_focus(CONTROLS_SCOPE);
+            on_controls.set(on_buttons);
+            match player_key(dir, menu, on_buttons) {
+                PlayerKey::Seek(by) => {
+                    if let Some(video) = video_ref.get_untracked() {
+                        video.set_current_time(seek_target(video.current_time(), by, video.duration()));
+                    }
+                }
+                PlayerKey::TogglePause => {
+                    if let Some(video) = video_ref.get_untracked() {
+                        if video.paused() {
+                            let _ = video.play();
+                        } else {
+                            let _ = video.pause();
+                        }
+                    }
+                }
+                PlayerKey::EnterControls => {
+                    dom_nav::enter(CONTROLS_SCOPE, "player-controls");
+                    on_controls.set(dom_nav::has_focus(CONTROLS_SCOPE));
+                }
+                PlayerKey::StepControls(d) => dom_nav::step(CONTROLS_SCOPE, d),
+                PlayerKey::ActivateControl => {
+                    dom_nav::activate(CONTROLS_SCOPE);
+                    // A menu it opened takes focus once it is drawn.
+                    dom_nav::after_render(|| dom_nav::enter(MENU_SCOPE, "player-menu"));
+                }
+                PlayerKey::LeaveControls => {
+                    dom_nav::release(CONTROLS_SCOPE);
+                    on_controls.set(false);
+                }
+                PlayerKey::OpenSubtitles => {
+                    if !subtitles.get_untracked().is_empty() {
+                        menu_open.set(true);
+                        dom_nav::after_render(|| dom_nav::enter(MENU_SCOPE, "player-menu"));
+                    }
+                }
+                PlayerKey::StepMenu(d) => dom_nav::step(MENU_SCOPE, d),
+                PlayerKey::ActivateMenu => {
+                    dom_nav::activate(MENU_SCOPE);
+                    on_controls.set(false);
+                }
+                PlayerKey::CloseMenu => {
+                    menu_open.set(false);
+                    audio_menu_open.set(false);
+                    on_controls.set(false);
+                }
+                PlayerKey::Close => on_close.call(()),
+                PlayerKey::Nothing => {}
+            }
+            n
+        });
+    }
     let hide_chrome = move || {
         chrome_hidden(
             playing.get(),
             idle.get(),
-            menu_open.get() || audio_menu_open.get(),
+            menu_open.get() || audio_menu_open.get() || on_controls.get(),
             status.get() != PlayerStatus::Ready,
         )
     };
@@ -574,14 +646,14 @@ pub fn PlayerView(
             }}
             <div class="player-controls-top">
                 {move || audio_switchable(&audio_tracks.get()).then(|| view! {
-                    <button class="player-audio" data-testid="player-audio"
+                    <button class="player-audio" data-testid="player-audio" data-nav="audio"
                         on:click=move |_| audio_menu_open.set(true)>"Audio"</button>
                 })}
                 {move || (!subtitles.get().is_empty()).then(|| view! {
-                    <button class="player-subtitles" data-testid="player-subtitles"
+                    <button class="player-subtitles" data-testid="player-subtitles" data-nav="subtitles" data-primary=""
                         on:click=move |_| menu_open.set(true)>"Subtitles"</button>
                 })}
-                <button class="player-close" data-testid="player-close"
+                <button class="player-close" data-testid="player-close" data-nav="close"
                     on:click=move |_| on_close.call(())>"Close"</button>
             </div>
             {move || menu_open.get().then(|| view! {

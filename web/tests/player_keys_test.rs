@@ -1,0 +1,52 @@
+use home_player_web::nav::Direction;
+use home_player_web::player_keys::{player_key, seek_target, PlayerKey, SEEK_STEP_S};
+use wasm_bindgen_test::*;
+
+wasm_bindgen_test_configure!(run_in_browser);
+
+#[wasm_bindgen_test]
+fn left_and_right_seek_the_film() {
+    assert_eq!(player_key(Direction::Left, false, false), PlayerKey::Seek(-SEEK_STEP_S));
+    assert_eq!(player_key(Direction::Right, false, false), PlayerKey::Seek(SEEK_STEP_S));
+}
+
+#[wasm_bindgen_test]
+fn select_pauses_and_back_closes() {
+    assert_eq!(player_key(Direction::Select, false, false), PlayerKey::TogglePause);
+    assert_eq!(player_key(Direction::Back, false, false), PlayerKey::Close);
+}
+
+#[wasm_bindgen_test]
+fn up_reaches_the_buttons_and_menu_opens_subtitles() {
+    assert_eq!(player_key(Direction::Up, false, false), PlayerKey::EnterControls);
+    assert_eq!(player_key(Direction::Down, false, false), PlayerKey::EnterControls);
+    assert_eq!(player_key(Direction::Menu, false, false), PlayerKey::OpenSubtitles);
+}
+
+#[wasm_bindgen_test]
+fn on_the_buttons_arrows_walk_them_and_down_leaves() {
+    assert_eq!(player_key(Direction::Left, false, true), PlayerKey::StepControls(Direction::Left));
+    assert_eq!(player_key(Direction::Right, false, true), PlayerKey::StepControls(Direction::Right));
+    assert_eq!(player_key(Direction::Select, false, true), PlayerKey::ActivateControl);
+    assert_eq!(player_key(Direction::Down, false, true), PlayerKey::LeaveControls);
+    assert_eq!(player_key(Direction::Back, false, true), PlayerKey::LeaveControls);
+}
+
+#[wasm_bindgen_test]
+fn an_open_menu_takes_every_key() {
+    assert_eq!(player_key(Direction::Down, true, false), PlayerKey::StepMenu(Direction::Down));
+    assert_eq!(player_key(Direction::Up, true, true), PlayerKey::StepMenu(Direction::Up));
+    assert_eq!(player_key(Direction::Select, true, false), PlayerKey::ActivateMenu);
+    assert_eq!(player_key(Direction::Back, true, false), PlayerKey::CloseMenu);
+    assert_eq!(player_key(Direction::Menu, true, false), PlayerKey::CloseMenu);
+}
+
+#[wasm_bindgen_test]
+fn seeking_stays_inside_the_film() {
+    assert_eq!(seek_target(5.0, -SEEK_STEP_S, 100.0), 0.0);
+    assert_eq!(seek_target(50.0, SEEK_STEP_S, 100.0), 50.0 + SEEK_STEP_S);
+    // Not past the end, or the film ends at once.
+    assert_eq!(seek_target(95.0, SEEK_STEP_S, 100.0), 99.0);
+    // A stream with no length yet only goes back.
+    assert_eq!(seek_target(50.0, SEEK_STEP_S, f64::NAN), 50.0 + SEEK_STEP_S);
+}

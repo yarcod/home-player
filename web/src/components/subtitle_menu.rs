@@ -31,6 +31,8 @@ pub fn SubtitleMenu(
                                 class="hero-btn subtitle-option"
                                 class:active=active.is_none()
                                 data-testid="subtitle-off"
+                                data-nav="sub-off"
+                                data-primary=active.is_none().then_some("")
                                 on:click=move |_| on_select.call(None)>
                                 "Off"
                             </button>
@@ -45,6 +47,8 @@ pub fn SubtitleMenu(
                                         class="hero-btn subtitle-option"
                                         class:active=is_active
                                         data-testid=format!("subtitle-option-{idx}")
+                                        data-nav=format!("sub-{idx}")
+                                        data-primary=is_active.then_some("")
                                         on:click=move |_| on_select.call(Some(idx))>
                                         {label}
                                         {(!track.is_text).then(|| view! {
@@ -58,7 +62,7 @@ pub fn SubtitleMenu(
                         }).collect_view()}
                     </ul>
                     <div class="overlay-actions">
-                        <button class="hero-btn" data-testid="subtitle-menu-close"
+                        <button class="hero-btn" data-testid="subtitle-menu-close" data-nav="sub-close"
                             on:click=move |_| on_close.call(())>"Close"</button>
                     </div>
                 </div>
