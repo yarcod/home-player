@@ -19,6 +19,9 @@ const EV_KEY: u16 = 0x01;
 const RELEASE: i32 = 0;
 const PRESS: i32 = 1;
 const REPEAT: i32 = 2;
+/// What the box's ACPI power buttons send on every resume, whatever woke it:
+/// Wake-on-LAN and the night's timer as much as a hand. It is no person.
+const KEY_WAKEUP: u16 = 143;
 
 /// What the reader reports, in order, for one raw event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,7 +56,7 @@ pub fn remote_events(ev_type: u16, code: u16, value: i32) -> Vec<RemoteEvent> {
     }
     // Every key, not only the ones mapped here: an arrow or OK says a person
     // is there as well as Power does. Auto-repeat is the same person.
-    if value == PRESS {
+    if value == PRESS && code != KEY_WAKEUP {
         out.push(RemoteEvent::Person);
     }
     if let Some(key) = classify_evdev(ev_type, code, value) {
@@ -190,6 +193,14 @@ mod tests {
         );
         // BTN_LEFT, from the air mouse.
         assert_eq!(remote_events(0x01, 272, 1), vec![RemoteEvent::Person]);
+    }
+
+    #[test]
+    fn the_wake_itself_is_no_person() {
+        // Seen on the HTPC: both ACPI Power Button devices send KEY_WAKEUP
+        // down and up on a Wake-on-LAN resume, and the TV came on for it.
+        assert_eq!(remote_events(0x01, 143, 1), vec![]);
+        assert_eq!(remote_events(0x01, 143, 0), vec![]);
     }
 
     #[test]
