@@ -6,10 +6,11 @@ import hashlib
 import json
 import logging
 import re
+import socket
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlencode
 
 import httpx
@@ -17,15 +18,16 @@ from fastapi import FastAPI, Header, HTTPException, Query, Request, WebSocket, W
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
-from typing import Literal
 
 from home_player.activity import PlaybackActivity
+from home_player.arrivals import ArrivalStore
 from home_player.art_cache import MAX_PROXY_SIZE, ArtCache
 from home_player.cache import RowCache
 from home_player.capabilities import parse_client_capabilities
+from home_player.cec import CecError, CecTv
 from home_player.config import AppConfig, load_config
 from home_player.gpu_manager import GpuManagerClient
-from home_player.cec import CecError, CecTv
+from home_player.gpu_profiles import GpuProfileStore
 from home_player.home_assistant import (
     ENTITY_ID,
     HomeAssistantClient,
@@ -36,17 +38,22 @@ from home_player.home_assistant import (
     VolumeTooFast,
     is_actionable,
 )
-from home_player.arrivals import ArrivalStore
-from home_player.gpu_profiles import GpuProfileStore
 from home_player.icons import MEDIA_TYPES, find_icon
-from home_player.providers.waydroid import DEFAULT_ICON_DIR as DEFAULT_WAYDROID_ICON_DIR, icon_path
 from home_player.identity import read_caller_identity
 from home_player.installs import InstallRelay
 from home_player.launch import LaunchManager
 from home_player.letters import letter_starts, sort_key
 from home_player.models import ActionType, Item
+from home_player.providers.waydroid import DEFAULT_ICON_DIR as DEFAULT_WAYDROID_ICON_DIR
+from home_player.providers.waydroid import icon_path
 from home_player.resolve import resolve_item, resolve_rows
-from home_player.sunshine import PinRejected, SunshineHost, SunshinePairer, generate_pin
+from home_player.sunshine import (
+    PinRejected,
+    SunshineHost,
+    SunshinePairer,
+    generate_pin,
+    needs_pairing,
+)
 from home_player.upcoming import compose_upcoming, requested_only
 
 if TYPE_CHECKING:
@@ -225,6 +232,29 @@ def _image_sizing(params) -> str:
     return urlencode([(k, params[k]) for k in IMAGE_SIZING_PARAMS if params.get(k, "").isdigit()])
 
 
+# The name Sunshine lists this box under once paired; how a launch tells
+# whether it still has to pair.
+PAIR_DEVICE_NAME = f"home-player-{socket.gethostname()}"
+
+
+def _submit_pin_later(sunshine, pin: str, device_name: str) -> None:
+    """Feed `pin` to Sunshine in the background while Moonlight opens its pair
+    request; submission retries, so either side may get there first."""
+    pairer = SunshinePairer(sunshine)
+
+    async def _submit():
+        try:
+            await pairer.submit_pin(pin, device_name)
+        except PinRejected as exc:
+            logger.error("Sunshine pairing failed: %s", exc)
+        except Exception:
+            logger.exception("Sunshine pairing raised unexpectedly")
+
+    task = asyncio.create_task(_submit())
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+
+
 def create_app(
     *,
     cache: RowCache | None = None,
@@ -270,12 +300,26 @@ def create_app(
     # Built on the first volume press; it remembers the level the UI was last
     # shown, so the next press can move the bar before HA reports back.
     _receiver_volume: dict[str, ReceiverVolume | None] = {"rv": None}
+    async def _pin_if_unpaired(vm_host: str) -> str | None:
+        """A PIN for this box to pair with, already on its way to Sunshine, or
+        None when it is paired (or Sunshine can't be reached with credentials)."""
+        sunshine = _config.sunshine
+        if sunshine is None or not sunshine.is_usable():
+            return None
+        if not await needs_pairing(_sunshine_host, PAIR_DEVICE_NAME):
+            return None
+        pin = generate_pin()
+        _submit_pin_later(sunshine, pin, PAIR_DEVICE_NAME)
+        logger.info("pairing %s with Sunshine before the stream", PAIR_DEVICE_NAME)
+        return pin
+
     gm_cfg = _config.gpu_manager
     _launch_manager = launch_manager or LaunchManager(
         gpu_client,
         _ws_manager.broadcast,
         vm_map=gm_cfg.vm_map if gm_cfg else {},
         default_profile=gm_cfg.default_profile if gm_cfg else "Q-8C",
+        pairing=_pin_if_unpaired,
     )
 
     # Shared httpx client for proxy requests (connection pooling)
@@ -446,7 +490,7 @@ def create_app(
         return {"identity": read_caller_identity(x_ipid_identity)}
 
     @app.post("/gaming/pair")
-    async def pair_moonlight(device_name: str = "home-player"):
+    async def pair_moonlight(device_name: str = PAIR_DEVICE_NAME):
         """Pair this device with Sunshine without anyone typing a PIN.
 
         Returns immediately with a moonlight_pair action for the client to run.
@@ -463,19 +507,7 @@ def create_app(
             )
 
         pin = generate_pin()
-        pairer = SunshinePairer(sunshine)
-
-        async def _submit():
-            try:
-                await pairer.submit_pin(pin, device_name)
-            except PinRejected as exc:
-                logger.error("Sunshine pairing failed: %s", exc)
-            except Exception:
-                logger.exception("Sunshine pairing raised unexpectedly")
-
-        task = asyncio.create_task(_submit())
-        _background_tasks.add(task)
-        task.add_done_callback(_background_tasks.discard)
+        _submit_pin_later(sunshine, pin, device_name)
 
         return {
             "status": "pairing",

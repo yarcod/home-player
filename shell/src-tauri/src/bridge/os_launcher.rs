@@ -140,7 +140,46 @@ impl OsLauncher for SystemLauncher {
             .map(|_| ())
             .map_err(|e| BridgeError::Failed(format!("moonlight pair: {e}")))
     }
+
+    fn moonlight_paired(&self, vm_host: &str, sunshine_app: &str, pin: &str) -> Result<(), BridgeError> {
+        let mut pair = moonlight_process()
+            .args(build_moonlight_pair_args(vm_host, pin))
+            .spawn()
+            .map_err(|e| BridgeError::Failed(format!("moonlight pair: {e}")))?;
+        let (vm_host, sunshine_app) = (vm_host.to_string(), sunshine_app.to_string());
+        // Off the UI's thread: pairing takes a few seconds, and the stream may
+        // only start once Sunshine has accepted this box.
+        std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + PAIR_TIMEOUT;
+            loop {
+                match pair.try_wait() {
+                    Ok(Some(status)) => {
+                        if !status.success() {
+                            eprintln!("moonlight pair exited {status}; streaming anyway");
+                        }
+                        break;
+                    }
+                    Ok(None) if std::time::Instant::now() < deadline => {
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                    }
+                    _ => {
+                        eprintln!("moonlight pair did not finish; streaming anyway");
+                        let _ = pair.kill();
+                        let _ = pair.wait();
+                        break;
+                    }
+                }
+            }
+            if let Err(e) = SystemLauncher.moonlight(&vm_host, &sunshine_app) {
+                eprintln!("{e:?}");
+            }
+        });
+        Ok(())
+    }
 }
+
+/// How long `moonlight pair` may take; the backend gives Sunshine 60 s.
+const PAIR_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(70);
 
 #[cfg(test)]
 mod tests {

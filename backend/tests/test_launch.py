@@ -371,3 +371,51 @@ async def test_aclose_skips_already_finished_session_tasks():
     await mgr.aclose()  # must not raise or re-cancel a finished task
 
     assert task.done() and not task.cancelled()
+
+
+async def test_ready_carries_a_pin_when_this_box_is_not_paired():
+    sent, broadcast = collector()
+    asked = []
+
+    async def pairing(vm_host):
+        asked.append(vm_host)
+        return "0421"
+
+    mgr = LaunchManager(None, broadcast, vm_map={}, default_profile="Q-8C", pairing=pairing)
+    await mgr.start("gamesync:7", "gaming", "Elden Ring", None)
+    assert sent[-1]["action"]["value"] == "gaming\tElden Ring\t0421"
+    assert asked == ["gaming"]
+
+
+async def test_ready_has_no_pin_when_already_paired():
+    sent, broadcast = collector()
+
+    async def pairing(vm_host):
+        return None
+
+    client = FakeClient()
+    mgr = LaunchManager(client, broadcast, vm_map={}, default_profile="Q-8C", pairing=pairing)
+    await mgr.start("gamesync:7", "gaming-1", "Elden Ring", None)
+    await asyncio.sleep(0)
+    client.push(DOC_READY)
+    await poll_until(lambda: sent and sent[-1]["phase"] == "ready")
+    assert sent[-1]["action"]["value"] == "gaming-1\tElden Ring"
+
+
+async def test_pairing_is_checked_once_the_pc_is_ready_not_before():
+    sent, broadcast = collector()
+    asked = []
+
+    async def pairing(vm_host):
+        asked.append(vm_host)
+        return "0421"
+
+    client = FakeClient()
+    mgr = LaunchManager(client, broadcast, vm_map={}, default_profile="Q-8C", pairing=pairing)
+    await mgr.start("gamesync:7", "gaming-1", "Elden Ring", None)
+    await asyncio.sleep(0)
+    assert asked == []  # the PC is still asleep; Sunshine can't answer yet
+    client.push(DOC_READY)
+    await poll_until(lambda: sent and sent[-1]["phase"] == "ready")
+    assert asked == ["gaming-1"]
+    assert sent[-1]["action"]["value"] == "gaming-1\tElden Ring\t0421"

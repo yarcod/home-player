@@ -62,6 +62,22 @@ class SunshineHost:
             return None
         return "SUNSHINE_SERVER_BUSY" in resp.text
 
+    async def paired(self, device_name: str) -> bool | None:
+        """Whether Sunshine lists `device_name` among its paired clients, or
+        None when it could not be asked (no credentials, PC asleep, refused)."""
+        if not (self._config and self._config.is_usable()):
+            return None
+        try:
+            resp = await self._client.get(
+                f"{self._config.base_url}/api/clients/list",
+                auth=(self._config.username, self._config.password),
+            )
+            resp.raise_for_status()
+            certs = resp.json().get("named_certs") or []
+        except (httpx.HTTPError, ValueError):
+            return None
+        return any(c.get("name") == device_name for c in certs)
+
     async def close_app(self, vm_host: str, wait_seconds: float = 30.0, poll: float = 1.0) -> bool:
         """End the running app, and wait until Sunshine is free for the next."""
         if not (self._config and self._config.is_usable()):
@@ -81,6 +97,22 @@ class SunshineHost:
                 return False
             await asyncio.sleep(poll)
         return True
+
+
+async def needs_pairing(host, device_name: str, wait: float = 30.0, poll: float = 2.0) -> bool:
+    """Whether this box must pair before it streams. A PC that has just woken
+    may not have Sunshine up yet, so an unanswered question is asked again for
+    `wait` seconds; still unknown then, pair anyway: it's harmless when already
+    paired, while streaming unpaired just fails."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + wait
+    while True:
+        answer = await host.paired(device_name)
+        if answer is not None:
+            return not answer
+        if loop.time() >= deadline:
+            return True
+        await asyncio.sleep(poll)
 
 
 def generate_pin() -> str:

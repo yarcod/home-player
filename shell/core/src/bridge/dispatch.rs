@@ -11,15 +11,18 @@ pub fn dispatch(launcher: &dyn OsLauncher, action: &Action) -> Result<(), Bridge
         "exec" => launcher.exec(&action.value),
         "dbus" => launcher.dbus(&action.value),
         "moonlight" => {
-            let (vm_host, sunshine_app) = action
-                .value
-                .split_once('\t')
-                .ok_or_else(|| {
-                    BridgeError::Failed(
-                        "moonlight value must be '<vm_host>\\t<sunshine_app>'".into(),
-                    )
-                })?;
-            launcher.moonlight(vm_host, sunshine_app)
+            // '<vm_host>\t<sunshine_app>', with '\t<pin>' when this box has to
+            // pair with Sunshine first.
+            let mut parts = action.value.splitn(3, '\t');
+            let (Some(vm_host), Some(sunshine_app)) = (parts.next(), parts.next()) else {
+                return Err(BridgeError::Failed(
+                    "moonlight value must be '<vm_host>\\t<sunshine_app>[\\t<pin>]'".into(),
+                ));
+            };
+            match parts.next() {
+                Some(pin) => launcher.moonlight_paired(vm_host, sunshine_app, pin),
+                None => launcher.moonlight(vm_host, sunshine_app),
+            }
         }
         "moonlight_pair" => {
             let (vm_host, pin) = action.value.split_once('\t').ok_or_else(|| {
@@ -81,6 +84,16 @@ mod tests {
         let l = FakeLauncher::default();
         dispatch(&l, &act("dbus", "org.foo /Bar baz")).unwrap();
         assert_eq!(l.calls.borrow().as_slice(), ["dbus:org.foo /Bar baz"]);
+    }
+
+    #[test]
+    fn moonlight_with_a_pin_pairs_first_then_streams() {
+        let l = FakeLauncher::default();
+        dispatch(&l, &act("moonlight", "gaming\tElden Ring\t0421")).unwrap();
+        assert_eq!(
+            l.calls.borrow().as_slice(),
+            ["moonlight_pair:gaming/0421", "moonlight:gaming/Elden Ring"]
+        );
     }
 
     #[test]

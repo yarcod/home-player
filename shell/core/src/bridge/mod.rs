@@ -30,6 +30,12 @@ pub trait OsLauncher: Send + Sync {
     /// Open a pair request against `vm_host` using a backend-issued PIN. The
     /// backend feeds the same PIN to Sunshine, so the user never sees one.
     fn moonlight_pair(&self, vm_host: &str, pin: &str) -> Result<(), BridgeError>;
+    /// Pair with `pin`, then stream, for a box Sunshine doesn't know yet. A
+    /// real launcher must wait for the pairing to finish before streaming.
+    fn moonlight_paired(&self, vm_host: &str, sunshine_app: &str, pin: &str) -> Result<(), BridgeError> {
+        self.moonlight_pair(vm_host, pin)?;
+        self.moonlight(vm_host, sunshine_app)
+    }
 }
 
 #[cfg(test)]

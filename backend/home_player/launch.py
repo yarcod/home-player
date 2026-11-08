@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 import httpx
@@ -50,6 +51,8 @@ class _Session:
     vm_host: str
     sunshine_app: str
     profile: str
+    # Set when this box still has to pair with Sunshine before it can stream.
+    pin: str | None = None
     last: dict | None = None
     task: asyncio.Task | None = field(default=None, repr=False)
 
@@ -63,6 +66,7 @@ class LaunchManager:
         default_profile: str,
         timeout: float = 360.0,
         grace: float = CLAIM_GRACE_S,
+        pairing: Callable[[str], Awaitable[str | None]] | None = None,
     ) -> None:
         self._client = client
         self._broadcast = broadcast
@@ -70,6 +74,9 @@ class LaunchManager:
         self._default_profile = default_profile
         self._timeout = timeout
         self._grace = grace
+        # Asked once the PC is up: returns a PIN when this box isn't paired with
+        # Sunshine yet (and starts feeding it to Sunshine), else None.
+        self._pairing = pairing
         self._sessions: dict[str, _Session] = {}
         # Pending delayed releases, keyed by vm; the value carries the
         # wall-clock epoch second the release fires at.
@@ -88,7 +95,19 @@ class LaunchManager:
         return s.last is not None and s.last["phase"] in ("ready", "failed")
 
     def _action(self, s: _Session) -> dict:
-        return {"type": "moonlight", "value": f"{s.vm_host}\t{s.sunshine_app}"}
+        value = f"{s.vm_host}\t{s.sunshine_app}"
+        if s.pin:
+            value += f"\t{s.pin}"
+        return {"type": "moonlight", "value": value}
+
+    async def _ready(self, s: _Session) -> None:
+        """The PC is up: pair first if this box never has, then hand over."""
+        if self._pairing is not None:
+            try:
+                s.pin = await self._pairing(s.vm_host)
+            except Exception:  # a stream may still work
+                logger.exception("could not check pairing with Sunshine")
+        await self._emit(s, "ready", None, [])
 
     async def _emit(self, s: _Session, phase: str, reason: str | None, blocked: list[str]) -> None:
         payload = {
@@ -126,7 +145,7 @@ class LaunchManager:
         )
         self._sessions[item_id] = s
         if self._client is None:
-            await self._emit(s, "ready", None, [])
+            await self._ready(s)
             return
         s.task = asyncio.create_task(self._run(s))
 
@@ -228,12 +247,15 @@ class LaunchManager:
                 # unreachable", not "daemon rejected the claim", so the game
                 # still launches without a claim rather than getting stuck.
                 logger.warning("gpu-manager unreachable (%s); launching directly", exc)
-                await self._emit(s, "ready", None, [])
+                await self._ready(s)
                 return
             deadline = asyncio.get_running_loop().time() + self._timeout
             last = (None, None, None)
             while True:
                 phase, reason, blocked = derive_phase(doc, s.vm)
+                if phase == "ready":
+                    await self._ready(s)
+                    return
                 if (phase, reason, blocked) != last:
                     await self._emit(s, phase, reason, blocked)
                     last = (phase, reason, blocked)
