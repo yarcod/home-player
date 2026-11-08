@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
+import socket
 
 import httpx
 from pydantic import BaseModel
@@ -137,27 +138,97 @@ class SunshinePairer:
     retries until the client shows up.
     """
 
-    def __init__(self, config: SunshineConfig, client: httpx.AsyncClient | None = None) -> None:
+    def __init__(
+        self,
+        config: SunshineConfig,
+        client: httpx.AsyncClient | None = None,
+        own_address: str | None = None,
+    ) -> None:
         self._config = config
         self._client = client
+        # This box's address as Sunshine sees it, to pick our own pair request
+        # out of any others waiting.
+        self._own_address = own_address
+
+    def _address(self) -> str:
+        if self._own_address is None:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect((self._config.host, self._config.port))
+                self._own_address = s.getsockname()[0]
+        return self._own_address
+
+    async def _pairing_id(self, client: httpx.AsyncClient) -> str | None:
+        """Sunshine since 2026 wants the PIN aimed at one waiting pair request:
+        ours, the one from this box's address. "" means an older Sunshine that
+        takes a bare PIN; None means ours isn't waiting yet."""
+        resp = await client.get(
+            f"{self._config.base_url}/api/pin",
+            auth=(self._config.username, self._config.password),
+        )
+        if resp.status_code == 401:
+            raise PinRejected("Sunshine rejected the web credentials (check the 1Password item)")
+        if resp.status_code in (404, 405):
+            return ""
+        resp.raise_for_status()
+        body = resp.json()
+        if "pairings" not in body:
+            return ""
+        own = self._address()
+        for pairing in body["pairings"] or []:
+            address = str(pairing.get("address", ""))
+            if address == own or address.endswith(f":{own}"):
+                return pairing.get("id")
+        return None
+
+    async def cancel_stale(self) -> None:
+        """Drop pair requests this box left waiting (a Moonlight that gave up
+        or was killed): Sunshine refuses a new one from the same client while
+        an old one is open. Best effort; an older Sunshine has none to drop."""
+        client = self._client or httpx.AsyncClient(verify=self._config.verify_tls, timeout=10)
+        auth = (self._config.username, self._config.password)
+        try:
+            resp = await client.get(f"{self._config.base_url}/api/pin", auth=auth)
+            if resp.status_code != 200:
+                return
+            own = self._address()
+            for pairing in resp.json().get("pairings") or []:
+                address = str(pairing.get("address", ""))
+                if address == own or address.endswith(f":{own}"):
+                    await client.request(
+                        "DELETE",
+                        f"{self._config.base_url}/api/pin",
+                        json={"pairing_id": pairing.get("id")},
+                        auth=auth,
+                    )
+        except (httpx.HTTPError, ValueError, OSError) as exc:
+            logger.info("could not clear old pair requests: %s", exc)
+        finally:
+            if self._client is None:
+                await client.aclose()
 
     async def _post_pin(self, pin: str, device_name: str) -> bool:
         client = self._client or httpx.AsyncClient(
             verify=self._config.verify_tls,
-            timeout=10,
+            # Sunshine holds the answer until Moonlight finishes the handshake.
+            timeout=40,
         )
         try:
+            pairing_id = await self._pairing_id(client)
+            if pairing_id is None:
+                return False
+            body = {"pin": pin, "name": device_name}
+            if pairing_id:
+                body = {"pairing_id": pairing_id, **body}
             resp = await client.post(
                 f"{self._config.base_url}/api/pin",
-                json={"pin": pin, "name": device_name},
+                json=body,
                 auth=(self._config.username, self._config.password),
             )
             if resp.status_code == 401:
                 raise PinRejected("Sunshine rejected the web credentials (check the 1Password item)")
             resp.raise_for_status()
-            body = resp.json()
-            # Sunshine answers {"status": "true"} — a JSON *string*, not a bool.
-            status = body.get("status")
+            # Sunshine answered {"status": "true"} (a string) before 2026, a bool since.
+            status = resp.json().get("status")
             return str(status).lower() == "true"
         finally:
             if self._client is None:
@@ -188,7 +259,7 @@ class SunshinePairer:
                 raise
             except httpx.HTTPError as exc:
                 # Sunshine may still be starting, or the VM may be mid-boot.
-                logger.debug("Sunshine pin submission failed (attempt %d): %s", attempts, exc)
+                logger.info("Sunshine pin submission failed (attempt %d): %s", attempts, exc)
             await asyncio.sleep(interval)
 
         logger.warning(

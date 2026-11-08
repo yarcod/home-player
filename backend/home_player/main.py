@@ -308,6 +308,7 @@ def create_app(
             return None
         if not await needs_pairing(_sunshine_host, PAIR_DEVICE_NAME):
             return None
+        await SunshinePairer(sunshine).cancel_stale()
         pin = generate_pin()
         _submit_pin_later(sunshine, pin, PAIR_DEVICE_NAME)
         logger.info("pairing %s with Sunshine before the stream", PAIR_DEVICE_NAME)
