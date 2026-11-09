@@ -142,6 +142,51 @@ async def test_watch_events_reconnects_after_mid_stream_exception(monkeypatch):
     await client.aclose()
 
 
+async def test_watch_events_replaces_a_stream_that_went_silent(monkeypatch):
+    """The TV box sleeps: the daemon drops the connection meanwhile, and the
+    box wakes to a socket that still looks open but will never carry data."""
+    connections = {"n": 0}
+    release = asyncio.Event()
+
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        connections["n"] += 1
+        doc = {**STATE, "seq": connections["n"]}
+        writer.write(
+            b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n"
+            + f"data: {json.dumps(doc)}\n\n".encode()
+        )
+        await writer.drain()
+        await release.wait()  # open, and silent, for as long as the test runs
+        writer.close()
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    client = GpuManagerClient(f"http://127.0.0.1:{port}", event_silence=0.1)
+
+    real_sleep = asyncio.sleep
+
+    async def no_backoff(t):
+        await real_sleep(0)
+
+    monkeypatch.setattr("home_player.gpu_manager.asyncio.sleep", no_backoff)
+
+    q = client.subscribe()
+    task = asyncio.create_task(client.watch_events())
+    try:
+        assert (await asyncio.wait_for(q.get(), timeout=2))["seq"] == 1
+        # Only a new connection can produce this one.
+        assert (await asyncio.wait_for(q.get(), timeout=2))["seq"] == 2
+    finally:
+        task.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        client.unsubscribe(q)
+        await client.aclose()
+        server.close()
+        await server.wait_closed()
+
+
 async def test_watch_events_backs_off_on_clean_eof(monkeypatch):
     calls = {"n": 0}
 

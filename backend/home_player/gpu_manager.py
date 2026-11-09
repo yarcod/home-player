@@ -11,9 +11,21 @@ import httpx
 logger = logging.getLogger(__name__)
 
 
+# How long the event stream may say nothing before it is presumed dead. The
+# daemon publishes every couple of seconds, and a reconnect replays the current
+# state, so being wrong about a quiet stream costs nothing.
+EVENT_SILENCE_S = 30.0
+
+
 class GpuManagerClient:
-    def __init__(self, url: str, client: httpx.AsyncClient | None = None) -> None:
+    def __init__(
+        self,
+        url: str,
+        client: httpx.AsyncClient | None = None,
+        event_silence: float = EVENT_SILENCE_S,
+    ) -> None:
         self._client = client or httpx.AsyncClient(base_url=url, timeout=10)
+        self._event_silence = event_silence
         self.state: dict | None = None
         self._subscribers: set[asyncio.Queue] = set()
 
@@ -55,7 +67,10 @@ class GpuManagerClient:
     async def watch_events(self) -> None:
         while True:
             try:
-                async with self._client.stream("GET", "/v1/events", timeout=None) as resp:
+                # A read timeout, because a box that slept wakes to a socket
+                # that still looks open but which the daemon has long dropped.
+                timeout = httpx.Timeout(10.0, read=self._event_silence)
+                async with self._client.stream("GET", "/v1/events", timeout=timeout) as resp:
                     async for line in resp.aiter_lines():
                         if line.startswith("data: "):
                             try:
@@ -72,7 +87,7 @@ class GpuManagerClient:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - reconnect on any transport error
-                logger.warning("gpu-manager event stream lost: %s; reconnecting", exc)
+                logger.warning("gpu-manager event stream lost: %r; reconnecting", exc)
                 await asyncio.sleep(5)
             else:
                 # Stream ended cleanly (graceful daemon restart); back off before reconnecting
