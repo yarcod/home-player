@@ -2,8 +2,10 @@
 //! is looking at may be taken away before what replaces it is on screen.
 
 use gloo_timers::future::TimeoutFuture;
-use home_player_web::components::details_page::{fade_for_launch, DetailsPage};
+use home_player_web::components::details_page::{fade_for_launch, request_close, DetailsPage, Opening};
+use home_player_web::hide_card_under_poster;
 use home_player_web::model::{Action, ActionType, Item, ItemType};
+use home_player_web::motion::Rect;
 use leptos::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
@@ -125,4 +127,88 @@ async fn play_before_the_ground_arrives_still_takes_home_away() {
     fade_for_launch(50);
     TimeoutFuture::new(200).await;
     assert!(opacity(&home.layer) < 0.01, "home is at {}", opacity(&home.layer));
+}
+
+const CARD: Rect = Rect { left: 100.0, top: 100.0, width: 200.0, height: 300.0 };
+
+/// A home screen with a card on it, and a page opened from that card.
+struct OpenedFromCard {
+    _home: Home,
+    _page: Mounted,
+    details: RwSignal<Option<Opening>>,
+    card: web_sys::HtmlElement,
+}
+
+fn open_from_card() -> OpenedFromCard {
+    let home = Home::new();
+    let rows: web_sys::HtmlElement = document().create_element("div").unwrap().dyn_into().unwrap();
+    rows.set_class_name("rows");
+    home.root.append_child(&rows).unwrap();
+    let card: web_sys::HtmlElement = document().create_element("div").unwrap().dyn_into().unwrap();
+    card.set_attribute("data-item", &film().id).unwrap();
+    card.set_attribute("style", "position:fixed;left:100px;top:100px;width:200px;height:300px").unwrap();
+    rows.append_child(&card).unwrap();
+
+    let details = create_rw_signal(None::<Opening>);
+    hide_card_under_poster(details);
+    let container: web_sys::HtmlElement = document().create_element("div").unwrap().dyn_into().unwrap();
+    document().body().unwrap().append_child(&container).unwrap();
+    leptos::mount_to(container.clone(), move || {
+        view! {
+            {move || details.get().map(|o| view! {
+                <DetailsPage item=o.item base="http://127.0.0.1:1".to_string() from=o.from
+                    on_play=Callback::new(|_| {}) on_close=Callback::new(move |_| details.set(None)) />
+            })}
+        }
+    });
+    details.set(Some(Opening { item: film(), from: Some(CARD), picture: None }));
+    OpenedFromCard { _home: home, _page: Mounted(container), details, card }
+}
+
+fn inline(el: &web_sys::HtmlElement, prop: &str) -> String {
+    el.style().get_property_value(prop).unwrap()
+}
+
+#[wasm_bindgen_test]
+async fn a_card_under_its_poster_stays_painted() {
+    let opened = open_from_card();
+    TimeoutFuture::new(20).await;
+    assert_eq!(inline(&opened.card, "visibility"), "");
+    assert_eq!(inline(&opened.card, "opacity"), "0");
+    opened.details.set(None);
+}
+
+#[wasm_bindgen_test]
+async fn with_fades_only_nothing_flies_so_the_card_stays() {
+    js_sys::eval("window.__HOMEPLAYER_MOTION__ = 'fades'").unwrap();
+    let opened = open_from_card();
+    TimeoutFuture::new(20).await;
+    let shown = (inline(&opened.card, "visibility"), inline(&opened.card, "opacity"));
+    js_sys::eval("delete window.__HOMEPLAYER_MOTION__").unwrap();
+    opened.details.set(None);
+    assert_eq!(shown, (String::new(), String::new()));
+}
+
+#[wasm_bindgen_test]
+async fn the_card_is_back_a_frame_before_the_page_goes() {
+    let opened = open_from_card();
+    TimeoutFuture::new(100).await;
+    assert_eq!(inline(&opened.card, "opacity"), "0", "hidden under the poster to begin with");
+    assert!(request_close(Some(CARD), Some(opened.card.clone())));
+    let mut frame = 0u32;
+    let mut card_back = None;
+    let mut page_gone = None;
+    let started = js_sys::Date::now();
+    while page_gone.is_none() && js_sys::Date::now() - started < 1500.0 {
+        next_frame().await;
+        frame += 1;
+        if card_back.is_none() && inline(&opened.card, "opacity").is_empty() {
+            card_back = Some(frame);
+        }
+        if query(".details-page").is_none() {
+            page_gone = Some(frame);
+        }
+    }
+    let (back, gone) = (card_back.expect("the card came back"), page_gone.expect("the page went"));
+    assert!(gone > back, "card back at frame {back}, page gone at frame {gone}");
 }

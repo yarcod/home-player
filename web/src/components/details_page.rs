@@ -150,7 +150,7 @@ fn episode_line(item: &Item) -> Option<String> {
 #[derive(Clone)]
 struct Open {
     /// Closes it, its picture flying to a rect.
-    closer: Rc<dyn Fn(Option<Rect>)>,
+    closer: Rc<dyn Fn(Option<Rect>, Option<web_sys::HtmlElement>)>,
     closing: Rc<Cell<bool>>,
     /// Play was pressed: the launch has the screen now.
     launching: Rc<Cell<bool>>,
@@ -166,11 +166,12 @@ fn open_page() -> Option<Open> {
 }
 
 /// Ask the open page to close, its picture returning to `to` (the card's rect now)
-/// or fading if there's no card to go to. False if no page is open.
-pub fn request_close(to: Option<Rect>) -> bool {
+/// or fading if there's no card to go to. `card` is shown again under the poster
+/// once it has landed. False if no page is open.
+pub fn request_close(to: Option<Rect>, card: Option<web_sys::HtmlElement>) -> bool {
     match open_page() {
         Some(page) => {
-            (page.closer)(to);
+            (page.closer)(to, card);
             true
         }
         None => false,
@@ -386,10 +387,10 @@ pub fn DetailsPage(
     }
 
     // Closing: the picture flies back to its card, or fades with the page.
-    let closer: Rc<dyn Fn(Option<Rect>)> = {
+    let closer: Rc<dyn Fn(Option<Rect>, Option<web_sys::HtmlElement>)> = {
         let closing = closing.clone();
         let alive = alive.clone();
-        Rc::new(move |to: Option<Rect>| {
+        Rc::new(move |to: Option<Rect>, card: Option<web_sys::HtmlElement>| {
             if closing.replace(true) || !alive.get() {
                 return;
             }
@@ -433,6 +434,12 @@ pub fn DetailsPage(
                     None => {
                         motion::animate(&poster, &[&[("opacity", &o0)], &[("opacity", "0")]], HOME_FADE_MS, "ease").await;
                     }
+                }
+                // The poster still covers the card: bring the card back and let it
+                // reach the screen before the poster is taken off it.
+                if let Some(card) = card {
+                    let _ = card.style().remove_property("opacity");
+                    motion::painted().await;
                 }
                 if alive.get() {
                     on_close.call(());

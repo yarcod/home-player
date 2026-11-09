@@ -141,6 +141,24 @@ pub async fn decoded(src: &str) -> bool {
     JsFuture::from(img.decode()).await.is_ok()
 }
 
+/// Resolves after two animation frames, by which time whatever was changed
+/// before the call has been painted.
+pub async fn painted() {
+    for _ in 0..2 {
+        let frame = js_sys::Promise::new(&mut |resolve, _| {
+            match web_sys::window() {
+                Some(win) => {
+                    let _ = win.request_animation_frame(&resolve);
+                }
+                None => {
+                    let _ = resolve.call0(&JsValue::NULL);
+                }
+            }
+        });
+        let _ = JsFuture::from(frame).await;
+    }
+}
+
 /// Cancel every animation on `el`, so it shows its own style again. Finished
 /// animations hold their last frame, and would otherwise stack under the next.
 pub fn cancel_all(el: &web_sys::Element) {

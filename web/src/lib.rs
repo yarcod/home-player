@@ -48,7 +48,7 @@ use crate::config::{backend_base_url, resolve_image_url};
 use crate::dispatch::{dispatch, DispatchOutcome};
 use crate::hero::{carousel_settled, pointer_edge, select_slides, step_slide, HOLD_AFTER_INPUT_MS};
 use crate::launcher::{LaunchStage, Launcher, Source};
-use crate::motion::Rect;
+use crate::motion::{Level, Rect};
 use crate::transition::{Event, Phase};
 use crate::launch_flow::{
     classify_launch_msg, clear_waking, is_connecting, launch_input_action, launch_target, note_waking, page_back,
@@ -235,6 +235,28 @@ fn card_on_screen(item_id: &str) -> Option<(web_sys::Element, Rect, Option<Strin
 /// The page's picture when opened from a card: the card's own, in its shape.
 pub fn card_picture(src: Option<String>, rect: Rect) -> Option<Picture> {
     src.map(|src| Picture { src, landscape: rect.width > rect.height })
+}
+
+/// The card a page's poster flew from stays empty until the poster is back. It is
+/// only made transparent, so its layer stays painted and ready for the landing.
+/// Nothing flies with fades only, so then the card just stays where it is.
+pub fn hide_card_under_poster(details: RwSignal<Option<Opening>>) {
+    let hidden = store_value(None::<web_sys::HtmlElement>);
+    create_effect(move |_| {
+        let id = details.with(|d| {
+            d.as_ref().filter(|o| o.from.is_some() && motion::level() == Level::Full).map(|o| o.item.id.clone())
+        });
+        if let Some(card) = hidden.get_value() {
+            let _ = card.style().remove_property("opacity");
+        }
+        let card = id
+            .and_then(|id| card_on_screen(&id))
+            .and_then(|(card, _, _)| card.dyn_into::<web_sys::HtmlElement>().ok());
+        if let Some(card) = &card {
+            let _ = card.style().set_property("opacity", "0");
+        }
+        hidden.set_value(card);
+    });
 }
 
 /// Where a film's picture is on screen to launch it without its page: its card,
@@ -963,23 +985,7 @@ pub fn App() -> impl IntoView {
     let launcher = Launcher::new(playing, details);
     // The season an episode's page asked the seasons screen to open on.
     let series_season = create_rw_signal(None::<i32>);
-    // The card a page's poster came from stays empty until the poster is back.
-    {
-        let hidden = store_value(None::<web_sys::HtmlElement>);
-        create_effect(move |_| {
-            let id = details.with(|d| d.as_ref().filter(|o| o.from.is_some()).map(|o| o.item.id.clone()));
-            if let Some(card) = hidden.get_value() {
-                let _ = card.style().remove_property("visibility");
-            }
-            let card = id
-                .and_then(|id| card_on_screen(&id))
-                .and_then(|(card, _, _)| card.dyn_into::<web_sys::HtmlElement>().ok());
-            if let Some(card) = &card {
-                let _ = card.style().set_property("visibility", "hidden");
-            }
-            hidden.set_value(card);
-        });
-    }
+    hide_card_under_poster(details);
     // Rows that arrived mid-launch, applied once it's over.
     let pending_rows = store_value(None::<Vec<Row>>);
     create_effect(move |_| {
@@ -1228,8 +1234,12 @@ pub fn App() -> impl IntoView {
                 return;
             }
             leave_page();
-            let to = details.with_untracked(|d| d.as_ref().and_then(|o| card_on_screen(&o.item.id)).map(|(_, r, _)| r));
-            if !details_page::request_close(to) {
+            let on_screen = details.with_untracked(|d| d.as_ref().and_then(|o| card_on_screen(&o.item.id)));
+            let (to, card) = match on_screen {
+                Some((card, rect, _)) => (Some(rect), card.dyn_into::<web_sys::HtmlElement>().ok()),
+                None => (None, None),
+            };
+            if !details_page::request_close(to, card) {
                 details.set(None);
             }
         }
