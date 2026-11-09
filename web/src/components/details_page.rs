@@ -152,6 +152,8 @@ struct Open {
     /// Closes it, its picture flying to a rect.
     closer: Rc<dyn Fn(Option<Rect>)>,
     closing: Rc<Cell<bool>>,
+    /// Play was pressed: the launch has the screen now.
+    launching: Rc<Cell<bool>>,
     landscape: bool,
 }
 
@@ -208,8 +210,13 @@ pub fn picture_pose() -> Option<(Rect, Option<(String, String)>)> {
 }
 
 /// Play was pressed: the stage's flyer now carries the picture, so the page's own
-/// goes, and the rest of the page fades away over `ms`.
+/// goes, and the rest of the page fades away over `ms`. So does home, which is
+/// still up if Play came before the page had covered it.
 pub fn fade_for_launch(ms: u32) {
+    if let Some(page) = open_page() {
+        page.launching.set(true);
+    }
+    fade_home("0", ms);
     if let Some(poster) = find(".details-poster") {
         motion::cancel_all(&poster);
         let _ = poster.style().set_property("visibility", "hidden");
@@ -271,6 +278,7 @@ pub fn DetailsPage(
     // Unmounted, or on its way out: late motions and presses must leave it be.
     let alive = Rc::new(Cell::new(true));
     let closing = Rc::new(Cell::new(false));
+    let launching = Rc::new(Cell::new(false));
     let live = {
         let alive = alive.clone();
         let closing = closing.clone();
@@ -314,6 +322,7 @@ pub fn DetailsPage(
         let poster_src = poster.clone();
         let backdrop_src = backdrop.clone();
         let live = live.clone();
+        let launching = launching.clone();
         dom_nav::after_render(move || {
             let (Some(poster), Some(ground)) = (poster_ref.get_untracked(), ground_ref.get_untracked()) else {
                 return;
@@ -321,23 +330,25 @@ pub fn DetailsPage(
             let poster: web_sys::HtmlElement = (*poster).clone().into();
             let ground: web_sys::HtmlElement = (*ground).clone().into();
             // The ground fades in once its backdrop is decoded too, a little after
-            // the picture sets off.
+            // the picture sets off. Home goes only once the ground fully covers it.
             {
                 let live = live.clone();
+                let launching = launching.clone();
                 spawn_local(async move {
                     let asked = js_sys::Date::now();
                     if let Some(src) = &backdrop_src {
                         motion::decoded(src).await;
                     }
-                    if !live() {
+                    if !live() || launching.get() {
                         return;
                     }
                     let delay = (PAGE_IN_DELAY_MS as f64 - (js_sys::Date::now() - asked)).max(0.0) as u32;
+                    // The finished animation stays, holding the ground up: closing and
+                    // Play read it and take it from there.
                     if motion::animate_after(&ground, &[&[("opacity", "0")], &[("opacity", "1")]], PAGE_IN_MS, delay, "ease").await
                         && live()
                     {
-                        let _ = ground.style().remove_property("opacity");
-                        motion::cancel_all(&ground);
+                        fade_home("0", HOME_FADE_MS);
                     }
                 });
             }
@@ -348,7 +359,6 @@ pub fn DetailsPage(
                 if !live() {
                     return;
                 }
-                fade_home("0", HOME_FADE_MS);
                 let done = match from.filter(|_| flies) {
                     Some(at) => {
                         let (t0, c0) = motion::pose(slot, at, radius, 1.0);
@@ -431,7 +441,7 @@ pub fn DetailsPage(
         })
     };
     PAGE.with(|p| {
-        *p.borrow_mut() = Some(Open { closer: closer.clone(), closing: closing.clone(), landscape })
+        *p.borrow_mut() = Some(Open { closer: closer.clone(), closing: closing.clone(), launching, landscape })
     });
     on_cleanup(move || {
         alive.set(false);

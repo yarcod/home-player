@@ -301,7 +301,7 @@ body:not(.keys) .player-audio:hover {
 // Full screen, the poster in a slot on the left. The poster sits outside the ground
 // so the page can fade around it while it flies.
 .details-page { position: fixed; inset: 0; z-index: 17; }
-.details-ground { position: absolute; inset: 0; @include room-fill; }
+.details-ground { position: absolute; inset: 0; @include room-fill; will-change: opacity; }
 .details-backdrop { position: absolute; top: 0; right: 0; width: 78%; height: 100%; object-fit: cover; opacity: .75;
   -webkit-mask-image: linear-gradient(to right, transparent, #000 45%), linear-gradient(to bottom, #000 55%, transparent);
   mask-image: linear-gradient(to right, transparent, #000 45%), linear-gradient(to bottom, #000 55%, transparent);
