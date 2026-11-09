@@ -101,3 +101,25 @@ async fn relighting_swaps_the_room_layer_and_sets_colours_at_once() {
     assert_eq!(root.style().get_property_value("--a1").unwrap(), want);
     room.remove();
 }
+
+#[wasm_bindgen_test]
+async fn the_outgoing_layer_keeps_its_colours_through_the_first_relight() {
+    use wasm_bindgen::JsCast;
+    let document = gloo_utils::document();
+    let root: web_sys::HtmlElement = document.document_element().unwrap().dyn_into().unwrap();
+    root.style().set_property("--a1", "rgb(1, 2, 3)").unwrap();
+    let room = document.create_element("div").unwrap();
+    room.set_class_name("room");
+    room.set_inner_html(r#"<div class="room-layer in"></div><div class="room-layer"></div>"#);
+    document.body().unwrap().append_child(&room).unwrap();
+
+    home_player_web::art::light_by(None, "C".into());
+    gloo_timers::future::TimeoutFuture::new(50).await;
+
+    let first: web_sys::HtmlElement =
+        room.query_selector(".room-layer").unwrap().unwrap().dyn_into().unwrap();
+    let held = first.style().get_property_value("--a1").unwrap();
+    assert!(!held.is_empty(), "outgoing layer would follow the root and not fade");
+    assert_ne!(held, palette_from_name("C").base);
+    room.remove();
+}

@@ -181,11 +181,36 @@ async fn palette_of(url: Option<&str>, name: &str) -> Palette {
 fn apply(palette: &Palette) {
     let Some(root) = gloo_utils::document().document_element() else { return };
     let Ok(root) = root.dyn_into::<HtmlElement>() else { return };
+    pin_outgoing_layer(&root);
     let style = root.style();
     let _ = style.set_property("--a1", &palette.base);
     let _ = style.set_property("--a2", &palette.light);
     let _ = style.set_property("--glow", &palette.glow);
     swap_room_layer(palette);
+}
+
+/// A layer that has never been painted inherits its colours from the root, so it would
+/// follow the root to the new palette and nothing would fade. Hold the root's current
+/// colours on the lit layer before the root changes.
+fn pin_outgoing_layer(root: &HtmlElement) {
+    let Ok(Some(layer)) = gloo_utils::document().query_selector(".room > .room-layer.in") else {
+        return;
+    };
+    let Ok(layer) = layer.dyn_into::<HtmlElement>() else { return };
+    let Some(computed) = web_sys::window()
+        .and_then(|w| w.get_computed_style(root).ok().flatten())
+    else {
+        return;
+    };
+    let style = layer.style();
+    for name in ["--a1", "--a2"] {
+        if style.get_property_value(name).unwrap_or_default().is_empty() {
+            let value = computed.get_property_value(name).unwrap_or_default();
+            if !value.trim().is_empty() {
+                let _ = style.set_property(name, value.trim());
+            }
+        }
+    }
 }
 
 /// Settle after a card takes focus before the room is relit, so that crossing a row
