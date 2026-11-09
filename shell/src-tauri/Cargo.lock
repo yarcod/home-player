@@ -1446,6 +1446,7 @@ dependencies = [
  "cec-rs",
  "evdev",
  "home-player-shell-core",
+ "libc",
  "serde",
  "serde_json",
  "tauri",

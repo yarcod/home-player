@@ -44,6 +44,10 @@ games and the desktop too.
 | Voice | — | not yet used |
 | Mouse toggle, light | — | handled by the remote itself |
 
+While the TV is off, the box holds on to the remote (`EVIOCGRAB`): a key brings
+the TV on and does nothing else until there is a picture. If the TV cannot be
+reached the remote is given back, so it never dies along with the link.
+
 The in-game menu and the power menu live in a second, transparent window
 ("Home Player overlay") that comes up over whatever is in front. Sleep and Shut
 down ask Home Assistant to turn the TV off first; when the box wakes, the shell
@@ -63,6 +67,9 @@ Setup on the box:
   the dongle — `services.home-player.remote.wakeUsbIds = [ "<vendor>:<product>" ]`
   on NixOS (ids from `lsusb`), or by hand:
   `echo enabled | sudo tee /sys/bus/usb/devices/<port>/power/wakeup`.
+  The key that wakes the box is never delivered, so a resume hook has to say
+  that the remote did it, by touching `/run/home-player/remote-woke`; the TV then
+  comes on by itself. Without the hook the first key after a wake does that.
 - **Home Assistant** in the backend config, with `tv` and `receiver` set; see
   `docs/tv-box-power.md`.
 

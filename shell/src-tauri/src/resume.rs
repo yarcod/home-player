@@ -4,10 +4,14 @@
 //! (`/proc/uptime`) does not, so the gap between them grows by however long it
 //! slept. Watching that gap needs no D-Bus and no system hook.
 //!
-//! What woke it is not known here: a remote key, Wake-on-LAN and the night
-//! timer look the same. The TV is left to `home_player_shell_core::tv`, which
-//! waits for a person to press something.
+//! What woke it cannot be read from here: a remote key, Wake-on-LAN and the
+//! night timer look the same to the shell, and the key that woke the box is
+//! never delivered. Only the kernel saw which USB port signalled the wake, so
+//! the box's own resume hook leaves a marker when it was the remote's. Without
+//! one the TV is left to `home_player_shell_core::tv`, which waits for a person
+//! to press something.
 
+use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -33,6 +37,34 @@ struct Clocks {
     boot0: f64,
     start: Instant,
     previous: f64,
+}
+
+/// Touched by the box's resume hook when the remote's dongle signalled the
+/// wake (terranse `nix/hosts/htpc/living-room.nix`). A box without the hook
+/// simply never finds it fresh.
+pub const REMOTE_WOKE_FILE: &str = "/run/home-player/remote-woke";
+
+/// How long after waking the hook may still be writing: it runs once the
+/// kernel is back, within about a second.
+pub const REMOTE_WOKE_WAIT: Duration = Duration::from_secs(4);
+
+/// Older than this, the marker is from some earlier wake.
+const REMOTE_WOKE_FRESH: Duration = Duration::from_secs(15);
+
+/// Whether the remote woke the box just now, waiting up to `wait` for the
+/// resume hook to say so.
+pub fn remote_woke_box(marker: &Path, wait: Duration) -> bool {
+    let deadline = Instant::now() + wait;
+    loop {
+        let age = std::fs::metadata(marker).and_then(|m| m.modified()).ok().and_then(|at| at.elapsed().ok());
+        if age.is_some_and(|age| age < REMOTE_WOKE_FRESH) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// Whether the box woke within `window`. The key that woke it can arrive
@@ -92,6 +124,45 @@ mod tests {
     fn a_real_gap_is_sleep() {
         assert!(slept(0.0, 3600.0));
         assert!(slept(12.0, 20.0));
+    }
+
+    fn marker(name: &str, age: Duration) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("hp-remote-woke-{name}-{}", std::process::id()));
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_modified(std::time::SystemTime::now() - age).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_fresh_marker_means_the_remote_woke_the_box() {
+        let path = marker("fresh", Duration::ZERO);
+        assert!(remote_woke_box(&path, Duration::ZERO));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_marker_from_an_earlier_wake_says_nothing() {
+        let path = marker("old", REMOTE_WOKE_FRESH + Duration::from_secs(1));
+        assert!(!remote_woke_box(&path, Duration::ZERO));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn no_marker_means_something_else_woke_the_box() {
+        assert!(!remote_woke_box(std::path::Path::new("/nonexistent/remote-woke"), Duration::ZERO));
+    }
+
+    #[test]
+    fn a_marker_written_while_waiting_is_seen() {
+        let path = std::env::temp_dir().join(format!("hp-remote-woke-late-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let writer = path.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            std::fs::File::create(writer).unwrap();
+        });
+        assert!(remote_woke_box(&path, Duration::from_secs(2)));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

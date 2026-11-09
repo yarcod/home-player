@@ -19,6 +19,7 @@ cec-rs = { version = "12", optional = true }
 # evdev is Linux-only; Android uses its own input stack (Plan E).
 [target.'cfg(target_os = "linux")'.dependencies]
 evdev = "0.12"
+libc = "0.2"
 
 [features]
 cec = ["dep:cec-rs"]

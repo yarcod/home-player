@@ -11,8 +11,15 @@
 //! wake, with no time window to get wrong. Where the TV can say (over CEC)
 //! that it is already on, it is not asked; a tap of Power wakes a TV in
 //! standby rather than putting the box to sleep.
+//!
+//! The TV and the box are meant to feel like one thing, so while the TV is off
+//! the remote's keys stop here: they bring the TV on and do nothing else. A TV
+//! that cannot be reached gives them back, or a broken link would kill the
+//! remote too.
 
 use std::time::{Duration, Instant};
+
+use crate::input::RemoteKey;
 
 /// How long to hold Power for the power menu instead of sleep. The same as
 /// the web UI's hold-Select, so one hold means the same on every key; a tap
@@ -73,6 +80,12 @@ impl TvWake {
         self.tv != Tv::Lit
     }
 
+    /// Whether the remote's keys stop at the box for now: the TV is off or on
+    /// its way, and the last attempt to reach it did not fail.
+    pub fn holds_keys(&self) -> bool {
+        self.tv != Tv::Lit && self.retry_at.is_none()
+    }
+
     /// A person pressed a key at `now`: whether to ask for the TV.
     pub fn person(&mut self, now: Instant) -> bool {
         if self.tv != Tv::Dark || self.retry_at.is_some_and(|at| now < at) {
@@ -130,6 +143,26 @@ impl TvState {
     /// that is already on ignores being asked.
     pub fn needs_on(self) -> bool {
         self != TvState::On
+    }
+}
+
+/// Whether a key does its own job, given whether the keys are being held.
+/// Power stays: it decides for itself what a press means to a dark TV.
+pub fn key_acts(holding: bool, key: RemoteKey) -> bool {
+    !holding || key == RemoteKey::Power
+}
+
+/// Look at the TV until it says it is on, at most `looks` times with `pause`
+/// between them. A TV takes seconds to show a picture after it has taken the
+/// request; until it does, a key would move around a screen nobody can see.
+pub fn wait_for_tv_on(mut state: impl FnMut() -> TvState, mut pause: impl FnMut(), looks: u32) {
+    for look in 1..=looks {
+        if state() == TvState::On {
+            return;
+        }
+        if look < looks {
+            pause();
+        }
     }
 }
 
@@ -346,5 +379,69 @@ mod tests {
         tv.went_dark();
         tv.answered(TvAnswer::On, t);
         assert!(tv.is_dark());
+    }
+
+    #[test]
+    fn keys_stop_at_the_box_while_the_tv_is_off() {
+        let (mut tv, t) = (TvWake::new(), Instant::now());
+        assert!(tv.holds_keys());
+        tv.person(t);
+        assert!(tv.holds_keys(), "still on its way");
+        tv.answered(TvAnswer::On, t);
+        assert!(!tv.holds_keys());
+        tv.went_dark();
+        assert!(tv.holds_keys());
+    }
+
+    #[test]
+    fn a_tv_that_cannot_be_reached_gives_the_keys_back() {
+        let (mut tv, t) = (TvWake::new(), Instant::now());
+        tv.person(t);
+        tv.answered(TvAnswer::Failed, t);
+        assert!(!tv.holds_keys(), "the remote must not die with the TV link");
+        tv.person(t + TV_RETRY_AFTER);
+        assert!(!tv.holds_keys(), "nor while asking again");
+    }
+
+    #[test]
+    fn no_tv_set_up_holds_no_keys() {
+        let (mut tv, t) = (TvWake::new(), Instant::now());
+        tv.person(t);
+        tv.answered(TvAnswer::NoTv, t);
+        assert!(!tv.holds_keys());
+    }
+
+    #[test]
+    fn with_the_keys_held_only_power_still_means_something() {
+        assert!(!key_acts(true, RemoteKey::Home));
+        assert!(!key_acts(true, RemoteKey::Menu));
+        assert!(!key_acts(true, RemoteKey::VolumeUp));
+        assert!(!key_acts(true, RemoteKey::RightClick));
+        assert!(key_acts(true, RemoteKey::Power));
+        assert!(key_acts(false, RemoteKey::Home));
+    }
+
+    #[test]
+    fn waiting_for_the_picture_stops_when_the_tv_says_on() {
+        let mut answers = vec![TvState::On, TvState::Unknown, TvState::Standby];
+        let mut sleeps = 0;
+        wait_for_tv_on(|| answers.pop().unwrap(), || sleeps += 1, 10);
+        assert_eq!(sleeps, 2);
+        assert!(answers.is_empty());
+    }
+
+    #[test]
+    fn waiting_for_the_picture_gives_up() {
+        let (mut asked, mut sleeps) = (0, 0);
+        wait_for_tv_on(
+            || {
+                asked += 1;
+                TvState::Standby
+            },
+            || sleeps += 1,
+            3,
+        );
+        assert_eq!(asked, 3);
+        assert_eq!(sleeps, 2, "no pause after the last look");
     }
 }

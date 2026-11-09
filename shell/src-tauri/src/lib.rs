@@ -17,7 +17,9 @@ use std::time::{Duration, Instant};
 use bridge::Bridge;
 use commands::AppState;
 use home_player_shell_core::input::RemoteKey;
-use home_player_shell_core::tv::{tap_action, PowerButton, PowerPress, Tap, TvAnswer, TvState, TvWake, LONG_PRESS};
+use home_player_shell_core::tv::{
+    key_acts, tap_action, wait_for_tv_on, PowerButton, PowerPress, Tap, TvAnswer, TvState, TvWake, LONG_PRESS,
+};
 #[cfg(target_os = "linux")]
 use input::remote::RemoteEvent;
 use input::{forward::js_call, InputEvent, InputSink};
@@ -53,9 +55,9 @@ impl InputSink for WebviewSink {
     }
 }
 
-/// The key that woke the box can arrive once it is up; the power key must not
-/// then put it straight back to sleep, or open the power menu over the screen
-/// you just woke.
+/// A second press right after a wake is someone who cannot see a picture yet;
+/// the power key must not then put the box straight back to sleep, or open the
+/// power menu over the screen just woken.
 const WAKE_GRACE: Duration = Duration::from_secs(5);
 
 /// Held volume keys repeat at the keyboard's rate, far quicker than a receiver
@@ -70,6 +72,11 @@ const TV_OFF_WAIT: Duration = Duration::from_secs(3);
 /// How long a key waits to hear whether the TV is on before acting as if
 /// nobody knows. The TV answers over CEC in ~120 ms.
 const TV_STATE_WAIT: Duration = Duration::from_secs(1);
+
+/// How often, and how many times, to look for the TV's picture after it took
+/// the request: the Philips needs about 12 s from standby.
+const TV_ON_LOOK_EVERY: Duration = Duration::from_millis(500);
+const TV_ON_LOOKS: u32 = 30;
 
 const TV_STATE: &str = "/home-assistant/tv";
 const TV_ON: &str = "/home-assistant/tv/on";
@@ -128,16 +135,28 @@ struct Remote {
 
 #[cfg(target_os = "linux")]
 impl Remote {
+    /// Change what the box knows about the TV. The remote is held or given
+    /// back in the same breath, so the two cannot disagree.
+    fn with_tv<R>(&self, change: impl FnOnce(&mut TvWake) -> R) -> R {
+        let mut tv = self.tv.lock().unwrap();
+        let result = change(&mut tv);
+        input::remote::hold_keys(tv.holds_keys());
+        result
+    }
+
     fn on_events(self: &Arc<Self>, events: &[RemoteEvent]) {
         // The box may have woken a moment ago without the watcher noticing yet.
         resume::notice();
+        // Before the press below changes it: this key found the TV off.
+        let holding = self.tv.lock().unwrap().holds_keys();
         let power = events.contains(&RemoteEvent::Key(RemoteKey::Power));
         for event in events {
             match *event {
                 // Power decides about the TV itself, when it knows what the press is.
                 RemoteEvent::Person if !power => self.person(),
                 RemoteEvent::Person => {}
-                RemoteEvent::Key(key) => self.on_key(key),
+                RemoteEvent::Key(key) if key_acts(holding, key) => self.on_key(key),
+                RemoteEvent::Key(_) => {}
                 RemoteEvent::PowerReleased => {
                     let press = self.power.lock().unwrap().release(Instant::now());
                     self.on_power(press);
@@ -150,7 +169,7 @@ impl Remote {
     /// off and the TV does not say it is on. Off the reader's thread, so no
     /// key waits on the TV.
     fn person(self: &Arc<Self>) {
-        if !self.tv.lock().unwrap().person(Instant::now()) {
+        if !self.with_tv(|tv| tv.person(Instant::now())) {
             return;
         }
         let me = self.clone();
@@ -158,7 +177,7 @@ impl Remote {
             if tv_state(&me.backend).needs_on() {
                 me.ask_tv_on();
             } else {
-                me.tv.lock().unwrap().answered(TvAnswer::On, Instant::now());
+                me.with_tv(|tv| tv.answered(TvAnswer::On, Instant::now()));
             }
         });
     }
@@ -166,7 +185,11 @@ impl Remote {
     /// Ask for the TV, on the calling thread; the box must already be asking.
     fn ask_tv_on(&self) {
         let answer = tv_answer(backend_http::post(&self.backend, TV_ON, ""));
-        self.tv.lock().unwrap().answered(answer, Instant::now());
+        if answer == TvAnswer::On {
+            // Keep holding the keys until there is a picture to steer by.
+            wait_for_tv_on(|| tv_state(&self.backend), || std::thread::sleep(TV_ON_LOOK_EVERY), TV_ON_LOOKS);
+        }
+        self.with_tv(|tv| tv.answered(answer, Instant::now()));
     }
 
     fn on_key(self: &Arc<Self>, key: RemoteKey) {
@@ -234,7 +257,7 @@ impl Remote {
                 let me = self.clone();
                 std::thread::spawn(move || match tap_action(tv_state(&me.backend)) {
                     Tap::WakeTv => {
-                        me.tv.lock().unwrap().ask();
+                        me.with_tv(|tv| tv.ask());
                         me.ask_tv_on();
                     }
                     Tap::Sleep => me.sleep(),
@@ -248,7 +271,7 @@ impl Remote {
     /// Blocks for the TV's answer, so call it off the reader's thread.
     fn sleep(&self) {
         windows::hide_overlay(&self.app);
-        self.tv.lock().unwrap().went_dark();
+        self.with_tv(|tv| tv.went_dark());
         match backend_http::post_within(&self.backend, TV_OFF, "", TV_OFF_WAIT) {
             Ok(code) if (200..300).contains(&code) => {}
             Ok(code) => eprintln!("POST {TV_OFF}: backend answered {code}"),
@@ -354,10 +377,32 @@ pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>) {
                     tv: Mutex::new(TvWake::new()),
                     power: Mutex::new(PowerButton::new()),
                 });
-                // Whatever woke the box, the TV went off with it; it stays off
-                // until a person presses something (core::tv).
+                // The TV starts out presumed off, so the keys start out held,
+                // unless it says otherwise (the shell restarted under a film).
+                remote.with_tv(|_| ());
+                let started = remote.clone();
+                std::thread::spawn(move || {
+                    if tv_state(&started.backend) == TvState::On {
+                        started.with_tv(|tv| {
+                            tv.ask();
+                            tv.answered(TvAnswer::On, Instant::now());
+                        });
+                    }
+                });
+                // Whatever woke the box, the TV went off with it. It stays off
+                // unless the remote did the waking, or until a person presses
+                // something (core::tv).
                 let woke = remote.clone();
-                resume::watch(move || woke.tv.lock().unwrap().went_dark());
+                resume::watch(move || {
+                    woke.with_tv(|tv| tv.went_dark());
+                    let me = woke.clone();
+                    std::thread::spawn(move || {
+                        let marker = std::path::Path::new(resume::REMOTE_WOKE_FILE);
+                        if resume::remote_woke_box(marker, resume::REMOTE_WOKE_WAIT) {
+                            me.person();
+                        }
+                    });
+                });
                 input::remote::spawn_remote_reader(Arc::new(move |events: &[RemoteEvent]| {
                     remote.on_events(events)
                 }));

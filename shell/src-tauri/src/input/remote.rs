@@ -9,6 +9,7 @@
 //! The desktop must be told to leave those alone; see `shell/README.md`.
 
 use std::collections::HashSet;
+use std::os::fd::{AsRawFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -98,6 +99,56 @@ pub fn unseen(present: &[NodeId], seen: &mut HashSet<NodeId>) -> Vec<NodeId> {
     present.iter().filter(|n| !seen.contains(*n)).cloned().collect()
 }
 
+const BUS_USB: u16 = 0x03;
+const BUS_BLUETOOTH: u16 = 0x05;
+const EVIOCGRAB: u64 = 0x4004_4590;
+
+/// Whether a device can be taken from the desktop while the TV is off: what a
+/// person holds, not the box's own power buttons.
+pub fn holdable(bus: u16) -> bool {
+    bus == BUS_USB || bus == BUS_BLUETOOTH
+}
+
+struct Held {
+    wanted: bool,
+    devices: Vec<(NodeId, RawFd)>,
+}
+
+static HELD: Mutex<Held> = Mutex::new(Held { wanted: false, devices: Vec::new() });
+
+fn grab(fd: RawFd, on: bool) {
+    // SAFETY: fd stays open while it is in HELD: a reader takes it out, under
+    // the same lock, before closing it. EVIOCGRAB reads only the integer.
+    if unsafe { libc::ioctl(fd, EVIOCGRAB as _, libc::c_int::from(on)) } != 0 {
+        eprintln!("EVIOCGRAB({on}): {}", std::io::Error::last_os_error());
+    }
+}
+
+/// Take the remote's devices from the desktop, so their keys and motion reach
+/// only the readers here, or give them back.
+pub fn hold_keys(wanted: bool) {
+    let mut held = HELD.lock().unwrap();
+    if held.wanted == wanted {
+        return;
+    }
+    held.wanted = wanted;
+    for (_, fd) in &held.devices {
+        grab(*fd, wanted);
+    }
+}
+
+fn start_holding(node: &NodeId, fd: RawFd) {
+    let mut held = HELD.lock().unwrap();
+    held.devices.push((node.clone(), fd));
+    if held.wanted {
+        grab(fd, true);
+    }
+}
+
+fn stop_holding(node: &NodeId) {
+    HELD.lock().unwrap().devices.retain(|(n, _)| n != node);
+}
+
 /// Watch every device that has one of the keys, one thread each, as a read
 /// blocks until that device sends something, and pick up remotes that are
 /// plugged in later. Gamepads are left to the gamepad reader.
@@ -130,6 +181,10 @@ pub fn spawn_remote_reader(on_events: Arc<dyn Fn(&[RemoteEvent]) + Send + Sync>)
                 continue;
             }
             let (on_events, seen) = (on_events.clone(), seen.clone());
+            let holds = holdable(dev.input_id().bus_type().0);
+            if holds {
+                start_holding(&node, dev.as_raw_fd());
+            }
             std::thread::spawn(move || {
                 while let Ok(events) = dev.fetch_events() {
                     for ev in events {
@@ -138,6 +193,9 @@ pub fn spawn_remote_reader(on_events: Arc<dyn Fn(&[RemoteEvent]) + Send + Sync>)
                             on_events(&events);
                         }
                     }
+                }
+                if holds {
+                    stop_holding(&node);
                 }
                 // Unplugged (or the receiver went to sleep): look for it again.
                 seen.lock().unwrap().remove(&node);
@@ -235,6 +293,14 @@ mod tests {
         let again = vec![node("/dev/input/event5", 20), node("/dev/input/event6", 11)];
         assert_eq!(unseen(&again, &mut seen), vec![node("/dev/input/event5", 20)]);
         assert!(!seen.contains(&node("/dev/input/event5", 10)), "gone nodes are forgotten");
+    }
+
+    #[test]
+    fn only_devices_a_person_holds_are_taken_from_the_desktop() {
+        assert!(holdable(0x03), "USB: the remote's dongle");
+        assert!(holdable(0x05), "Bluetooth");
+        assert!(!holdable(0x19), "the box's own ACPI power buttons");
+        assert!(!holdable(0x06), "virtual devices");
     }
 
     #[test]
