@@ -619,3 +619,11 @@ fn only_the_cards_transform_is_animated() {
         .expect("a card transition");
     assert_eq!(transition.trim(), "transform .18s ease");
 }
+
+/// The ring appearing in the same frame as the grow changed the layer's bounds.
+/// Same geometry at rest, only its colours change on focus.
+#[wasm_bindgen_test]
+fn the_ring_is_always_there_and_only_changes_colour() {
+    let at_rest = card_rule();
+    assert!(at_rest.contains("box-shadow: 0 0 0 .3rem transparent, 0 0 0 .8rem transparent, 0 1rem 3.2rem .2rem transparent"), "got: {at_rest}");
+}

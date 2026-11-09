@@ -218,7 +218,10 @@ body:not(.keys) .player-audio:hover {
 // so cards next to focus vanished for a moment, or showed one tile of themselves
 // (the "jump"). The ring therefore comes on at once rather than fading in.
 .card { position: relative; flex: 0 0 auto; border-radius: 1.8rem; overflow: hidden; background: var(--glass);
-        will-change: transform; transition: transform .18s ease; }
+        will-change: transform; transition: transform .18s ease;
+        // The ring is always laid out, only its colour changes on focus: a ring that
+        // appeared with the grow changed the layer's bounds in the same frame.
+        box-shadow: 0 0 0 .3rem transparent, 0 0 0 .8rem transparent, 0 1rem 3.2rem .2rem transparent; }
 .card.focused { transform: scale(1.06); z-index: 2;
   box-shadow: 0 0 0 .3rem var(--ink), 0 0 0 .8rem var(--paper), 0 1rem 3.2rem .2rem var(--glow); }
 .card .card-art { width: 100%; height: 100%; object-fit: cover; display: block; }
