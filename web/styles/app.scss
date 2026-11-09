@@ -23,7 +23,6 @@
   --row-gap: 2.4rem;
   --scrolled: 0;
   --cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='44'%3E%3Ccircle cx='22' cy='22' r='15' fill='%23fff9ec55' stroke='%23fff9ec' stroke-width='4'/%3E%3Ccircle cx='22' cy='22' r='18' fill='none' stroke='%2300000055' stroke-width='2'/%3E%3C/svg%3E") 22 22, auto;
-  transition: --a1 1.5s ease, --a2 1.5s ease, --glow 1.5s ease;
 }
 * { box-sizing: border-box; cursor: inherit; }
 html { scrollbar-width: none; }
@@ -52,7 +51,12 @@ body.keys .browse-grid, body.keys .alpha-rail, body.keys .series-body { pointer-
 }
 
 .boot { position: relative; z-index: 3; padding: 4rem 4rem 4rem var(--inset); }
-.room { position: fixed; inset: 0; @include room-fill; }
+.room { position: fixed; inset: 0; }
+// Two layers trade places: the one that is off is painted, then faded in. Opacity is
+// all that animates, so the colours themselves never restyle the page.
+.room-layer { position: absolute; inset: 0; @include room-fill; opacity: 0;
+  transition: opacity 1.5s ease; will-change: opacity; }
+.room-layer.in { opacity: 1; }
 
 // The art never meets an edge: it masks away left and down into the room.
 .wall { position: fixed; top: 0; right: 0; width: 86vw; height: 93vh; overflow: hidden;
@@ -77,7 +81,7 @@ body.keys .browse-grid, body.keys .alpha-rail, body.keys .series-body { pointer-
 .hero { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end;
         padding: 0 0 3.2rem var(--inset); }
 .hero::before { content: ""; position: absolute; inset: 18rem auto 0 0; width: 118rem; pointer-events: none;
-  background: radial-gradient(farthest-side at 0% 72%, color-mix(in oklab, var(--a1) 72%, transparent), transparent); }
+  background: radial-gradient(farthest-side at 0% 72%, rgba(0,0,0,.4), transparent); }
 .hero-copy, .hero-actions { position: relative; opacity: calc(1 - var(--scrolled)); }
 .hero-copy { max-width: 92rem; display: flex; flex-direction: column; align-items: flex-start;
              animation: slide-in .62s cubic-bezier(.2,.8,.2,1); }
@@ -186,7 +190,7 @@ body:not(.keys) .player-audio:hover {
 .rows { position: relative; z-index: 2; padding-bottom: 16rem; min-height: 30vh; animation: rise 1.2s cubic-bezier(.16,.84,.24,1) both; }
 @keyframes rise { from { transform: translateY(26rem); } }
 .rows::before { content: ""; position: absolute; inset: -12rem 0 0; pointer-events: none;
-  background: linear-gradient(to bottom, transparent, color-mix(in oklab, var(--a1) 34%, transparent) 26rem, color-mix(in oklab, var(--a1) 62%, transparent) 70rem);
+  background: linear-gradient(to bottom, transparent, rgba(0,0,0,.2) 26rem, rgba(0,0,0,.38) 70rem);
   -webkit-mask-image: linear-gradient(to bottom, transparent, #000 15rem); mask-image: linear-gradient(to bottom, transparent, #000 15rem); }
 .content-row { position: relative; margin-bottom: 1.2rem; }
 .row-title { font-size: 3.4rem; line-height: 1.2; font-weight: 600; letter-spacing: -.01em; padding-left: var(--inset); }
@@ -502,7 +506,7 @@ body:not(.keys) .player-audio:hover {
 // end is what turns the slide and a filling bar moves nothing across the screen. The
 // send-off still has to happen, as the card must leave and the report must fire.
 @media (prefers-reduced-motion: reduce) {
-  :root { transition: --a1 .2s linear, --a2 .2s linear, --glow .2s linear; }
+  .room-layer { transition-duration: .2s; transition-timing-function: linear; }
   .wall img { transition: opacity .2s linear; animation: none !important; }
   .rows, .hero-copy, .overlay-panel, .overlay-scrim { animation: none; }
   .hero-btn, .card, .rail, .edge-turn { transition-duration: .01s; }

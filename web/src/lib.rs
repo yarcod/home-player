@@ -1413,7 +1413,7 @@ pub fn App() -> impl IntoView {
                 .map(|u| resolve_image_url(&base, u));
             let token = light_token.get_value().wrapping_add(1);
             light_token.set_value(token);
-            let wait = if f.on_hero { 0 } else { 160 };
+            let wait = if f.on_hero { 0 } else { art::RELIGHT_SETTLE_MS as u64 };
             set_timeout(
                 move || {
                     if light_token.get_value() == token {
@@ -1921,7 +1921,7 @@ pub fn App() -> impl IntoView {
                     <div class="boot" data-testid="boot-loading">"Loading…"</div>
                 }.into_view(),
             })}
-            <div class="room"></div>
+            <div class="room"><div class="room-layer in"></div><div class="room-layer"></div></div>
             <UpdateNotice notice=update_notice.into() />
             <Wall held=Signal::derive(move || away.get() || hero_covered.get()) art=Signal::derive({
                 let base = base_for_view.clone();

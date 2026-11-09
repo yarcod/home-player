@@ -185,6 +185,29 @@ fn apply(palette: &Palette) {
     let _ = style.set_property("--a1", &palette.base);
     let _ = style.set_property("--a2", &palette.light);
     let _ = style.set_property("--glow", &palette.glow);
+    swap_room_layer(palette);
+}
+
+/// Settle after a card takes focus before the room is relit, so that crossing a row
+/// doesn't flicker every colour along it.
+pub const RELIGHT_SETTLE_MS: u32 = 400;
+
+/// Paint the palette on the room layer that is off, then fade it in over the other.
+/// Only opacity animates, so a relight never restyles the page.
+fn swap_room_layer(palette: &Palette) {
+    let Ok(Some(room)) = gloo_utils::document().query_selector(".room") else { return };
+    let layers = room.children();
+    if layers.length() != 2 {
+        return;
+    }
+    let (Some(a), Some(b)) = (layers.item(0), layers.item(1)) else { return };
+    let (on, off) = if a.class_list().contains("in") { (a, b) } else { (b, a) };
+    let Ok(off_html) = off.clone().dyn_into::<HtmlElement>() else { return };
+    let style = off_html.style();
+    let _ = style.set_property("--a1", &palette.base);
+    let _ = style.set_property("--a2", &palette.light);
+    let _ = off.class_list().add_1("in");
+    let _ = on.class_list().remove_1("in");
 }
 
 /// Light the room from this art. A newer call wins, however the two finish.

@@ -68,3 +68,36 @@ fn a_logo_with_no_padding_is_left_alone() {
 fn a_blank_logo_is_left_alone() {
     assert_eq!(ink_bounds(&vec![0u8; 400], 10, 10), None);
 }
+
+#[wasm_bindgen_test]
+fn root_colours_do_not_transition() {
+    const SCSS: &str = include_str!("../styles/app.scss");
+    assert!(!SCSS.contains("transition: --a1"), "per-frame restyle of the whole page");
+}
+
+#[wasm_bindgen_test]
+async fn relighting_swaps_the_room_layer_and_sets_colours_at_once() {
+    use wasm_bindgen::JsCast;
+    let document = gloo_utils::document();
+    let room = document.create_element("div").unwrap();
+    room.set_class_name("room");
+    room.set_inner_html(r#"<div class="room-layer in"></div><div class="room-layer"></div>"#);
+    document.body().unwrap().append_child(&room).unwrap();
+
+    home_player_web::art::light_by(None, "A".into());
+    gloo_timers::future::TimeoutFuture::new(50).await;
+    home_player_web::art::light_by(None, "B".into());
+    gloo_timers::future::TimeoutFuture::new(50).await;
+
+    let want = palette_from_name("B").base;
+    let layers = room.query_selector_all(".room-layer").unwrap();
+    assert_eq!(layers.length(), 2);
+    assert_eq!(room.query_selector_all(".room-layer.in").unwrap().length(), 1);
+    let first: web_sys::HtmlElement = layers.item(0).unwrap().dyn_into().unwrap();
+    // Each relight lights the other layer: A took the second, so B took the first back.
+    assert!(first.class_list().contains("in"));
+    assert_eq!(first.style().get_property_value("--a1").unwrap(), want);
+    let root: web_sys::HtmlElement = document.document_element().unwrap().dyn_into().unwrap();
+    assert_eq!(root.style().get_property_value("--a1").unwrap(), want);
+    room.remove();
+}
