@@ -842,7 +842,11 @@ impl Launcher {
         self.playing.set(None);
         self.held.set(false);
         if let Some(black) = black {
-            if motion::animate(&black, &[&[("opacity", "1")], &[("opacity", "0")]], HOME_IN_MS, "ease").await {
+            let run = self.run.get_value();
+            if motion::animate(&black, &[&[("opacity", "1")], &[("opacity", "0")]], HOME_IN_MS, "ease").await
+                // A newer launch has the stage, and its black with it.
+                && self.run.get_value() == run
+            {
                 motion::cancel_all(&black);
             }
         }
