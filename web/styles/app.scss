@@ -611,7 +611,7 @@ body:not(.keys) .overlay-panel .hero-btn:hover, body:not(.keys) .overlay-panel .
 @media (prefers-reduced-motion: reduce) {
   .room-layer { transition-duration: .2s; transition-timing-function: linear; }
   .wall img { transition: opacity .2s linear; animation: none !important; }
-  .rows, .hero-copy, .overlay-panel, .overlay-scrim { animation: none; }
+  .rows, .hero-copy, .hero-boxart, .overlay-panel, .overlay-scrim { animation: none; }
   .hero-btn, .card, .rail, .edge-turn { transition-duration: .01s; }
   .hero-btn.focused, .hero-btn:focus, .card.focused, .filter-chip:focus { transform: none; }
   .launch-art, .launch-line b { transition: none; }

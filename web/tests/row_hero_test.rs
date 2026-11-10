@@ -559,6 +559,14 @@ fn dom_wall_is_bare_without_art() {
     remove_container(&container);
 }
 
+/// A cover that flew in with a whole hero: with reduced motion, it just appears.
+#[wasm_bindgen_test]
+fn the_box_cover_does_not_slide_in_under_reduced_motion() {
+    const SCSS: &str = include_str!("../styles/app.scss");
+    let block = SCSS.split("prefers-reduced-motion").nth(1).expect("a reduced-motion block");
+    assert!(block.contains(".hero-boxart"), "it must be in the animation: none list");
+}
+
 const PIXEL: &str = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 
 /// A box-art slide leaves the wall bare, but by fading away, as any other art does.
