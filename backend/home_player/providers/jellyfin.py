@@ -100,6 +100,14 @@ def _audio_tracks(source: dict) -> list[dict]:
     ]
 
 
+def _video_frame_rate(source: dict) -> float | None:
+    """The video stream's frame rate, so the TV can be switched to suit it."""
+    for stream in source.get("MediaStreams") or []:
+        if stream.get("Type") == "Video":
+            return stream.get("RealFrameRate") or stream.get("AverageFrameRate")
+    return None
+
+
 # Release-name artifacts (resolution, codec, source tags) that mark an episode
 # "Name" as a raw filename rather than a real title.
 _RELEASE_TAG = re.compile(r"\b(\d{3,4}p|x26[45]|h\.?26[45]|hdtv|web-?dl|webrip|bluray|repack)\b", re.IGNORECASE)
@@ -445,6 +453,7 @@ class JellyfinProvider(Provider):
             # Which audio stream the negotiated job actually plays — lets the
             # client mark the active track in its picker.
             "audio_stream_index": source.get("DefaultAudioStreamIndex"),
+            "frame_rate": _video_frame_rate(source),
         }
         if source.get("SupportsDirectPlay"):
             url = (

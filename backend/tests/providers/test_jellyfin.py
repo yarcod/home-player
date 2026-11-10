@@ -2,7 +2,7 @@ import pytest
 from unittest.mock import AsyncMock, patch
 
 from home_player.models import CardStyle
-from home_player.providers.jellyfin import JellyfinProvider
+from home_player.providers.jellyfin import JellyfinProvider, _video_frame_rate
 
 RESUME_RESPONSE = {
     "Items": [
@@ -180,6 +180,24 @@ def test_map_item_omits_description_without_overview():
     raw = {"Id": "abc", "Type": "Movie", "Name": "Dune"}
     item = p._map_item(raw)
     assert "description" not in item.metadata
+
+
+class TestVideoFrameRate:
+    def test_real_frame_rate_of_the_video_stream(self):
+        source = {"MediaStreams": [
+            {"Type": "Audio", "RealFrameRate": 48.0},
+            {"Type": "Video", "RealFrameRate": 23.976, "AverageFrameRate": 25.0},
+        ]}
+        assert _video_frame_rate(source) == 23.976
+
+    def test_falls_back_to_average(self):
+        source = {"MediaStreams": [{"Type": "Video", "AverageFrameRate": 25.0}]}
+        assert _video_frame_rate(source) == 25.0
+
+    def test_none_with_neither(self):
+        assert _video_frame_rate({"MediaStreams": [{"Type": "Video"}]}) is None
+        assert _video_frame_rate({"MediaStreams": [{"Type": "Audio"}]}) is None
+        assert _video_frame_rate({}) is None
 
 
 class TestResolveStream:
@@ -372,6 +390,20 @@ class TestResolveStream:
                 {"index": 3, "language": "swe", "title": "Swedish (DVDSUB)",
                  "codec": "dvdsub", "is_text": False, "url": None},
             ]
+
+    async def test_frame_rate_reported_for_both_play_methods(self, provider):
+        streams = [{"Type": "Video", "Index": 0, "RealFrameRate": 23.976023}]
+        for source in (
+            {"Id": "ms9", "SupportsDirectPlay": True, "Container": "mp4",
+             "MediaStreams": streams},
+            {"Id": "ms9", "SupportsDirectPlay": False,
+             "TranscodingUrl": "/videos/abc/master.m3u8?x=1",
+             "MediaStreams": streams},
+        ):
+            cp, cg, _, _ = self._mock_client(provider, self._playback_info(source))
+            with cp, cg:
+                result = await provider.resolve_stream("abc", ["h264"], ["aac"])
+            assert result["frame_rate"] == 23.976023
 
     async def test_no_subtitle_streams_yields_empty_list(self, provider):
         payload = self._playback_info(
