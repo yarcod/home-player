@@ -459,9 +459,12 @@ pub fn DetailsPage(
                 *p = None;
             }
         });
-        // Home is shown again as the page goes, however it went.
-        for layer in launcher::home_layers() {
-            motion::cancel_all(&layer);
+        // A page closed by Back already brought home back, and its finished fade
+        // holds it there. Anything else that took the page away leaves that to us.
+        if !closing.get() {
+            for layer in launcher::home_layers() {
+                motion::cancel_all(&layer);
+            }
         }
     });
 

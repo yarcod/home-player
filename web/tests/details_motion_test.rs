@@ -212,3 +212,44 @@ async fn the_card_is_back_a_frame_before_the_page_goes() {
     let (back, gone) = (card_back.expect("the card came back"), page_gone.expect("the page went"));
     assert!(gone > back, "card back at frame {back}, page gone at frame {gone}");
 }
+
+fn animation_count(el: &web_sys::Element) -> u32 {
+    let get = js_sys::Reflect::get(el, &wasm_bindgen::JsValue::from_str("getAnimations")).unwrap();
+    let list = get.unchecked_into::<js_sys::Function>().call0(el).unwrap();
+    js_sys::Array::from(&list).length()
+}
+
+#[wasm_bindgen_test]
+async fn a_normal_close_leaves_home_holding_its_animation() {
+    let opened = open_from_card();
+    TimeoutFuture::new(100).await;
+    let layer = opened._home.layer.clone();
+    assert!(request_close(Some(CARD), Some(opened.card.clone())));
+    let started = js_sys::Date::now();
+    while query(".details-page").is_some() && js_sys::Date::now() - started < 1500.0 {
+        next_frame().await;
+    }
+    assert!(query(".details-page").is_none(), "the page went");
+    assert!(animation_count(&layer) >= 1, "home still holds its fade");
+    assert_eq!(opacity(&layer), 1.0);
+
+    // And the next page's fade starts cleanly from the held one.
+    opened.details.set(Some(Opening { item: film(), from: Some(CARD), picture: None }));
+    TimeoutFuture::new(900).await;
+    assert!(opacity(&layer) < 0.01, "home is at {}", opacity(&layer));
+    assert_eq!(animation_count(&layer), 1, "the old fade doesn't linger");
+    opened.details.set(None);
+}
+
+#[wasm_bindgen_test]
+async fn a_page_unmounted_without_closing_puts_home_back() {
+    let opened = open_from_card();
+    // Long enough for the ground to arrive and home to fade.
+    TimeoutFuture::new(900).await;
+    let layer = opened._home.layer.clone();
+    assert!(opacity(&layer) < 0.5, "home had gone");
+    opened.details.set(None);
+    TimeoutFuture::new(20).await;
+    assert_eq!(animation_count(&layer), 0);
+    assert_eq!(opacity(&layer), 1.0);
+}
