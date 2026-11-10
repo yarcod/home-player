@@ -212,3 +212,54 @@ pub fn attach_source(
     video.set_src(url);
     AttachHandle::Direct
 }
+
+/// Frames dropped and displayed since the previous reading. A counter that
+/// went backwards means the element restarted its count, so `now` is the delta.
+pub fn dropped_since(previous: (u32, u32), now: (u32, u32)) -> (u32, u32) {
+    if now.0 < previous.0 || now.1 < previous.1 {
+        return now;
+    }
+    (now.0 - previous.0, now.1 - previous.1)
+}
+
+/// The element's (dropped, displayed) frame counters, or None when this
+/// webview has no playback-quality API.
+fn frame_counters(video: &HtmlVideoElement) -> Option<(u32, u32)> {
+    let has_api = Reflect::get(video, &JsValue::from_str("getVideoPlaybackQuality"))
+        .map(|f| f.is_function())
+        .unwrap_or(false);
+    if !has_api {
+        return None;
+    }
+    let q = video.get_video_playback_quality();
+    Some((q.dropped_video_frames(), q.total_video_frames().saturating_sub(q.dropped_video_frames())))
+}
+
+const STATS_INTERVAL_MS: u32 = 30_000;
+
+/// Every 30 s while the film plays, post the dropped/displayed frame deltas
+/// to the backend log. Quiet while paused or without the API; failures are
+/// ignored; ends when `alive` clears.
+pub fn spawn_stats_loop(base: String, video: HtmlVideoElement, alive: std::rc::Rc<std::cell::Cell<bool>>) {
+    leptos::spawn_local(async move {
+        let mut previous = frame_counters(&video).unwrap_or((0, 0));
+        loop {
+            gloo_timers::future::TimeoutFuture::new(STATS_INTERVAL_MS).await;
+            if !alive.get() {
+                break;
+            }
+            if video.paused() {
+                continue;
+            }
+            let Some(now) = frame_counters(&video) else { continue };
+            let (dropped, displayed) = dropped_since(previous, now);
+            previous = now;
+            let url = format!("{}/system/playback-stats", base.trim_end_matches('/'));
+            if let Ok(req) = gloo_net::http::Request::post(&url)
+                .json(&serde_json::json!({"dropped": dropped, "displayed": displayed}))
+            {
+                let _ = req.send().await;
+            }
+        }
+    });
+}

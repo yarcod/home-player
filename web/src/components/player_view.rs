@@ -267,6 +267,7 @@ pub fn PlayerView(
         let report_ctx = report_ctx.clone();
         let started_sent = started_sent.clone();
         let session_alive = session_alive.clone();
+        let base = base.clone();
         move |_| {
             status.set(PlayerStatus::Ready);
             playing.set(true);
@@ -284,6 +285,7 @@ pub fn PlayerView(
                         send_report(&ctx, "started", position, false).await;
                     });
                 }
+                crate::player::spawn_stats_loop(base.clone(), video.clone(), session_alive.borrow().clone());
                 spawn_progress_loop(ctx, video, session_alive.borrow().clone());
             }
         }

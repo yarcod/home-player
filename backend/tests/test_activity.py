@@ -218,3 +218,11 @@ async def test_report_counts_even_if_upstream_fails(client, provider):
     resp = await client.post(f"/play/jellyfin/{JF_A}/report", json=report("started"))
     assert resp.status_code == 502
     assert await activity(client) == {"busy": True, "reasons": ["playback"]}
+
+
+async def test_playback_stats_are_logged(client, caplog):
+    with caplog.at_level("INFO"):
+        resp = await client.post("/system/playback-stats", json={"dropped": 7, "displayed": 720})
+    assert resp.status_code == 204
+    line = " ".join(r.getMessage() for r in caplog.records)
+    assert "dropped=7" in line and "displayed=720" in line

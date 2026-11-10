@@ -481,6 +481,15 @@ def create_app(
         """The shell's Moonlight exited: this box is no longer streaming."""
         _stream["live"] = False
 
+    @app.post("/system/playback-stats", status_code=204)
+    async def system_playback_stats(stats: dict) -> None:
+        """Frames the TV's player dropped/displayed since its last post."""
+        logger.info(
+            "playback stats: dropped=%s displayed=%s",
+            stats.get("dropped"),
+            stats.get("displayed"),
+        )
+
     @app.get("/system/update-status")
     async def system_update_status() -> dict:
         """A line to show when unattended updates have stopped, else null."""

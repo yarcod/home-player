@@ -229,3 +229,20 @@ fn detach_clears_video_src_and_aborts_load() {
     assert_eq!(video.get_attribute("src"), None);
     video.remove();
 }
+
+// --- Playback hiccup measurement ---
+
+use home_player_web::player::dropped_since;
+
+#[wasm_bindgen_test]
+fn dropped_since_reports_the_deltas() {
+    assert_eq!(dropped_since((2, 100), (5, 220)), (3, 120));
+}
+
+#[wasm_bindgen_test]
+fn dropped_since_reports_now_after_a_counter_reset() {
+    // A new media element or source restarts the counters from zero.
+    assert_eq!(dropped_since((9, 500), (1, 40)), (1, 40));
+    // Either counter dropping means a reset; both are taken as-is.
+    assert_eq!(dropped_since((0, 500), (4, 40)), (4, 40));
+}
