@@ -90,3 +90,28 @@ async fn hold_and_reveal_reach_the_bridge_and_are_harmless_without_one() {
     assert_eq!(got, vec!["hold:true", "hold:false", "reveal"]);
     let _ = js_sys::Reflect::delete_property(&win, &"__HOMEPLAYER_BRIDGE__".into());
 }
+
+#[wasm_bindgen_test]
+async fn set_refresh_passes_the_rate_or_null_and_only_where_it_exists() {
+    use home_player_web::bridge::{can_set_refresh, set_refresh};
+    let win = web_sys::window().unwrap();
+    let _ = js_sys::Reflect::delete_property(&win, &"__HOMEPLAYER_BRIDGE__".into());
+    install_browser_stub_if_absent();
+    assert!(!can_set_refresh(), "a browser tab can't");
+    set_refresh(Some(24.0)).await;
+
+    let shell = js_sys::Function::new_no_args(
+        "window.__refresh = [];
+         return { setRefresh: function (fps) { window.__refresh.push(fps); return Promise.resolve(); } };",
+    )
+    .call0(&wasm_bindgen::JsValue::NULL)
+    .unwrap();
+    js_sys::Reflect::set(&win, &"__HOMEPLAYER_BRIDGE__".into(), &shell).unwrap();
+    assert!(can_set_refresh());
+    set_refresh(Some(23.976)).await;
+    set_refresh(None).await;
+    let calls = js_sys::Array::from(&js_sys::Reflect::get(&win, &"__refresh".into()).unwrap());
+    assert_eq!(calls.get(0).as_f64(), Some(23.976));
+    assert!(calls.get(1).is_null(), "null puts it back to 60");
+    let _ = js_sys::Reflect::delete_property(&win, &"__HOMEPLAYER_BRIDGE__".into());
+}

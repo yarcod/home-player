@@ -75,6 +75,24 @@ pub fn can_show_desktop() -> bool {
     has_fn("showDesktop")
 }
 
+/// Whether this host can change the TV's refresh rate for a film.
+pub fn can_set_refresh() -> bool {
+    has_fn("setRefresh")
+}
+
+/// Ask for the refresh rate that suits a film of `fps`, or back to 60 Hz with
+/// `None`, and wait until the TV has settled. Never fails, as a film plays on
+/// whatever the TV ends up at; nothing happens on a host without the method.
+pub async fn set_refresh(fps: Option<f64>) {
+    if !can_set_refresh() {
+        return;
+    }
+    let arg = fps.map_or(JsValue::NULL, JsValue::from_f64);
+    if let Err(e) = call_async("setRefresh", &js_sys::Array::of1(&arg)).await {
+        web_sys::console::warn_1(&format!("home-player: setRefresh failed: {e}").into());
+    }
+}
+
 /// Step aside for the desktop.
 pub async fn show_desktop() -> Result<(), String> {
     let obj = bridge_obj().ok_or_else(|| "no bridge".to_string())?;

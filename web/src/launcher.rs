@@ -151,6 +151,16 @@ pub struct Launcher {
     /// an abandoned launch can't step the next.
     run: StoredValue<u32>,
     timer: StoredValue<u32>,
+    /// The film's frame rate, from its negotiation; None until then and for
+    /// a film that doesn't say.
+    frame_rate: StoredValue<Option<f64>>,
+    /// The TV has been (or is being) switched to the film's rate, and so must
+    /// be put back to 60 Hz when it's over.
+    matched: StoredValue<bool>,
+    /// That switch is under way: the film waits under the black until it's done.
+    settling: StoredValue<bool>,
+    /// The film is on its way out under the black.
+    leaving: StoredValue<bool>,
 }
 
 impl Launcher {
@@ -174,11 +184,21 @@ impl Launcher {
             stream_stopped: store_value(None),
             run: store_value(0),
             timer: store_value(0),
+            frame_rate: store_value(None),
+            matched: store_value(false),
+            settling: store_value(false),
+            leaving: store_value(false),
         };
         // The film was closed: the launch is over. A game's ends with its stream.
         create_effect(move |_| {
             let film = transition.with_untracked(|t| t.kind == Kind::Film);
             if playing.get().is_none() && film && phase.get_untracked() == Phase::Content {
+                // Every way out is meant to go through `player_closed`; one
+                // that didn't is still no reason to leave the TV at 24 Hz.
+                if launcher.matched.get_value() && !launcher.leaving.get_value() {
+                    launcher.matched.set_value(false);
+                    spawn_local(bridge::set_refresh(None));
+                }
                 transition.set(Transition::idle());
                 launcher.from_start.set(false);
             }
@@ -220,6 +240,7 @@ impl Launcher {
             hide: source.hide,
             wait,
         }));
+        self.frame_rate.set_value(None);
         self.run.update_value(|r| *r = r.wrapping_add(1));
         self.send(Event::Pressed(Kind::Film));
     }
@@ -466,16 +487,47 @@ impl Launcher {
     }
 
     /// The held player gave up: the launch fails now rather than at its timeout.
+    /// Once a film is on the TV at its own rate, it goes home to put that back.
     pub fn player_failed(&self, why: String) {
-        self.send(Event::Failed(why));
+        if self.matched.get_value() {
+            web_sys::console::warn_1(&format!("home-player: the film failed: {why}").into());
+            self.player_closed();
+        } else {
+            self.send(Event::Failed(why));
+        }
     }
 
-    /// The player asked to close. Mid-launch that is abandoning it.
+    /// The film played to its end. One on the TV at its own rate goes home to
+    /// put that back; any other stays on its last frame until Back, as ever.
+    pub fn film_ended(&self) {
+        if self.matched.get_value() {
+            self.player_closed();
+        }
+    }
+
+    /// The negotiated film's frame rate, for switching the TV when it's revealed.
+    pub fn note_frame_rate(&self, fps: Option<f64>) {
+        self.frame_rate.set_value(fps);
+    }
+
+    /// The TV is changing mode around a film, under the black: until it has,
+    /// the remote can only leave.
+    pub fn refresh_switching(&self) -> bool {
+        self.settling.get_value() || self.leaving.get_value()
+    }
+
+    /// The player asked to close. Mid-launch that is abandoning it; a film at
+    /// its own rate leaves under the black, once any switch under way is done.
     pub fn player_closed(&self) {
         if self.active() {
             self.send(Event::Back);
-        } else {
+        } else if !self.matched.get_value() {
             self.playing.set(None);
+        } else if !self.leaving.get_value() {
+            self.leaving.set_value(true);
+            if !self.settling.get_value() {
+                spawn_local(self.leave_film());
+            }
         }
     }
 
@@ -588,21 +640,21 @@ impl Launcher {
                 spawn_local(bridge::reveal());
             }
             Effect::RevealContent => {
-                // Under the black: the page and the flyer go, home comes back
-                // behind the player, and the film starts.
-                self.held.set(false);
+                // Under the black: the page and the flyer go, and home comes
+                // back behind the player.
                 self.details.set(None);
                 for layer in home_layers() {
                     motion::cancel_all(&layer);
                 }
                 self.show_source();
                 hide_flyer();
-                if let Some(black) = stage_el(".launch-black") {
-                    spawn_local(async move {
-                        if motion::animate(&black, &[&[("opacity", "1")], &[("opacity", "0")]], motion::FADE_UP_MS, "ease-out").await {
-                            motion::cancel_all(&black);
-                        }
-                    });
+                match self.frame_rate.get_value().filter(|_| bridge::can_set_refresh()) {
+                    Some(fps) => {
+                        self.matched.set_value(true);
+                        self.settling.set_value(true);
+                        spawn_local(async move { this.settle_then_show(fps, run).await });
+                    }
+                    None => self.show_film(),
                 }
             }
             // Let go on the way home, or on showing why.
@@ -734,6 +786,63 @@ impl Launcher {
                 }
                 let text = error_note(&msg);
                 self.note.set(Some(if game { note_beside(flight.wait, &text) } else { note_under(flight.wait, &text, true) }));
+            }
+        }
+    }
+
+    /// The film starts and the black fades away from it.
+    fn show_film(&self) {
+        self.held.set(false);
+        if let Some(black) = stage_el(".launch-black") {
+            spawn_local(async move {
+                if motion::animate(&black, &[&[("opacity", "1")], &[("opacity", "0")]], motion::FADE_UP_MS, "ease-out").await {
+                    motion::cancel_all(&black);
+                }
+            });
+        }
+    }
+
+    /// Hold on the black while the TV changes to the film's rate; sound must
+    /// not start before the receiver is back. A close during the wait waits
+    /// for the switch too, then goes straight back out.
+    async fn settle_then_show(self, fps: f64, run: u32) {
+        bridge::set_refresh(Some(fps)).await;
+        self.settling.set_value(false);
+        // Gone some other way meanwhile, which has already asked for 60 Hz;
+        // a newer launch has the stage.
+        if self.run.get_value() != run {
+            return;
+        }
+        if self.leaving.get_value() {
+            self.leave_film().await;
+        } else {
+            self.show_film();
+        }
+    }
+
+    /// Out of a film at its own rate: fade to black, put the TV back to 60 Hz
+    /// and wait for it, then home fades up.
+    async fn leave_film(self) {
+        let black = stage_el(".launch-black");
+        if let Some(black) = &black {
+            let seen = motion::computed(black, "opacity").unwrap_or_else(|| "0".into());
+            // Already there when closed during the settle, the rush's fill
+            // holding it: nothing to fade, and that fill must stay.
+            if seen != "1" {
+                motion::cancel_all(black);
+                motion::animate(black, &[&[("opacity", &seen)], &[("opacity", "1")]], motion::FADE_UP_MS, "ease").await;
+            }
+        }
+        // Stops the film, so its sound doesn't carry on over the wait.
+        self.held.set(true);
+        bridge::set_refresh(None).await;
+        self.matched.set_value(false);
+        self.leaving.set_value(false);
+        self.playing.set(None);
+        self.held.set(false);
+        if let Some(black) = black {
+            if motion::animate(&black, &[&[("opacity", "1")], &[("opacity", "0")]], HOME_IN_MS, "ease").await {
+                motion::cancel_all(&black);
             }
         }
     }

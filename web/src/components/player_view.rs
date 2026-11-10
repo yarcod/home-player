@@ -78,6 +78,12 @@ pub fn PlayerView(
     /// two presses (see `player_keys`). Play/pause and Home go elsewhere.
     #[prop(optional)]
     keys: Option<RwSignal<(u32, Direction)>>,
+    /// The film's frame rate, as negotiation learns it; before `on_ready`.
+    #[prop(optional)]
+    on_frame_rate: Option<Callback<Option<f64>>>,
+    /// The film has played to its end.
+    #[prop(optional)]
+    on_ended: Option<Callback<()>>,
 ) -> impl IntoView {
     let video_ref: NodeRef<Video> = create_node_ref();
     let attach_handle: Rc<RefCell<Option<AttachHandle>>> = Rc::new(RefCell::new(None));
@@ -167,6 +173,9 @@ pub fn PlayerView(
                                 runtime_ticks: sess.runtime_ticks.unwrap_or(0),
                             })));
                         }
+                        if let Some(cb) = on_frame_rate {
+                            cb.call(res.frame_rate);
+                        }
                         subtitles.set(res.subtitles);
                         audio_tracks.set(res.audio_tracks);
                         default_audio.set(res.audio_stream_index);
@@ -241,9 +250,13 @@ pub fn PlayerView(
     let was_held = held.map(|h| h.get_untracked()).unwrap_or(false);
     create_effect(move |prev: Option<bool>| {
         let is_held = held.map(|h| h.get()).unwrap_or(false);
-        if prev.unwrap_or(was_held) && !is_held {
-            if let Some(video) = video_ref.get_untracked() {
+        let was = prev.unwrap_or(was_held);
+        if let Some(video) = video_ref.get_untracked() {
+            if was && !is_held {
                 let _ = video.play();
+            } else if !was && is_held {
+                // Held again, as a film leaving under the black is.
+                let _ = video.pause();
             }
         }
         is_held
@@ -613,7 +626,12 @@ pub fn PlayerView(
                 on:pause=on_pause
                 on:play=on_play
                 on:seeked=on_seeked
-                on:timeupdate=on_timeupdate>
+                on:timeupdate=on_timeupdate
+                on:ended=move |_| {
+                    if let Some(cb) = on_ended {
+                        cb.call(());
+                    }
+                }>
                 {move || {
                     let base = base_for_tracks.clone();
                     subtitles.get().into_iter()

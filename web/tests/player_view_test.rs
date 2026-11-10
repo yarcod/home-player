@@ -478,3 +478,59 @@ async fn remote_up_reaches_the_buttons() {
     assert_eq!(closed.get(), 1);
     remove_container(&container);
 }
+
+/// /play negotiation tells the owner the film's frame rate before it's ready,
+/// and a film that plays to its end says so.
+#[wasm_bindgen_test]
+async fn frame_rate_comes_before_ready_and_ended_is_reported() {
+    use gloo_timers::future::TimeoutFuture;
+    use std::cell::RefCell;
+    js_sys::eval("window.__realFetch = window.fetch").unwrap();
+    js_sys::eval(
+        r#"window.fetch = () => Promise.resolve(new Response(
+            '{"url":"http://example.com/v.mp4","play_method":"direct","frame_rate":23.976}',
+            {headers: {"Content-Type": "application/json"}}))"#,
+    )
+    .unwrap();
+    let log: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let (on_rate, on_ready, on_ended) = (log.clone(), log.clone(), log.clone());
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <PlayerView play_pause=leptos::create_rw_signal(0u32) url="/play/jellyfin/abc".to_string()
+                base="http://127.0.0.1:9600".to_string()
+                on_close=Callback::new(|_| {})
+                on_frame_rate=Callback::new(move |fps: Option<f64>| on_rate.borrow_mut().push(format!("rate {fps:?}")))
+                on_ready=Callback::new(move |_| on_ready.borrow_mut().push("ready".to_string()))
+                on_ended=Callback::new(move |_| on_ended.borrow_mut().push("ended".to_string())) />
+        }
+    });
+    let video = video_of(&container);
+    TimeoutFuture::new(50).await;
+    fire(&video, "canplay");
+    fire(&video, "ended");
+    assert_eq!(*log.borrow(), vec!["rate Some(23.976)", "ready", "ended"]);
+    js_sys::eval("window.fetch = window.__realFetch; delete window.__realFetch").unwrap();
+    remove_container(&container);
+}
+
+/// Held again (the launcher leaving a film under the black): it stops, so
+/// its sound doesn't carry on while the TV changes mode.
+#[wasm_bindgen_test]
+async fn holding_a_playing_film_pauses_it() {
+    use gloo_timers::future::TimeoutFuture;
+    let held = leptos::create_rw_signal(false);
+    let container = mount_with(held, Callback::new(|_| {}));
+    let video = video_of(&container);
+    // A headless browser won't start a source-less video, so watch the call.
+    let spy = js_sys::Function::new_no_args("window.__pauses = (window.__pauses || 0) + 1;");
+    js_sys::Reflect::set(&video, &"pause".into(), &spy).unwrap();
+    js_sys::eval("window.__pauses = 0").unwrap();
+    // Effects first run after mount; mounting unheld pauses nothing.
+    TimeoutFuture::new(20).await;
+    assert_eq!(js_sys::eval("window.__pauses").unwrap().as_f64(), Some(0.0));
+    held.set(true);
+    TimeoutFuture::new(20).await;
+    assert_eq!(js_sys::eval("window.__pauses").unwrap().as_f64(), Some(1.0), "held means not playing");
+    remove_container(&container);
+}

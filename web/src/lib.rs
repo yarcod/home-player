@@ -1252,7 +1252,7 @@ pub fn App() -> impl IntoView {
                 launcher.send(Event::Back);
                 true
             } else if playing.get_untracked().is_some() {
-                playing.set(None);
+                launcher.player_closed();
                 true
             } else if details.get_untracked().is_some() {
                 close_details();
@@ -1507,7 +1507,9 @@ pub fn App() -> impl IntoView {
                     launcher.send(Event::Back);
                 }
                 leave_page();
-                playing.set(None);
+                if playing.get_untracked().is_some() {
+                    launcher.player_closed();
+                }
                 details.set(None);
                 choose_section(Section::Home);
             }
@@ -1580,6 +1582,16 @@ pub fn App() -> impl IntoView {
                 }
                 return;
             }
+            // The TV is changing mode around a film, under the black. Nothing
+            // reaches the player, or a key would start it unseen; only leaving.
+            if launcher.refresh_switching() {
+                match dir {
+                    Direction::Back => launcher.player_closed(),
+                    Direction::Home => go_home(),
+                    _ => {}
+                }
+                return;
+            }
             // A film's page owns the remote while it's up.
             if details.get_untracked().is_some() && playing.get_untracked().is_none() {
                 // On its way out it takes nothing but Home.
@@ -1646,7 +1658,7 @@ pub fn App() -> impl IntoView {
 
             if matches!(dir, Direction::Back) {
                 if playing.get_untracked().is_some() {
-                    playing.set(None);
+                    launcher.player_closed();
                 } else if overlay.get_untracked().is_some() {
                     overlay.set(None);
                 } else if rail_open.get_untracked() {
@@ -2354,6 +2366,8 @@ pub fn App() -> impl IntoView {
                     held=Signal::derive(move || launcher.held.get())
                     on_ready=Callback::new(move |_| launcher.send(Event::Ready))
                     on_error=Callback::new(move |why: String| launcher.player_failed(why))
+                    on_frame_rate=Callback::new(move |fps: Option<f64>| launcher.note_frame_rate(fps))
+                    on_ended=Callback::new(move |_| launcher.film_ended())
                     from_start=launcher.from_start.get_untracked()
                     on_close=Callback::new(move |_| launcher.player_closed()) />
             })}

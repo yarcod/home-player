@@ -54,6 +54,9 @@ pub struct PlayResolution {
     /// The audio stream the negotiated job actually plays.
     #[serde(default)]
     pub audio_stream_index: Option<i64>,
+    /// The video stream's real frame rate, when the server knows it.
+    #[serde(default)]
+    pub frame_rate: Option<f64>,
 }
 
 /// Negotiate playback: GET the /play request URL (built with this client's

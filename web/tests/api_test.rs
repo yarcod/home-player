@@ -125,6 +125,17 @@ fn play_resolution_without_audio_tracks_defaults_to_empty() {
     assert!(res.audio_stream_index.is_none());
 }
 
+#[wasm_bindgen_test]
+fn play_resolution_carries_the_frame_rate() {
+    use home_player_web::api::PlayResolution;
+    let json = r#"{"url": "/stream/x.mp4", "play_method": "direct", "frame_rate": 23.976}"#;
+    let res: PlayResolution = serde_json::from_str(json).unwrap();
+    assert_eq!(res.frame_rate, Some(23.976));
+    let json = r#"{"url": "/stream/x.mp4", "play_method": "direct"}"#;
+    let res: PlayResolution = serde_json::from_str(json).unwrap();
+    assert_eq!(res.frame_rate, None);
+}
+
 // --- catalogue and install --------------------------------------------------
 
 #[wasm_bindgen_test]
