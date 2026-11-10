@@ -533,13 +533,14 @@ async fn dom_wall_holds_its_drift_when_held() {
 #[wasm_bindgen_test]
 async fn dom_wall_keeps_its_img_for_the_same_art() {
     let container = mount_container();
-    let art = leptos::create_rw_signal(Some("http://base/proxy/j/Backdrop".to_string()));
+    // Art that loads: an unreachable URL's error would clear the wall at some point.
+    let art = leptos::create_rw_signal(Some(PIXEL.to_string()));
     leptos::mount_to(container.clone(), move || {
         leptos::view! { <Wall art=Signal::from(art) /> }
     });
     gloo_timers::future::TimeoutFuture::new(0).await;
     let before = container.query_selector(".wall img").unwrap().unwrap();
-    art.set(Some("http://base/proxy/j/Backdrop".to_string()));
+    art.set(Some(PIXEL.to_string()));
     gloo_timers::future::TimeoutFuture::new(0).await;
     let imgs = container.query_selector_all(".wall img").unwrap();
     assert_eq!(imgs.length(), 1);
