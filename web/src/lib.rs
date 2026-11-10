@@ -234,8 +234,10 @@ fn card_on_screen(item_id: &str) -> Option<(web_sys::Element, Rect, Option<Strin
 }
 
 /// The page's picture when opened from a card: the card's own, in its shape.
-pub fn card_picture(src: Option<String>, rect: Rect) -> Option<Picture> {
-    src.map(|src| Picture { src, landscape: rect.width > rect.height })
+pub fn card_picture(src: Option<String>, rect: Rect, box_art: bool) -> Option<Picture> {
+    // A cover on a wide card is still a portrait picture, and is cropped to a strip
+    // in a landscape slot.
+    src.map(|src| Picture { src, landscape: rect.width > rect.height && !box_art })
 }
 
 /// The card a page's poster flew from stays empty until the poster is back. It is
@@ -651,7 +653,7 @@ fn start_stream(action: Action, launch: RwSignal<Option<LaunchSession>>, held_fo
 /// that's on screen.
 fn open_details_page(item: Item, details: RwSignal<Option<Opening>>) {
     let (from, picture) = match card_on_screen(&item.id) {
-        Some((_, rect, src)) => (Some(rect), card_picture(src, rect)),
+        Some((_, rect, src)) => (Some(rect), card_picture(src, rect, crate::hero::is_box_art_only(&item))),
         None => (None, None),
     };
     details.set(Some(Opening { item, from, picture }));

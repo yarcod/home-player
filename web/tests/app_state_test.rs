@@ -164,10 +164,20 @@ fn a_page_takes_the_cards_picture_in_the_cards_shape() {
     use home_player_web::motion::Rect;
     let wide = Rect { left: 0.0, top: 0.0, width: 400.0, height: 225.0 };
     let tall = Rect { left: 0.0, top: 0.0, width: 250.0, height: 375.0 };
-    let landscape = card_picture(Some("b.jpg".into()), wide).unwrap();
+    let landscape = card_picture(Some("b.jpg".into()), wide, false).unwrap();
     assert!(landscape.landscape);
     assert_eq!(landscape.src, "b.jpg");
-    assert!(!card_picture(Some("p.jpg".into()), tall).unwrap().landscape);
+    assert!(!card_picture(Some("p.jpg".into()), tall, false).unwrap().landscape);
     // A card showing no picture (a plain tile) has none to give.
-    assert_eq!(card_picture(None, wide), None);
+    assert_eq!(card_picture(None, wide, false), None);
+}
+
+/// A box cover on a wide card stays portrait: the page's slot and the launch's
+/// flyer would otherwise crop it to a strip.
+#[wasm_bindgen_test]
+fn a_cover_from_a_wide_card_keeps_its_portrait_slot() {
+    use home_player_web::card_picture;
+    use home_player_web::motion::Rect;
+    let wide = Rect { left: 0.0, top: 0.0, width: 400.0, height: 225.0 };
+    assert!(!card_picture(Some("c.jpg".into()), wide, true).unwrap().landscape);
 }
