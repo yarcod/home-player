@@ -323,3 +323,13 @@ fn requests_url_carries_media_and_paging() {
     assert!(url.contains("limit=20"));
     assert!(url.contains("offset=40"));
 }
+
+#[wasm_bindgen_test]
+fn scrollers_of_glowing_controls_leave_room_for_the_glow() {
+    const SCSS: &str = include_str!("../styles/app.scss");
+    assert!(SCSS.contains("@mixin glow-room"));
+    for selector in [".browse-chips {", ".series-seasons {", ".subtitle-options, .audio-options {"] {
+        let rule = SCSS.split(selector).nth(1).expect(selector).split('}').next().unwrap();
+        assert!(rule.contains("@include glow-room"), "{selector}");
+    }
+}
