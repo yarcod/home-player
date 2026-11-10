@@ -699,8 +699,10 @@ impl Launcher {
                 self.show_source();
                 for (layer, seen) in layers {
                     motion::cancel_all(&layer);
+                    // The layer's own opacity, which for a scrolled wall isn't 1.
+                    let natural = motion::computed(&layer, "opacity").unwrap_or_else(|| "1".into());
                     spawn_local(async move {
-                        if motion::animate(&layer, &[&[("opacity", &seen)], &[("opacity", "1")]], HOME_IN_MS, "ease").await {
+                        if motion::animate(&layer, &[&[("opacity", &seen)], &[("opacity", &natural)]], HOME_IN_MS, "ease").await {
                             motion::cancel_all(&layer);
                         }
                     });

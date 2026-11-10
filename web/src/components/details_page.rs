@@ -242,6 +242,28 @@ fn fade_home(to: &'static str, ms: u32) {
     }
 }
 
+/// Bring the home layers back over `ms`, from wherever they are now to what their
+/// own styles say, which for the wall is not 1: it dims as the rows scroll over it.
+/// The fades start now; the future is done when they are.
+fn bring_home_back(ms: u32) -> (Vec<web_sys::Element>, impl std::future::Future<Output = ()>) {
+    let layers = launcher::home_layers();
+    let fades: Vec<_> = layers
+        .iter()
+        .map(|layer| {
+            let seen = motion::computed(layer, "opacity").unwrap_or_else(|| "1".into());
+            motion::cancel_all(layer);
+            let natural = motion::computed(layer, "opacity").unwrap_or_else(|| "1".into());
+            let layer = layer.clone();
+            async move {
+                motion::animate(&layer, &[&[("opacity", &seen)], &[("opacity", &natural)]], ms, "ease").await;
+            }
+        })
+        .collect();
+    (layers, async move {
+        futures::future::join_all(fades).await;
+    })
+}
+
 #[component]
 pub fn DetailsPage(
     item: Item,
@@ -400,7 +422,7 @@ pub fn DetailsPage(
             };
             let poster: web_sys::HtmlElement = (*poster).clone().into();
             let ground: web_sys::HtmlElement = (*ground).clone().into();
-            fade_home("1", HOME_FADE_MS);
+            let (home, home_back) = bring_home_back(HOME_FADE_MS);
             // From wherever the opening had got to, if it hadn't finished.
             let seen = motion::computed(&ground, "opacity").unwrap_or_else(|| "1".into());
             motion::cancel_all(&ground);
@@ -420,29 +442,38 @@ pub fn DetailsPage(
             motion::cancel_all(&poster);
             let alive = alive.clone();
             spawn_local(async move {
-                match back_to {
-                    Some(card) => {
-                        let (t1, c1) = motion::pose(slot, card, radius, 1.0);
-                        motion::animate(
-                            &poster,
-                            &[&[("transform", &t0), ("clip-path", &c0)], &[("transform", &t1), ("clip-path", &c1)]],
-                            RETURN_MS,
-                            motion::EASE_OUT,
-                        )
-                        .await;
+                let landed = async {
+                    match back_to {
+                        Some(card) => {
+                            let (t1, c1) = motion::pose(slot, card, radius, 1.0);
+                            motion::animate(
+                                &poster,
+                                &[&[("transform", &t0), ("clip-path", &c0)], &[("transform", &t1), ("clip-path", &c1)]],
+                                RETURN_MS,
+                                motion::EASE_OUT,
+                            )
+                            .await;
+                        }
+                        None => {
+                            motion::animate(&poster, &[&[("opacity", &o0)], &[("opacity", "0")]], HOME_FADE_MS, "ease").await;
+                        }
                     }
-                    None => {
-                        motion::animate(&poster, &[&[("opacity", &o0)], &[("opacity", "0")]], HOME_FADE_MS, "ease").await;
+                    // The poster still covers the card: bring the card back and let it
+                    // reach the screen before the poster is taken off it.
+                    if let Some(card) = card {
+                        let _ = card.style().remove_property("opacity");
+                        motion::painted().await;
                     }
-                }
-                // The poster still covers the card: bring the card back and let it
-                // reach the screen before the poster is taken off it.
-                if let Some(card) = card {
-                    let _ = card.style().remove_property("opacity");
-                    motion::painted().await;
-                }
+                };
+                futures::future::join(home_back, landed).await;
                 if alive.get() {
                     on_close.call(());
+                }
+                // Home has been showing its own opacity since its fade ended, so
+                // nothing on screen changes as the held fades let go.
+                motion::painted().await;
+                for layer in &home {
+                    motion::release_finished(layer);
                 }
             });
         })
@@ -459,8 +490,8 @@ pub fn DetailsPage(
                 *p = None;
             }
         });
-        // A page closed by Back already brought home back, and its finished fade
-        // holds it there. Anything else that took the page away leaves that to us.
+        // A page closed by Back brings home back and lets go itself. Anything else
+        // that took the page away leaves that to us.
         if !closing.get() {
             for layer in launcher::home_layers() {
                 motion::cancel_all(&layer);

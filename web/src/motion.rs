@@ -175,6 +175,28 @@ pub fn cancel_all(el: &web_sys::Element) {
     }
 }
 
+/// Cancel the animations on `el` that have finished and are only holding their
+/// last frame, leaving alone any that a newer fade has started since.
+pub fn release_finished(el: &web_sys::Element) {
+    let Ok(get) = js_sys::Reflect::get(el, &JsValue::from_str("getAnimations")) else {
+        return;
+    };
+    let Ok(list) = get.unchecked_into::<js_sys::Function>().call0(el) else {
+        return;
+    };
+    for anim in js_sys::Array::from(&list).iter() {
+        let finished = js_sys::Reflect::get(&anim, &JsValue::from_str("playState"))
+            .ok()
+            .and_then(|s| s.as_string())
+            .is_some_and(|s| s == "finished");
+        if finished {
+            if let Ok(cancel) = js_sys::Reflect::get(&anim, &JsValue::from_str("cancel")) {
+                let _ = cancel.unchecked_into::<js_sys::Function>().call0(&anim);
+            }
+        }
+    }
+}
+
 /// How an element laid out at `base` is transformed and clipped to show its
 /// picture exactly over `at`: scaled to cover it, centred on it, and clipped to
 /// its shape. So a picture can move between differently shaped boxes using only

@@ -220,20 +220,34 @@ fn animation_count(el: &web_sys::Element) -> u32 {
 }
 
 #[wasm_bindgen_test]
-async fn a_normal_close_leaves_home_holding_its_animation() {
+async fn a_normal_close_gives_home_back_its_own_opacity_and_lets_go() {
     let opened = open_from_card();
-    TimeoutFuture::new(100).await;
     let layer = opened._home.layer.clone();
+    // A wall dimmed by scrolling: its own style says less than 1.
+    layer.style().set_property("opacity", "0.5").unwrap();
+    TimeoutFuture::new(900).await;
+    assert!(opacity(&layer) < 0.01, "home had gone");
     assert!(request_close(Some(CARD), Some(opened.card.clone())));
     let started = js_sys::Date::now();
+    let mut highest: f64 = 0.0;
     while query(".details-page").is_some() && js_sys::Date::now() - started < 1500.0 {
         next_frame().await;
+        highest = highest.max(opacity(&layer));
     }
     assert!(query(".details-page").is_none(), "the page went");
-    assert!(animation_count(&layer) >= 1, "home still holds its fade");
-    assert_eq!(opacity(&layer), 1.0);
+    assert!(highest <= 0.5, "home went past its own opacity, to {highest}");
+    assert_eq!(opacity(&layer), 0.5, "and arrived there");
+    // The held fade lets go a painted frame after the page has gone.
+    next_frame().await;
+    next_frame().await;
+    TimeoutFuture::new(20).await;
+    assert_eq!(animation_count(&layer), 0, "nothing still holds home");
+    assert_eq!(opacity(&layer), 0.5);
+    layer.style().set_property("opacity", "0.2").unwrap();
+    assert_eq!(opacity(&layer), 0.2, "and scrolling dims it again");
+    layer.style().remove_property("opacity").unwrap();
 
-    // And the next page's fade starts cleanly from the held one.
+    // And the next page's fade starts cleanly.
     opened.details.set(Some(Opening { item: film(), from: Some(CARD), picture: None }));
     TimeoutFuture::new(900).await;
     assert!(opacity(&layer) < 0.01, "home is at {}", opacity(&layer));
