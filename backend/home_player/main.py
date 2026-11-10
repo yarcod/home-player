@@ -917,6 +917,7 @@ def create_app(
     async def get_catalogue(
         source: str | None = None,
         q: str | None = None,
+        installed: bool = False,
         limit: int = Query(default=60, ge=1, le=200),
         offset: int = Query(default=0, ge=0),
         x_client_capabilities: str | None = Header(default=None),
@@ -930,6 +931,10 @@ def create_app(
         catalogue = getattr(provider, "catalogue", None)
         items = catalogue() if catalogue else []
 
+        if installed:
+            # An update is still a game on this box, so it stays on the shelf.
+            on_box = {"installed", "update_available"}
+            items = [i for i in items if i.metadata.get("state") in on_box]
         if source:
             # Retro is one shelf to whoever's browsing, whatever runs each game.
             wanted = {"retroarch", "port"} if source == "retro" else {source}

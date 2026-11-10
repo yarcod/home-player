@@ -205,3 +205,30 @@ def test_retro_is_one_shelf_for_roms_and_ports():
     client = TestClient(create_app(registry=StubRegistry(StubProvider(catalogue))))
     body = client.get("/catalogue?source=retro").json()
     assert [i["title"] for i in body["items"]] == ["Ship of Harkinian", "Zelda"]
+
+
+# --- ?installed=true: the games already on this box ---------------------------
+
+
+def test_installed_keeps_installed_and_updatable():
+    catalogue = [
+        _item(1, "A", state="installed"),
+        _item(2, "B", state="update_available"),
+        _item(3, "C", state="not_installed"),
+        _item(4, "D", state="installing"),
+    ]
+    body = _client_for(catalogue).get("/catalogue", params={"installed": "true"}).json()
+    assert {i["title"] for i in body["items"]} == {"A", "B"}
+    assert body["total"] == 2
+
+
+def test_installed_combines_with_source():
+    catalogue = [
+        _item(1, "Steam One", source="steam", state="installed"),
+        _item(2, "Epic One", source="epic", state="installed"),
+        _item(3, "Epic Two", source="epic", state="not_installed"),
+    ]
+    body = _client_for(catalogue).get(
+        "/catalogue", params={"installed": "true", "source": "epic"}
+    ).json()
+    assert [i["title"] for i in body["items"]] == ["Epic One"]
