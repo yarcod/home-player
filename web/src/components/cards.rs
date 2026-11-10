@@ -197,10 +197,10 @@ fn badge_text(item: &Item) -> Option<String> {
 /// sits on top either way, so a game whose art can't be reached still reads as
 /// that game, and an image that failed is gone rather than a broken-image icon.
 #[component]
-fn CardArt(src: Option<String>) -> impl IntoView {
+fn CardArt(src: Option<String>, #[prop(optional)] contain: bool) -> impl IntoView {
     let failed = create_rw_signal(false);
     move || match src.clone().filter(|_| !failed.get()) {
-        Some(s) => view! { <img class="card-art" src=s loading="lazy" on:error=move |_| failed.set(true) /> }.into_view(),
+        Some(s) => view! { <img class="card-art" class:boxart=contain src=s loading="lazy" on:error=move |_| failed.set(true) /> }.into_view(),
         None => view! { <div class="card-art card-art-tile" data-testid="card-art-tile"></div> }.into_view(),
     }
 }
@@ -257,6 +257,7 @@ pub fn LandscapeCard(
     on_hover: Callback<()>,
 ) -> impl IntoView {
     let src = card_image_src(&item, &CardStyle::Landscape, &base);
+    let contain = crate::hero::is_box_art_only(&item);
     let badge = badge_text(&item);
     view! {
         <div class="card landscape" class:focused=move || focused.get()
@@ -267,7 +268,7 @@ pub fn LandscapeCard(
                  on_hover.call(())
              }
              on:click=move |_| on_click.call(())>
-            <CardArt src />
+            <CardArt src contain />
             {badge.map(|b| view! { <span class="badge">{b}</span> })}
             <div class="card-caption">
                 <span class="card-title">{item.title.clone()}</span>
@@ -286,6 +287,7 @@ pub fn LandscapeInsetCard(
     on_hover: Callback<()>,
 ) -> impl IntoView {
     let src = card_image_src(&item, &CardStyle::LandscapeInset, &base);
+    let contain = crate::hero::is_box_art_only(&item);
     let progress = item.progress;
     let install = install_view(&item);
     let logo = (item.item_type == ItemType::Game)
@@ -302,7 +304,7 @@ pub fn LandscapeInsetCard(
                  on_hover.call(())
              }
              on:click=move |_| on_click.call(())>
-            <CardArt src />
+            <CardArt src contain />
             {match logo {
                 Some(logo) => view! { <GameMark logo title=title.clone() /> }.into_view(),
                 None => view! {

@@ -692,3 +692,45 @@ async fn a_card_mounted_already_done_has_no_ring() {
     settle().await;
     assert!(host.query_selector(".install-ring").unwrap().is_none());
 }
+
+// ── box art on landscape cards ──────────────────────────────────────────────
+
+fn game(has_backdrop: bool) -> Item {
+    Item {
+        item_type: ItemType::Game,
+        metadata: serde_json::json!({ "has_backdrop": has_backdrop }),
+        ..item()
+    }
+}
+
+fn mount_inset(item: Item) -> web_sys::HtmlElement {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <LandscapeInsetCard item=item base="http://b".to_string() focused=Signal::derive(|| false) on_click=leptos::Callback::new(|_| {}) on_hover=Callback::new(|_| {}) />
+        }
+    });
+    container
+}
+
+#[wasm_bindgen_test]
+fn box_art_only_game_gets_boxart_class() {
+    let c = mount_inset(game(false));
+    assert!(c.query_selector(".card-art.boxart").unwrap().is_some());
+    remove_container(&c);
+}
+
+#[wasm_bindgen_test]
+fn game_with_backdrop_has_no_boxart_class() {
+    let c = mount_inset(game(true));
+    assert!(c.query_selector(".card-art.boxart").unwrap().is_none());
+    remove_container(&c);
+}
+
+#[wasm_bindgen_test]
+fn boxart_rule_contains_the_whole_cover() {
+    const SCSS: &str = include_str!("../styles/app.scss");
+    let rule = SCSS.split(".card .card-art.boxart {").nth(1).expect("a boxart rule must exist");
+    let rule = rule.split('}').next().unwrap();
+    assert!(rule.contains("object-fit: contain"), "got: {rule}");
+}

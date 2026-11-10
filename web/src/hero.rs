@@ -29,6 +29,14 @@ fn is_installed_game(item: &Item) -> bool {
         && item.metadata.get("state").and_then(|v| v.as_str()) == Some("installed")
 }
 
+/// A game with only a portrait cover to show: no backdrop, so a landscape card
+/// must fit the whole cover rather than crop it.
+pub fn is_box_art_only(item: &Item) -> bool {
+    item.item_type == ItemType::Game
+        && item.poster_url.is_some()
+        && !item.metadata.get("has_backdrop").and_then(|v| v.as_bool()).unwrap_or(false)
+}
+
 fn is_binge(item: &Item) -> bool {
     item.metadata.get("binge").and_then(|v| v.as_bool()).unwrap_or(false)
 }
