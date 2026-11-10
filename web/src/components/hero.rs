@@ -157,6 +157,9 @@ pub fn HeroBanner(
     }
 }
 
+/// Long enough for the wall's opacity transition to finish.
+const WALL_FADE_MS: u64 = 1600;
+
 /// The art behind everything. It never meets an edge: a mask fades it left and down
 /// into the room. Old layers stay until the new one has loaded, then cross-fade out.
 ///
@@ -169,12 +172,28 @@ pub fn Wall(
 ) -> impl IntoView {
     let layers = create_rw_signal(Vec::<(u32, String)>::new());
     let next_id = store_value(0u32);
+    // Layers up to this id are on their way out with no art to replace them.
+    let faded_through = create_rw_signal(0u32);
     create_effect(move |_| {
         let Some(url) = art.get() else {
-            layers.set(Vec::new());
+            // They fade like any other change of art, and go once they have.
+            let last = layers.with_untracked(|l| l.last().map(|(id, _)| *id));
+            if let Some(last) = last {
+                faded_through.set(last);
+                set_timeout(
+                    move || {
+                        layers.try_update(|l| l.retain(|(id, _)| *id > last));
+                    },
+                    std::time::Duration::from_millis(WALL_FADE_MS),
+                );
+            }
             return;
         };
-        if layers.with_untracked(|l| l.last().map(|(_, u)| *u == url).unwrap_or(false)) {
+        // The same art again counts as new only if it was on its way out.
+        let on_wall = layers.with_untracked(|l| {
+            l.last().map(|(id, u)| *u == url && *id > faded_through.get_untracked()).unwrap_or(false)
+        });
+        if on_wall {
             return;
         }
         let id = next_id.get_value().wrapping_add(1);
@@ -188,12 +207,12 @@ pub fn Wall(
                      let shown = create_rw_signal(false);
                      view! {
                          <img src=url class:drift-a=id % 2 == 0 class:drift-b=id % 2 == 1
-                              class:in=move || shown.get()
+                              class:in={move || shown.get() && id > faded_through.get()}
                               on:load=move |_| {
                                   shown.set(true);
                                   // Long enough for the cross-fade to finish.
                                   set_timeout(move || layers.update(|l| l.retain(|(other, _)| *other >= id)),
-                                              std::time::Duration::from_millis(1600));
+                                              std::time::Duration::from_millis(WALL_FADE_MS));
                               }
                               // Bare rather than leaving the last slide's art behind this one's words.
                               on:error=move |_| layers.update(|l| l.clear()) />

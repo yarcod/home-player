@@ -559,6 +559,53 @@ fn dom_wall_is_bare_without_art() {
     remove_container(&container);
 }
 
+const PIXEL: &str = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
+/// A box-art slide leaves the wall bare, but by fading away, as any other art does.
+#[wasm_bindgen_test]
+async fn dom_wall_fades_away_when_its_art_goes() {
+    let container = mount_container();
+    let art = leptos::create_rw_signal(Some(PIXEL.to_string()));
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! { <Wall art=Signal::from(art) /> }
+    });
+    gloo_timers::future::TimeoutFuture::new(100).await;
+    let img = container.query_selector(".wall img").unwrap().expect("art on the wall");
+    assert!(img.class_list().contains("in"), "it has loaded and shown");
+
+    art.set(None);
+    gloo_timers::future::TimeoutFuture::new(0).await;
+    let still = container.query_selector(".wall img").unwrap().expect("still there, fading");
+    assert!(still.is_same_node(Some(&img)));
+    assert!(!img.class_list().contains("in"), "dropping `in` is what runs the fade");
+
+    gloo_timers::future::TimeoutFuture::new(1000).await;
+    assert!(container.query_selector(".wall img").unwrap().is_some(), "not gone mid-fade");
+    gloo_timers::future::TimeoutFuture::new(800).await;
+    assert!(container.query_selector(".wall img").unwrap().is_none(), "gone once faded");
+    remove_container(&container);
+}
+
+/// The same art coming back while it fades takes the wall again.
+#[wasm_bindgen_test]
+async fn dom_wall_shows_art_that_returns_while_it_fades() {
+    let container = mount_container();
+    let art = leptos::create_rw_signal(Some(PIXEL.to_string()));
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! { <Wall art=Signal::from(art) /> }
+    });
+    gloo_timers::future::TimeoutFuture::new(100).await;
+    art.set(None);
+    gloo_timers::future::TimeoutFuture::new(50).await;
+    art.set(Some(PIXEL.to_string()));
+    gloo_timers::future::TimeoutFuture::new(100).await;
+    assert_eq!(container.query_selector_all(".wall img.in").unwrap().length(), 1, "lit again");
+    gloo_timers::future::TimeoutFuture::new(1700).await;
+    assert_eq!(container.query_selector_all(".wall img").unwrap().length(), 1, "the faded one went");
+    assert_eq!(container.query_selector_all(".wall img.in").unwrap().length(), 1, "the new one stays");
+    remove_container(&container);
+}
+
 /// Art that can't load leaves nothing behind, not the last slide's art under new words.
 #[wasm_bindgen_test]
 async fn dom_wall_goes_bare_when_art_fails() {
