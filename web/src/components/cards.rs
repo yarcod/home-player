@@ -126,7 +126,7 @@ fn install_view(item: &Item) -> impl IntoView {
                 Some(RingPhase::Queued) => "--p:0".to_string(),
                 _ => "--p:100".to_string(),
             };
-            view! { <div class=class style=style /> }
+            view! { <div class=class style=style><div class="install-glow" /></div> }
         })
     };
     let badge = move || {

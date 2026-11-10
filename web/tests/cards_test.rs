@@ -667,12 +667,14 @@ async fn ring_shows_percent_in_place_and_replaces_the_bar() {
     let ring = host.query_selector(".install-ring").unwrap().expect("ring");
     assert!(ring.get_attribute("style").unwrap().contains("--p:42"));
     assert!(host.query_selector(".progress").unwrap().is_none());
+    let glow = host.query_selector(".install-ring > .install-glow").unwrap().expect("glow child");
     assert!(host.query_selector(".install-badge").unwrap().unwrap()
         .text_content().unwrap().contains("Installing 42%"));
     installs.update(|m| { m.insert("ring1".into(), job("downloading", Some(57.0))); });
     settle().await;
     assert!(ring.get_attribute("style").unwrap().contains("--p:57"), "same element updated");
     assert!(ring.is_connected());
+    assert!(glow.is_connected(), "glow not recreated");
 }
 
 #[wasm_bindgen_test]
