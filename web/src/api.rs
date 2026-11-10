@@ -380,6 +380,7 @@ pub fn catalogue_url(
     base: &str,
     source: Option<&str>,
     q: Option<&str>,
+    installed: bool,
     limit: usize,
     offset: usize,
 ) -> String {
@@ -394,6 +395,9 @@ pub fn catalogue_url(
     }
     if let Some(query) = q.filter(|s| !s.is_empty()) {
         url.push_str(&format!("&q={}", encode_query(query)));
+    }
+    if installed {
+        url.push_str("&installed=true");
     }
     url
 }
@@ -468,11 +472,12 @@ pub async fn fetch_catalogue(
     caps: &[Capability],
     source: Option<&str>,
     q: Option<&str>,
+    installed: bool,
     limit: usize,
     offset: usize,
 ) -> Result<Catalogue, String> {
     let (name, value) = build_request_headers(caps);
-    let url = catalogue_url(base, source, q, limit, offset);
+    let url = catalogue_url(base, source, q, installed, limit, offset);
     let resp = Request::get(&url)
         .header(name, &value)
         .send()

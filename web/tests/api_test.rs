@@ -133,6 +133,7 @@ fn catalogue_url_carries_paging_and_filters() {
         "http://x:9600/",
         Some("steam"),
         Some("por tal"),
+        false,
         20,
         40,
     );
@@ -146,16 +147,24 @@ fn catalogue_url_carries_paging_and_filters() {
 
 #[wasm_bindgen_test]
 fn catalogue_url_omits_absent_filters() {
-    let url = home_player_web::api::catalogue_url("http://x:9600", None, None, 60, 0);
+    let url = home_player_web::api::catalogue_url("http://x:9600", None, None, false, 60, 0);
     assert!(!url.contains("source="));
     assert!(!url.contains("q="));
     assert!(url.contains("limit=60"));
 }
 
 #[wasm_bindgen_test]
+fn catalogue_url_asks_for_installed_only_when_filtered_to_it() {
+    let filtered = home_player_web::api::catalogue_url("http://b", Some("epic"), None, true, 60, 0);
+    assert!(filtered.contains("installed=true"));
+    assert!(filtered.contains("source=epic"), "it combines with the store");
+    assert!(!home_player_web::api::catalogue_url("http://b", None, None, false, 60, 0).contains("installed"));
+}
+
+#[wasm_bindgen_test]
 fn catalogue_url_normalizes_a_trailing_slash() {
-    let a = home_player_web::api::catalogue_url("http://x:9600/", None, None, 1, 0);
-    let b = home_player_web::api::catalogue_url("http://x:9600", None, None, 1, 0);
+    let a = home_player_web::api::catalogue_url("http://x:9600/", None, None, false, 1, 0);
+    let b = home_player_web::api::catalogue_url("http://x:9600", None, None, false, 1, 0);
     assert_eq!(a, b);
 }
 

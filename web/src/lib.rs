@@ -29,6 +29,7 @@ pub mod transition;
 
 use crate::components::browse;
 use crate::components::browse::BrowseScreen;
+use crate::components::filter_menu;
 use crate::components::context_menu::{
     has_resume_point, opens_menu, watched_target, ContextMenu, CONTEXT_SCOPE,
 };
@@ -803,7 +804,7 @@ async fn installed_copy(base: &str, caps: &[config::Capability], item: &Item) ->
         if attempt > 0 {
             gloo_timers::future::TimeoutFuture::new(3_000).await;
         }
-        if let Ok(found) = api::fetch_catalogue(base, caps, item.source(), Some(&item.title), 50, 0).await {
+        if let Ok(found) = api::fetch_catalogue(base, caps, item.source(), Some(&item.title), false, 50, 0).await {
             if let Some(now) = found.items.into_iter().find(|i| i.id == item.id && is_launchable_game(i)) {
                 return Some(now);
             }
@@ -1271,6 +1272,9 @@ pub fn App() -> impl IntoView {
             } else if ha_open.get_untracked() {
                 ha_open.set(false);
                 true
+            } else if filter_menu::is_open() {
+                filter_menu::close();
+                true
             } else if browsing.get_untracked() {
                 browsing.set(false);
                 true
@@ -1653,6 +1657,8 @@ pub fn App() -> impl IntoView {
                     settings_open.set(false);
                 } else if ha_open.get_untracked() {
                     ha_open.set(false);
+                } else if filter_menu::is_open() {
+                    filter_menu::press(Direction::Back);
                 } else if browsing.get_untracked() {
                     browsing.set(false);
                 } else {
@@ -1740,6 +1746,11 @@ pub fn App() -> impl IntoView {
             // layered above it. Without this, arrow keys moved focus on the
             // homescreen hidden behind it.
             if browsing.get_untracked() && overlay.get_untracked().is_none() {
+                // An open filter menu sits over everything else on the list.
+                if filter_menu::is_open() {
+                    filter_menu::press(dir);
+                    return;
+                }
                 // The filters and A–Z rail have their own focus until left again.
                 if dom_nav::has_focus(browse::HEADER_SCOPE) {
                     if browse::bar_press(dir) == browse::BarPress::BackToList {

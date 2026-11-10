@@ -7,6 +7,7 @@
 use crate::api;
 use crate::components::alpha_rail::{self, AlphaRail, Letters};
 use crate::components::cards::PosterCard;
+use crate::components::filter_menu::{FilterGroup, FilterKind, FilterMenu, FilterOption, FilterState};
 use crate::config::Capability;
 use crate::dom_nav;
 use crate::model::Item;
@@ -34,6 +35,23 @@ pub const SOURCES: [(&str, &str); 5] = [
     ("local", "PC classics"),
     ("retro", "Retro"),
 ];
+
+/// The games list's filters: whether it's installed, and which store it's from.
+pub fn game_filters() -> Vec<FilterGroup> {
+    let option = |value: &str, label: &str| FilterOption { value: value.into(), label: label.into() };
+    vec![
+        FilterGroup {
+            key: "installed".into(),
+            kind: FilterKind::Toggle,
+            options: vec![option("true", "Installed")],
+        },
+        FilterGroup {
+            key: "source".into(),
+            kind: FilterKind::OneOf,
+            options: SOURCES.iter().map(|(value, label)| option(value, label)).collect(),
+        },
+    ]
+}
 
 /// Build the spatial-nav grid for `count` items laid out `COLUMNS` wide.
 ///
@@ -124,7 +142,8 @@ pub const HEADER_SCOPE: &str = ".browse-nav";
 pub const RAIL_SCOPE: &str = alpha_rail::SCOPE;
 /// The filter chips: a row of their own, walked with Left and Right.
 pub const CHIPS_SCOPE: &str = ".browse-chips";
-/// The heading's line, which holds the store's Open button when there is one.
+/// The heading's line, which holds the store's Open button when there is one,
+/// and on the games list the filter chip, reached along it with Left and Right.
 pub const STORE_SCOPE: &str = ".browse-header";
 
 /// Where a press left focus while it was in the bar above the list.
@@ -135,14 +154,15 @@ pub enum BarPress {
 }
 
 /// Up from the top of the list: onto the filter in use, so the one you came
-/// back up to is the one you chose. A list without filters (requests) goes to
-/// the store's button if there is one. False if nothing above took focus.
+/// back up to is the one you chose. The games list's chip stands for all its
+/// filters. A list without filters (requests) goes to the store's button if
+/// there is one. False if nothing above took focus.
 pub fn enter_bar() -> bool {
     dom_nav::enter_at(CHIPS_SCOPE, ".active");
     if dom_nav::has_focus(CHIPS_SCOPE) {
         return true;
     }
-    dom_nav::enter_at(STORE_SCOPE, "[data-nav]");
+    dom_nav::enter_at(STORE_SCOPE, ".filter-chip");
     dom_nav::has_focus(STORE_SCOPE)
 }
 
@@ -174,6 +194,7 @@ pub fn bar_press(dir: Direction) -> BarPress {
             }
         }
         Direction::Left | Direction::Right if !in_store => dom_nav::step(CHIPS_SCOPE, dir),
+        Direction::Left | Direction::Right => dom_nav::step(STORE_SCOPE, dir),
         _ => {}
     }
     BarPress::Stayed
@@ -260,9 +281,17 @@ pub fn BrowseScreen(
     let is_requests = requests_media.is_some();
     let library_label = library_kind.as_deref().map(library_heading);
     let is_library = library_kind.is_some();
+    let is_games = !is_requests && !is_library;
     // From the backend: unlike stores, a library's genres aren't known in advance.
     let genres = create_rw_signal(Vec::<String>::new());
     let base_for_grid = base.clone();
+    // What a store flare opened the games list on is its first filter.
+    let filters = create_rw_signal(FilterState::from_iter(
+        is_games
+            .then(|| initial_source.clone())
+            .filter(|s| !s.is_empty())
+            .map(|s| ("source".to_string(), s)),
+    ));
     let source = create_rw_signal(initial_source);
     let error = create_rw_signal(None::<String>);
     let loading = create_rw_signal(false);
@@ -293,12 +322,13 @@ pub fn BrowseScreen(
             let media = requests_media.clone();
             let kind = library_kind.clone();
             let src = source.get_untracked();
+            let installed = filters.with_untracked(|f| f.contains_key("installed"));
             async move {
                 let filter = if src.is_empty() { None } else { Some(src.as_str()) };
                 match (&media, &kind) {
                     (Some(m), _) => api::fetch_requests(&base, &caps, m, limit, offset).await,
                     (_, Some(k)) => api::fetch_library(&base, &caps, k, filter, limit, offset).await,
-                    _ => api::fetch_catalogue(&base, &caps, filter, None, limit, offset).await,
+                    _ => api::fetch_catalogue(&base, &caps, filter, None, installed, limit, offset).await,
                 }
             }
         }
@@ -364,6 +394,23 @@ pub fn BrowseScreen(
             if should_fetch_more(f, items.get_untracked().len(), total.get_untracked()) {
                 load(false);
             }
+        });
+    }
+
+    // The menu says what was chosen by changing `filters`. The first run only
+    // notes where they start, which the load above already covers.
+    {
+        let load = load.clone();
+        create_effect(move |before: Option<FilterState>| {
+            let now = filters.get();
+            if before.is_some_and(|b| b != now) {
+                let chosen = now.get("source").cloned().unwrap_or_default();
+                if source.get_untracked() != chosen {
+                    source.set(chosen);
+                }
+                load(true);
+            }
+            now
         });
     }
 
@@ -459,7 +506,7 @@ pub fn BrowseScreen(
 
     view! {
         <div class="browse-screen" data-testid="browse-screen">
-            <div class="browse-header browse-nav">
+            <div class="browse-header browse-nav" class:filtered=is_games>
                 <h1 class="browse-title">{move || {
                     library_label.unwrap_or_else(|| heading(is_requests, &source.get()))
                 }}</h1>
@@ -477,32 +524,35 @@ pub fn BrowseScreen(
                         </button>
                     })
                 }}
+                {is_games.then(|| view! { <FilterMenu groups=Signal::derive(game_filters) state=filters /> })}
             </div>
 
-            <div class="browse-chips browse-nav" data-testid="browse-chips"
-                 style=move || if is_requests { "display:none" } else { "" }>
-                {move || {
-                    let chips: Vec<(String, String)> = if is_library {
-                        std::iter::once((String::new(), "All".to_string()))
-                            .chain(genres.get().into_iter().map(|g| (g.clone(), g)))
-                            .collect()
-                    } else {
-                        SOURCES.iter().map(|(v, l)| (v.to_string(), l.to_string())).collect()
-                    };
-                    let select_source = select_source.clone();
-                    chips.into_iter().map(|(value, label)| {
-                        let for_class = value.clone();
-                        let select = select_source.clone();
-                        view! {
-                            <button class="browse-chip" data-nav=format!("chip-{label}")
-                                    class:active=move || source.get() == for_class
-                                    on:click=move |_| select(value.clone())>
-                                {label.clone()}
-                            </button>
-                        }
-                    }).collect_view()
-                }}
-            </div>
+            {(!is_games).then(|| view! {
+                <div class="browse-chips browse-nav" data-testid="browse-chips"
+                     style=move || if is_requests { "display:none" } else { "" }>
+                    {move || {
+                        let chips: Vec<(String, String)> = if is_library {
+                            std::iter::once((String::new(), "All".to_string()))
+                                .chain(genres.get().into_iter().map(|g| (g.clone(), g)))
+                                .collect()
+                        } else {
+                            SOURCES.iter().map(|(v, l)| (v.to_string(), l.to_string())).collect()
+                        };
+                        let select_source = select_source.clone();
+                        chips.into_iter().map(|(value, label)| {
+                            let for_class = value.clone();
+                            let select = select_source.clone();
+                            view! {
+                                <button class="browse-chip" data-nav=format!("chip-{label}")
+                                        class:active=move || source.get() == for_class
+                                        on:click=move |_| select(value.clone())>
+                                    {label.clone()}
+                                </button>
+                            }
+                        }).collect_view()
+                    }}
+                </div>
+            })}
 
             {move || error.get().map(|e| view! {
                 <p class="browse-error" data-testid="browse-error">{e}</p>

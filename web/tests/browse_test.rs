@@ -2,9 +2,16 @@ use home_player_web::components::browse::{
     browse_nav, enters_rail, flat_index, focus_at, grid_for, load_target, rail_position,
     should_fetch_more, visible_range, COLUMNS, PAGE, SOURCES,
 };
+use gloo_timers::future::TimeoutFuture;
+use home_player_web::components::browse::{self, BarPress, BrowseScreen};
+use home_player_web::components::filter_menu::{
+    self, chip_label, choose, is_chosen, FilterGroup, FilterKind, FilterMenu, FilterOption, FilterState,
+};
 use home_player_web::model::{Action, ActionType, CardStyle, Item, ItemType, Row};
 use home_player_web::nav::{move_focus, Direction, Focus};
 use home_player_web::{focus_grid, focused_item, with_browse_entry};
+use leptos::*;
+use wasm_bindgen::JsCast;
 use wasm_bindgen_test::*;
 
 wasm_bindgen_test_configure!(run_in_browser);
@@ -345,4 +352,394 @@ fn glow_room_survives_the_box_sizing_and_panel_clip() {
     assert!(rule(".series-episodes {").contains("padding: 4rem 5rem 8rem 4rem"));
     // inside the 5rem-padded panel the glow is tightened to fit.
     assert!(SCSS.contains(".overlay-panel .hero-btn.focused"));
+}
+
+// --- the filter menu's rules ------------------------------------------------
+
+fn option(value: &str, label: &str) -> FilterOption {
+    FilterOption { value: value.into(), label: label.into() }
+}
+
+fn filter_groups() -> Vec<FilterGroup> {
+    vec![
+        FilterGroup { key: "installed".into(), kind: FilterKind::Toggle, options: vec![option("true", "Installed")] },
+        FilterGroup {
+            key: "source".into(),
+            kind: FilterKind::OneOf,
+            options: vec![option("", "All"), option("steam", "Steam"), option("epic", "Epic")],
+        },
+    ]
+}
+
+#[wasm_bindgen_test]
+fn a_toggle_is_set_by_choosing_it_and_cleared_by_choosing_it_again() {
+    let groups = filter_groups();
+    let on = choose(&FilterState::new(), &groups[0], "true");
+    assert_eq!(on.get("installed").map(String::as_str), Some("true"));
+    assert!(choose(&on, &groups[0], "true").is_empty());
+}
+
+#[wasm_bindgen_test]
+fn one_of_replaces_the_choice_and_all_removes_it() {
+    let groups = filter_groups();
+    let steam = choose(&FilterState::new(), &groups[1], "steam");
+    let epic = choose(&steam, &groups[1], "epic");
+    assert_eq!(epic.get("source").map(String::as_str), Some("epic"));
+    // Choosing what's already chosen keeps it: only a toggle undoes itself.
+    assert_eq!(choose(&epic, &groups[1], "epic"), epic);
+    assert!(choose(&epic, &groups[1], "").is_empty());
+}
+
+#[wasm_bindgen_test]
+fn choosing_in_one_group_leaves_the_others_alone() {
+    let groups = filter_groups();
+    let both = choose(&choose(&FilterState::new(), &groups[0], "true"), &groups[1], "steam");
+    assert_eq!(both.len(), 2);
+    assert_eq!(choose(&both, &groups[1], "").len(), 1);
+}
+
+#[wasm_bindgen_test]
+fn all_counts_as_chosen_while_its_group_is_unset() {
+    let groups = filter_groups();
+    let none = FilterState::new();
+    assert!(is_chosen(&none, &groups[1], ""));
+    assert!(!is_chosen(&none, &groups[1], "steam"));
+    assert!(!is_chosen(&none, &groups[0], "true"));
+    let steam = choose(&none, &groups[1], "steam");
+    assert!(is_chosen(&steam, &groups[1], "steam"));
+    assert!(!is_chosen(&steam, &groups[1], ""));
+}
+
+#[wasm_bindgen_test]
+fn the_chip_says_what_is_active_in_the_menus_order() {
+    let groups = filter_groups();
+    assert_eq!(chip_label(&groups, &FilterState::new()), "Filters");
+    let installed_steam = choose(&choose(&FilterState::new(), &groups[1], "steam"), &groups[0], "true");
+    assert_eq!(chip_label(&groups, &installed_steam), "Installed · Steam");
+}
+
+#[wasm_bindgen_test]
+fn a_filter_the_menu_does_not_list_is_still_shown_on_the_chip() {
+    // A store flare can open the list on a store the menu has no entry for, and
+    // a filtered list must never read as the whole library.
+    let groups = filter_groups();
+    let mut state = FilterState::new();
+    state.insert("source".into(), "gog".into());
+    assert_eq!(chip_label(&groups, &state), "gog");
+}
+
+// --- the filter menu on the games list --------------------------------------
+
+/// Answer every fetch with `count` games and remember what was asked for.
+fn stub_catalogue(count: usize) {
+    js_sys::eval(&format!(
+        r#"
+        window.__realFetch = window.__realFetch || window.fetch;
+        window.__fetched = [];
+        window.fetch = function (input) {{
+            const url = typeof input === "string" ? input : input.url;
+            window.__fetched.push(url);
+            const items = Array.from({{ length: {count} }}, (_, i) => ({{
+                id: "gamesync:g" + i, title: "G" + i, type: "game", metadata: {{}},
+                action: {{ type: "details", value: "x" }},
+            }}));
+            return Promise.resolve(new Response(JSON.stringify({{ total: items.length, items }}), {{
+                status: 200, headers: {{ "content-type": "application/json" }},
+            }}));
+        }};
+        "#
+    ))
+    .unwrap();
+}
+
+fn fetched() -> Vec<String> {
+    let list = js_sys::eval("window.__fetched").unwrap();
+    js_sys::Array::from(&list).iter().filter_map(|v| v.as_string()).collect()
+}
+
+fn unstub_fetch() {
+    js_sys::eval("window.fetch = window.__realFetch;").unwrap();
+}
+
+async fn settle() {
+    TimeoutFuture::new(40).await;
+}
+
+fn new_container() -> web_sys::HtmlElement {
+    let doc = web_sys::window().unwrap().document().unwrap();
+    let container = doc.create_element("div").unwrap().dyn_into::<web_sys::HtmlElement>().unwrap();
+    doc.body().unwrap().append_child(&container).unwrap();
+    container
+}
+
+fn mount_games(initial_source: &str) -> web_sys::HtmlElement {
+    let container = new_container();
+    let initial_source = initial_source.to_string();
+    leptos::mount_to(container.clone(), move || {
+        let items = create_rw_signal(Vec::<Item>::new());
+        let total = create_rw_signal(0usize);
+        let focus = create_rw_signal(Focus { row: 0, col: 0, on_hero: false });
+        view! {
+            <BrowseScreen base="http://b".to_string() caps=vec![]
+                items total focus requests_media=None initial_source
+                stores=vec![("steam".to_string(), "Steam Big Picture".to_string())]
+                on_open_store=Callback::new(|_: String| {})
+                on_activate=Callback::new(|_| {}) />
+        }
+    });
+    container
+}
+
+fn mount_library() -> web_sys::HtmlElement {
+    let container = new_container();
+    leptos::mount_to(container.clone(), || {
+        let items = create_rw_signal(Vec::<Item>::new());
+        let total = create_rw_signal(0usize);
+        let focus = create_rw_signal(Focus { row: 0, col: 0, on_hero: false });
+        view! {
+            <BrowseScreen base="http://b".to_string() caps=vec![]
+                items total focus requests_media=None library_kind=Some("movie".to_string())
+                on_activate=Callback::new(|_| {}) />
+        }
+    });
+    container
+}
+
+fn find(container: &web_sys::HtmlElement, selector: &str) -> Option<web_sys::Element> {
+    container.query_selector(selector).unwrap()
+}
+
+fn chip_text(container: &web_sys::HtmlElement) -> String {
+    find(container, ".filter-chip").unwrap().text_content().unwrap_or_default().trim().to_string()
+}
+
+fn focused() -> web_sys::Element {
+    web_sys::window().unwrap().document().unwrap().active_element().unwrap()
+}
+
+fn focused_text() -> String {
+    focused().text_content().unwrap_or_default().trim().to_string()
+}
+
+fn focused_is(selector: &str) -> bool {
+    focused().matches(selector).unwrap()
+}
+
+/// From a mounted list up onto the chip and into its menu, as the remote goes.
+async fn open_menu() {
+    assert!(browse::enter_bar(), "the bar must take focus");
+    assert_eq!(browse::bar_press(Direction::Select), BarPress::Stayed);
+    settle().await;
+    assert!(filter_menu::is_open(), "Select on the chip opens the menu");
+}
+
+#[wasm_bindgen_test]
+async fn games_get_a_right_hand_chip_instead_of_the_row() {
+    stub_catalogue(0);
+    let container = mount_games("");
+    settle().await;
+    assert!(find(&container, "[data-testid=browse-chips]").is_none());
+    assert!(find(&container, ".browse-header .filter-chip").is_some());
+    assert_eq!(chip_text(&container), "Filters");
+    let chip = find(&container, ".filter-chip").unwrap();
+    assert_eq!(chip.last_element_child().unwrap().tag_name().to_lowercase(), "svg", "the arrow ends the chip");
+    assert!(find(&container, ".filter-menu").is_none(), "shut until asked for");
+    container.remove();
+    unstub_fetch();
+}
+
+#[wasm_bindgen_test]
+async fn the_media_lists_keep_their_row_of_chips() {
+    stub_catalogue(0);
+    let container = mount_library();
+    settle().await;
+    assert!(find(&container, "[data-testid=browse-chips]").is_some());
+    assert!(find(&container, ".filter-chip").is_none());
+    container.remove();
+    unstub_fetch();
+}
+
+#[wasm_bindgen_test]
+async fn choosing_installed_filters_the_list_and_leaves_the_menu_open() {
+    stub_catalogue(3);
+    let container = mount_games("");
+    settle().await;
+    assert_eq!(fetched().len(), 1);
+    assert!(!fetched()[0].contains("installed"));
+
+    open_menu().await;
+    // All is what's in force, so that's where the menu opens.
+    assert_eq!(focused_text(), "All");
+    filter_menu::press(Direction::Up);
+    assert_eq!(focused_text(), "Installed");
+    filter_menu::press(Direction::Select);
+    settle().await;
+
+    assert_eq!(chip_text(&container), "Installed");
+    let asked = fetched();
+    assert_eq!(asked.len(), 2, "one reload for one choice: {asked:?}");
+    assert!(asked[1].contains("installed=true"), "{}", asked[1]);
+    assert!(filter_menu::is_open(), "the menu stays up for the next filter");
+    // The list arriving must not take focus off what was just chosen.
+    assert_eq!(focused_text(), "Installed");
+    assert!(focused_is(".active"));
+
+    filter_menu::close();
+    container.remove();
+    unstub_fetch();
+}
+
+#[wasm_bindgen_test]
+async fn the_store_and_installed_filters_combine() {
+    stub_catalogue(3);
+    let container = mount_games("");
+    settle().await;
+    open_menu().await;
+    filter_menu::press(Direction::Down); // All -> Steam
+    assert_eq!(focused_text(), "Steam");
+    filter_menu::press(Direction::Select);
+    settle().await;
+    filter_menu::press(Direction::Up);
+    filter_menu::press(Direction::Up);
+    assert_eq!(focused_text(), "Installed");
+    filter_menu::press(Direction::Select);
+    settle().await;
+
+    assert_eq!(chip_text(&container), "Installed · Steam");
+    let last = fetched().pop().unwrap();
+    assert!(last.contains("source=steam") && last.contains("installed=true"), "{last}");
+    assert_eq!(find(&container, ".browse-title").unwrap().text_content().unwrap(), "Steam library");
+
+    filter_menu::close();
+    container.remove();
+    unstub_fetch();
+}
+
+#[wasm_bindgen_test]
+async fn arriving_from_a_store_flare_starts_filtered_with_a_single_load() {
+    stub_catalogue(3);
+    let container = mount_games("steam");
+    settle().await;
+    assert_eq!(chip_text(&container), "Steam");
+    let asked = fetched();
+    assert_eq!(asked.len(), 1, "the seeded filter is not a change: {asked:?}");
+    assert!(asked[0].contains("source=steam"));
+    container.remove();
+    unstub_fetch();
+}
+
+#[wasm_bindgen_test]
+async fn right_from_the_store_button_lands_on_the_chip() {
+    stub_catalogue(3);
+    let container = mount_games("steam");
+    settle().await;
+    find(&container, "[data-testid=browse-open-store]")
+        .unwrap()
+        .dyn_into::<web_sys::HtmlElement>()
+        .unwrap()
+        .focus()
+        .unwrap();
+    assert_eq!(browse::bar_press(Direction::Right), BarPress::Stayed);
+    assert!(focused_is(".filter-chip"));
+    browse::bar_press(Direction::Left);
+    assert!(focused_is("[data-testid=browse-open-store]"));
+    container.remove();
+    unstub_fetch();
+}
+
+#[wasm_bindgen_test]
+async fn a_filter_matching_nothing_can_still_be_undone() {
+    stub_catalogue(0);
+    let container = mount_games("steam");
+    settle().await;
+    assert!(browse::enter_bar(), "an empty list must not strand the remote");
+    assert!(focused_is(".filter-chip"));
+    browse::bar_press(Direction::Select);
+    settle().await;
+    assert_eq!(focused_text(), "Steam");
+    filter_menu::press(Direction::Up);
+    filter_menu::press(Direction::Select);
+    settle().await;
+    assert_eq!(chip_text(&container), "Filters");
+    assert!(!fetched().pop().unwrap().contains("source="));
+    filter_menu::close();
+    container.remove();
+    unstub_fetch();
+}
+
+#[wasm_bindgen_test]
+async fn back_shuts_the_menu_and_only_the_menu() {
+    stub_catalogue(3);
+    let container = mount_games("");
+    settle().await;
+    open_menu().await;
+    filter_menu::press(Direction::Back);
+    assert!(!filter_menu::is_open());
+    assert!(find(&container, ".filter-menu").is_none());
+    assert!(focused_is(".filter-chip"), "focus goes back where it came from");
+    assert!(find(&container, "[data-testid=browse-screen]").is_some());
+    container.remove();
+    unstub_fetch();
+}
+
+#[wasm_bindgen_test]
+async fn the_menu_works_by_pointer_too() {
+    stub_catalogue(3);
+    let container = mount_games("");
+    settle().await;
+    let click = |selector: &str| {
+        find(&container, selector).unwrap().dyn_into::<web_sys::HtmlElement>().unwrap().click();
+    };
+    click(".filter-chip");
+    settle().await;
+    assert!(filter_menu::is_open());
+    click(".filter-option[data-nav=filter-installed-true]");
+    settle().await;
+    assert_eq!(chip_text(&container), "Installed");
+    assert!(filter_menu::is_open());
+    click(".filter-scrim");
+    assert!(!filter_menu::is_open(), "clicking off it closes it");
+    assert!(focused_is(".filter-chip"));
+    container.remove();
+    unstub_fetch();
+}
+
+#[wasm_bindgen_test]
+async fn opening_and_moving_through_the_menu_leaves_the_grid_alone() {
+    stub_catalogue(3);
+    let container = mount_games("");
+    settle().await;
+    let cell = find(&container, ".browse-cell").expect("the list has rendered");
+    open_menu().await;
+    filter_menu::press(Direction::Down);
+    filter_menu::press(Direction::Back);
+    settle().await;
+    assert!(cell.is_connected(), "the same cards are still there");
+    assert_eq!(fetched().len(), 1);
+    container.remove();
+    unstub_fetch();
+}
+
+#[wasm_bindgen_test]
+async fn a_screen_going_away_takes_its_open_menu_with_it() {
+    // Otherwise every later press would be handed to a menu that isn't there.
+    let container = new_container();
+    let shown = create_rw_signal(true);
+    let state = create_rw_signal(FilterState::new());
+    let groups = Signal::derive(filter_groups);
+    leptos::mount_to(container.clone(), move || {
+        view! { <div>{move || shown.get().then(|| view! { <FilterMenu groups state /> })}</div> }
+    });
+    find(&container, ".filter-chip").unwrap().dyn_into::<web_sys::HtmlElement>().unwrap().click();
+    assert!(filter_menu::is_open());
+    shown.set(false);
+    assert!(!filter_menu::is_open());
+    container.remove();
+}
+
+#[wasm_bindgen_test]
+fn the_menu_keeps_room_for_a_focused_options_glow() {
+    const SCSS: &str = include_str!("../styles/app.scss");
+    assert!(SCSS.contains(".filter-menu .filter-option:focus"), "the glow is tightened to fit the panel");
+    assert!(SCSS.contains(".filter-chip:focus"), "the chip glows like a chip");
 }

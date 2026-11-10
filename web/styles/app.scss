@@ -35,7 +35,7 @@ h1, h2, p { margin: 0; }
 // The remote is in charge: no pointer, and nothing under it reacts to rows sliding by.
 body.keys, body.keys * { cursor: none; }
 body.keys .hero-stage, body.keys .rows, body.keys .rail, body.keys .rail-rim,
-body.keys .browse-grid, body.keys .alpha-rail, body.keys .series-body { pointer-events: none; }
+body.keys .browse-grid, body.keys .alpha-rail, body.keys .series-body, body.keys .filter-option { pointer-events: none; }
 
 // A scroller clips whatever pokes out of it, and a focused pill's glow reaches ~6rem.
 // The scroller grows by that much on the block axis (padding, taken back by margin) so
@@ -124,12 +124,14 @@ body.keys .browse-grid, body.keys .alpha-rail, body.keys .series-body { pointer-
 .hero-info { margin-top: 1.6rem; }
 // Pointing is focusing: whatever a click would do looks the same either way. Not
 // once the remote has taken over, when a parked pointer means nothing.
-.hero-btn.focused, .hero-btn:focus, .gpu-profile-btn:focus, .browse-chip:focus,
+.hero-btn.focused, .hero-btn:focus, .gpu-profile-btn:focus, .browse-chip:focus, .filter-chip:focus, .filter-option:focus,
 .launch-confirm:focus, .launch-cancel:focus, .overlay-source:focus, .series-season:focus, .player-close:focus,
 .player-subtitles:focus, .player-audio:focus,
 body:not(.keys) .hero-btn:hover,
 body:not(.keys) .gpu-profile-btn:hover,
 body:not(.keys) .browse-chip:hover,
+body:not(.keys) .filter-chip:hover,
+body:not(.keys) .filter-option:hover,
 body:not(.keys) .launch-confirm:hover,
 body:not(.keys) .launch-cancel:hover,
 body:not(.keys) .overlay-source:hover,
@@ -464,6 +466,9 @@ body:not(.keys) .overlay-panel .hero-btn:hover, body:not(.keys) .overlay-panel .
 .browse-title { font-size: 5.2rem; font-weight: 600; letter-spacing: -.02em; line-height: 1.1; }
 .browse-count { color: var(--text-dim); }
 .browse-open-store { margin-left: auto; }
+// The chip takes the free space, and the heading its breathing room from the grid.
+.browse-header.filtered { margin-bottom: 2rem; }
+.browse-header.filtered .browse-open-store { margin-left: 0; }
 .browse-chips { display: flex; gap: 1.2rem; margin: 2rem -4rem 1rem -1rem; padding: 1rem 4rem 1rem 1rem; overflow-x: auto; scrollbar-width: none;
                 @include glow-room(true);
                 // Chips stay put: 3rem above, 2rem below, and flush with the screen's inset at both ends.
@@ -472,6 +477,31 @@ body:not(.keys) .overlay-panel .hero-btn:hover, body:not(.keys) .overlay-panel .
 .browse-chip { flex: none; height: 5.6rem; padding: 0 2.6rem; border-radius: 99rem; font-weight: 600; outline: none;
                background: var(--glass); border: .15rem solid var(--hair); transition: transform .18s ease, background .18s ease, box-shadow .18s ease; }
 .browse-chip.active { box-shadow: inset 0 0 0 .3rem var(--paper); }
+
+// --- filter menu: a chip at the end of a screen's header, and what it opens ---------
+// Above the grid and rail, so the scrim catches every click off the menu. Nothing
+// around it scrolls, so the menu can't be clipped; its own overflow is for a long list.
+.filter-anchor { position: relative; z-index: 20; flex: none; margin-left: auto; }
+.filter-chip { display: inline-flex; align-items: center; gap: 1.2rem; height: 5.6rem; padding: 0 2rem 0 2.6rem; border-radius: 99rem; font-weight: 600;
+               outline: none; background: var(--glass); border: .15rem solid var(--hair);
+               transition: transform .18s ease, background .18s ease, box-shadow .18s ease; }
+.filter-chip-arrow { width: 2.2rem; height: 2.2rem; flex: none; }
+.filter-scrim { position: fixed; inset: 0; }
+.filter-menu { position: absolute; top: calc(100% + 1.6rem); right: 0; min-width: 40rem; max-height: calc(100vh - 16rem);
+               padding: 3.2rem; display: flex; flex-direction: column; gap: 1.6rem; overflow-y: auto; scrollbar-width: none; animation: scrim-in .15s;
+               border-radius: 3.2rem; border: .15rem solid var(--hair); background: color-mix(in oklab, var(--a1) 94%, var(--paper)); @include frosted(4rem); }
+.filter-menu::-webkit-scrollbar { display: none; }
+.filter-group { display: flex; flex-direction: column; gap: .8rem; }
+.filter-group + .filter-group { padding-top: 1.6rem; border-top: .15rem solid var(--hair); }
+.filter-option { display: flex; align-items: center; justify-content: space-between; gap: 3rem; flex: none; height: 5.6rem; padding: 0 2.6rem;
+                 border: none; border-radius: 99rem; outline: none; background: none; font-weight: 600; text-align: left; white-space: nowrap;
+                 transition: background .18s ease, box-shadow .18s ease; }
+// A tick, drawn as the TV's font can't be relied on for one.
+.filter-option.active::after { content: ""; width: .9rem; height: 1.8rem; margin-right: .6rem; transform: rotate(45deg);
+                               border: solid currentColor; border-width: 0 .3rem .3rem 0; }
+// The menu clips at its 3.2rem of padding. With no focus scale, this glow ends within it.
+.filter-menu .filter-option:focus, body:not(.keys) .filter-menu .filter-option:hover {
+  transform: none; box-shadow: 0 0 0 .5rem color-mix(in oklab, var(--paper) 35%, transparent), 0 .6rem 2.4rem var(--glow); }
 .browse-error { color: #f3b14d; }
 .browse-body { display: flex; gap: 1.6rem; flex: 1; min-height: 0; }
 // Space for the focus transform, reserved rather than borrowed.
@@ -537,7 +567,7 @@ body:not(.keys) .overlay-panel .hero-btn:hover, body:not(.keys) .overlay-panel .
   .wall img { transition: opacity .2s linear; animation: none !important; }
   .rows, .hero-copy, .overlay-panel, .overlay-scrim { animation: none; }
   .hero-btn, .card, .rail, .edge-turn { transition-duration: .01s; }
-  .hero-btn.focused, .hero-btn:focus, .card.focused { transform: none; }
+  .hero-btn.focused, .hero-btn:focus, .card.focused, .filter-chip:focus { transform: none; }
   .launch-art, .launch-line b { transition: none; }
   .card.poster.celebrating { animation: arrival-collapse 200ms linear forwards; }
 }

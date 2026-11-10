@@ -13,6 +13,7 @@ pub mod audio_menu;
 pub mod player_view;
 pub mod subtitle_menu;
 pub mod context_menu;
+pub mod filter_menu;
 pub mod details_page;
 pub mod pc_pill;
 pub mod home_assistant;
