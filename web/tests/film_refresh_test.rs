@@ -252,25 +252,67 @@ async fn back_during_the_settle_goes_home_once_it_has_settled() {
 }
 
 #[wasm_bindgen_test]
-async fn a_matched_film_ending_or_failing_goes_back_to_sixty() {
-    for ended in [true, false] {
-        install_refresh_bridge(true);
-        let stage = FilmStage::mount();
-        stage.reveal(Some(24.0)).await;
-        settle().await;
-        if ended {
-            stage.launcher.film_ended();
-        } else {
-            stage.launcher.player_failed("Video stream failed to load".into());
-        }
-        TimeoutFuture::new(400).await;
-        assert!(asked_for_sixty(&refresh_calls()), "ended: {ended}");
-        settle().await;
-        assert_eq!(stage.playing.get_untracked(), None, "ended: {ended}");
-        assert_eq!(stage.launcher.phase.get_untracked(), Phase::Idle, "ended: {ended}");
-        TimeoutFuture::new(400).await;
-        stage.done();
-    }
+async fn a_matched_film_ending_goes_back_to_sixty() {
+    install_refresh_bridge(true);
+    let stage = FilmStage::mount();
+    stage.reveal(Some(24.0)).await;
+    settle().await;
+    stage.launcher.film_ended();
+    TimeoutFuture::new(400).await;
+    assert!(asked_for_sixty(&refresh_calls()));
+    settle().await;
+    assert_eq!(stage.playing.get_untracked(), None);
+    assert_eq!(stage.launcher.phase.get_untracked(), Phase::Idle);
+    stage.done();
+}
+
+/// A film that dies says why, and stays until Back, which puts the TV back.
+#[wasm_bindgen_test]
+async fn a_matched_film_s_error_stays_up_until_back() {
+    install_refresh_bridge(true);
+    let stage = FilmStage::mount();
+    stage.reveal(Some(24.0)).await;
+    settle().await;
+    TimeoutFuture::new(400).await;
+
+    stage.launcher.player_failed("Video stream failed to load".into());
+    TimeoutFuture::new(400).await;
+    assert_eq!(refresh_calls(), vec![24.0], "the TV is left alone while it says why");
+    assert!(stage.playing.get_untracked().is_some(), "the error is still up");
+    assert_eq!(stage.launcher.phase.get_untracked(), Phase::Content);
+    assert_eq!(opacity(&stage.black), "0", "and can be seen");
+
+    stage.launcher.player_closed();
+    TimeoutFuture::new(400).await;
+    assert!(asked_for_sixty(&refresh_calls()), "Back puts it back");
+    settle().await;
+    assert_eq!(stage.playing.get_untracked(), None);
+    assert_eq!(stage.launcher.phase.get_untracked(), Phase::Idle);
+    stage.done();
+}
+
+/// An error while the TV is still changing: the black lifts on the message.
+#[wasm_bindgen_test]
+async fn an_error_during_the_settle_is_seen_once_it_has_settled() {
+    install_refresh_bridge(true);
+    let stage = FilmStage::mount();
+    stage.reveal(Some(24.0)).await;
+    TimeoutFuture::new(30).await;
+
+    stage.launcher.player_failed("Video stream failed to load".into());
+    assert_eq!(opacity(&stage.black), "1", "still black until the TV has settled");
+    settle().await;
+    TimeoutFuture::new(400).await;
+    assert_eq!(opacity(&stage.black), "0", "the message can be seen");
+    assert!(stage.playing.get_untracked().is_some());
+    assert_eq!(refresh_calls(), vec![24.0]);
+
+    stage.launcher.player_closed();
+    TimeoutFuture::new(400).await;
+    assert!(asked_for_sixty(&refresh_calls()));
+    settle().await;
+    assert_eq!(stage.playing.get_untracked(), None);
+    stage.done();
 }
 
 #[wasm_bindgen_test]

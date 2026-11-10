@@ -487,14 +487,10 @@ impl Launcher {
     }
 
     /// The held player gave up: the launch fails now rather than at its timeout.
-    /// Once a film is on the TV at its own rate, it goes home to put that back.
+    /// Once a film is in, the player shows why and Back leaves as ever, putting
+    /// the TV back then.
     pub fn player_failed(&self, why: String) {
-        if self.matched.get_value() {
-            web_sys::console::warn_1(&format!("home-player: the film failed: {why}").into());
-            self.player_closed();
-        } else {
-            self.send(Event::Failed(why));
-        }
+        self.send(Event::Failed(why));
     }
 
     /// The film played to its end. One on the TV at its own rate goes home to
