@@ -45,23 +45,95 @@ pub fn install_progress(item: &Item) -> Option<(String, Option<f64>)> {
     Some((label, fraction))
 }
 
+/// What the card's ring is doing while a game installs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RingPhase {
+    /// Waiting its turn: a faint outline, no colour.
+    Queued,
+    /// Downloading with a known fraction (0-1) of a lap.
+    Filling(f64),
+    /// Downloading with no percent to show: a short arc going round.
+    Spinning,
+    /// Checking files: a full ring that breathes, never a smaller fill.
+    Verifying,
+}
+
+/// The ring for a job, or None when it is not running.
+pub fn ring_phase(job: &InstallJob) -> Option<RingPhase> {
+    match job.state.as_str() {
+        "queued" => Some(RingPhase::Queued),
+        "downloading" => Some(match job.percent {
+            Some(p) => RingPhase::Filling((p / 100.0).clamp(0.0, 1.0)),
+            None => RingPhase::Spinning,
+        }),
+        "verifying" => Some(RingPhase::Verifying),
+        _ => None,
+    }
+}
+
 fn install_view(item: &Item) -> impl IntoView {
     // Live from the WebSocket rather than the row, which only refetches now and
     // then, and rebuilding a row on every update would reset its scroll position.
     let installs = use_context::<RwSignal<HashMap<String, InstallJob>>>();
     let item = item.clone();
-    move || {
+    let current = std::rc::Rc::new(move || {
         let job = installs.and_then(|m| m.with(|m| m.get(&item.id).cloned()));
-        let current = job.map(|j| item.with_install_job(&j)).unwrap_or_else(|| item.clone());
-        let (label, fraction) = install_progress(&current)?;
-        Some(view! {
-            <span class="install-badge">{label}</span>
-            {fraction.map(|f| {
-                let pct = format!("{}%", (f * 100.0).round());
-                view! { <div class="progress"><div class="progress-fill" style=format!("width:{pct}") /></div> }
-            })}
+        job.map(|j| item.with_install_job(&j)).unwrap_or_else(|| item.clone())
+    });
+    let for_state = current.clone();
+
+    // (phase, finished): the ring's whole state, so a memo only wakes it on a change.
+    let state = create_memo(move |_| {
+        let job = for_state().install_job();
+        (
+            job.as_ref().and_then(ring_phase),
+            job.as_ref().map(|j| j.state == "done").unwrap_or(false),
+        )
+    });
+    // Only a lap that was under way blooms; a card mounted already done stays quiet.
+    let prev = store_value(None::<RingPhase>);
+    let bloom = create_rw_signal(false);
+    create_effect(move |_| {
+        let (phase, done) = state.get();
+        if phase.is_some() {
+            bloom.set(false);
+        } else if done && matches!(prev.get_value(), Some(RingPhase::Filling(_) | RingPhase::Verifying)) {
+            bloom.set(true);
+        }
+        prev.set_value(phase);
+    });
+    // The ring element exists only while there is something to show, and is
+    // then updated in place: percent changes touch its style, not its node.
+    let visible = create_memo(move |_| state.get().0.is_some() || bloom.get());
+    let ring = move || {
+        visible.get().then(|| {
+            let class = move || {
+                let mut c = String::from("install-ring");
+                match state.get().0 {
+                    Some(RingPhase::Queued) => c.push_str(" queued"),
+                    Some(RingPhase::Filling(_)) => c.push_str(" filling"),
+                    Some(RingPhase::Spinning) => c.push_str(" spinning"),
+                    Some(RingPhase::Verifying) => c.push_str(" verifying"),
+                    None => c.push_str(" bloom"),
+                }
+                if crate::motion::level() == crate::motion::Level::Fades {
+                    c.push_str(" still");
+                }
+                c
+            };
+            let style = move || match state.get().0 {
+                Some(RingPhase::Filling(f)) => format!("--p:{}", (f * 100.0 + 1e-6).floor() as i64),
+                Some(RingPhase::Queued) => "--p:0".to_string(),
+                _ => "--p:100".to_string(),
+            };
+            view! { <div class=class style=style /> }
         })
-    }
+    };
+    let badge = move || {
+        let (label, _) = install_progress(&current())?;
+        Some(view! { <span class="install-badge">{label}</span> })
+    };
+    view! { {badge} {ring} }
 }
 
 /// Today, as an ISO date, for comparing against release dates.

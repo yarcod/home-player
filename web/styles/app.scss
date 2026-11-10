@@ -254,8 +254,43 @@ body:not(.keys) .player-audio:hover {
 .card-mark img { max-width: 100%; max-height: 100%; object-fit: contain; filter: drop-shadow(0 .2rem 1.2rem rgba(0,0,0,.6)); }
 .badge, .install-badge { position: absolute; top: 1.2rem; padding: .3rem 1.2rem; border-radius: 99rem; font-size: 2.2rem; font-weight: 600;
                          background: var(--paper); color: var(--ink); z-index: 1; }
+.install-badge { z-index: 2; }
 .badge { right: 1.2rem; }
 .install-badge { left: 1.2rem; }
+
+// Install ring: a rainbow that runs clockwise from top centre, one lap = 100%.
+// It lives inside the card's edge because .card clips. Filling is static: it
+// repaints only when the percent changes; only the rare no-percent spinner and
+// the verify pulse animate.
+@property --p { syntax: '<number>'; inherits: false; initial-value: 0; }
+@property --s { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+.install-ring { position: absolute; inset: 0; z-index: 1; pointer-events: none; border-radius: inherit;
+  -webkit-mask: conic-gradient(#000 calc(var(--p) * 1%), transparent 0);
+  mask: conic-gradient(#000 calc(var(--p) * 1%), transparent 0); }
+.install-ring::before, .install-ring::after { content: ''; position: absolute; inset: 0; box-sizing: border-box;
+  padding: .6rem; border-radius: inherit;
+  background: conic-gradient(#ff3b30, #ff9500, #ffd60a, #34c759, #0fd5d5, #0a84ff, #bf5af2, #ff2d95, #ff3b30);
+  -webkit-mask: linear-gradient(#000 0 0), linear-gradient(#000 0 0) content-box;
+  -webkit-mask-clip: border-box, content-box;
+  -webkit-mask-composite: source-out;
+  mask: linear-gradient(#000 0 0), linear-gradient(#000 0 0) content-box;
+  mask-clip: border-box, content-box;
+  mask-composite: exclude; }
+.install-ring::after { filter: blur(1rem); }
+.install-ring.queued { -webkit-mask: none; mask: none; }
+.install-ring.queued::before { background: rgba(255,255,255,.28); }
+.install-ring.queued::after { display: none; }
+.install-ring.verifying { animation: ring-pulse 1.6s ease-in-out infinite; }
+.install-ring.spinning {
+  -webkit-mask: conic-gradient(from var(--s), #000 0 70deg, transparent 0);
+  mask: conic-gradient(from var(--s), #000 0 70deg, transparent 0);
+  animation: ring-spin 1.8s steps(60) infinite; }
+.install-ring.bloom { animation: ring-bloom .9s ease-out forwards; }
+.install-ring.still { animation: none; }
+.install-ring.still.bloom { opacity: 0; }
+@keyframes ring-pulse { 50% { opacity: .55; } }
+@keyframes ring-spin { to { --s: 360deg; } }
+@keyframes ring-bloom { from { opacity: 1; } to { opacity: 0; } }
 // Paper, not an accent: the bar sits against the bottom edge, where the focus ring
 // runs right beside it. Drawn after the caption, whose gradient would darken it. The
 // track is near-opaque so that it reads the same over any art, from across a room.

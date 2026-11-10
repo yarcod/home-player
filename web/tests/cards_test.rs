@@ -1,8 +1,9 @@
 use home_player_web::components::cards::{
-    card_image_src, install_progress, request_badge_at, LandscapeCard, LandscapeInsetCard,
+    card_image_src, install_progress, request_badge_at, ring_phase, RingPhase, LandscapeCard, LandscapeInsetCard,
     PosterCard,
 };
-use home_player_web::model::{Action, ActionType, CardStyle, Item, ItemType};
+use home_player_web::model::{Action, ActionType, CardStyle, InstallJob, Item, ItemType};
+use std::collections::HashMap;
 use leptos::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::*;
@@ -269,7 +270,7 @@ fn card_renders_the_install_badge_and_bar() {
     let doc = leptos::document();
     let badge = doc.query_selector(".install-badge").unwrap().expect("badge");
     assert!(badge.text_content().unwrap().contains("Installing"));
-    assert!(doc.query_selector(".progress-fill").unwrap().is_some());
+    assert!(doc.query_selector(".install-ring").unwrap().is_some());
 }
 
 // A positioned element paints over earlier positioned siblings, and the caption
@@ -290,23 +291,6 @@ fn resume_bar_paints_over_the_caption() {
                                     on_click=Callback::new(|_| {}) on_hover=Callback::new(|_| {}) /> }
     });
     assert_bar_follows(&leptos::document(), ".card-caption");
-}
-
-#[wasm_bindgen_test]
-fn install_bar_paints_over_the_caption_and_poster_title() {
-    let job = r#"{"job_id":"j1","game_id":"g","state":"downloading","percent":50.0}"#;
-    let (inset, poster) = (game_with_install(job), game_with_install(job));
-    mount_to_body(move || {
-        view! {
-            <LandscapeInsetCard item=inset base="".to_string() focused=Signal::derive(|| false)
-                                on_click=Callback::new(|_| {}) on_hover=Callback::new(|_| {}) />
-            <PosterCard item=poster base="".to_string() focused=Signal::derive(|| false)
-                        on_click=Callback::new(|_| {}) on_hover=Callback::new(|_| {}) />
-        }
-    });
-    let doc = leptos::document();
-    assert_bar_follows(&doc, ".card-caption");
-    assert_bar_follows(&doc, ".poster-title");
 }
 
 // --- hover moves selection --------------------------------------------------
@@ -626,4 +610,83 @@ fn only_the_cards_transform_is_animated() {
 fn the_ring_is_always_there_and_only_changes_colour() {
     let at_rest = card_rule();
     assert!(at_rest.contains("box-shadow: 0 0 0 .3rem transparent, 0 0 0 .8rem transparent, 0 1rem 3.2rem .2rem transparent"), "got: {at_rest}");
+}
+
+// --- rainbow install ring ---------------------------------------------------
+
+fn job(state: &str, percent: Option<f64>) -> InstallJob {
+    InstallJob {
+        job_id: "j".into(),
+        game_id: "g".into(),
+        state: state.into(),
+        percent,
+        bytes_done: None,
+        bytes_total: None,
+        eta: None,
+        reason: None,
+        cancellable: true,
+    }
+}
+
+#[wasm_bindgen_test]
+fn ring_phase_follows_the_job() {
+    assert_eq!(ring_phase(&job("queued", None)), Some(RingPhase::Queued));
+    assert_eq!(ring_phase(&job("downloading", Some(42.0))), Some(RingPhase::Filling(0.42)));
+    assert_eq!(ring_phase(&job("downloading", None)), Some(RingPhase::Spinning));
+    assert_eq!(ring_phase(&job("verifying", Some(10.0))), Some(RingPhase::Verifying));
+    for s in ["failed", "cancelled", "interrupted", "done"] {
+        assert_eq!(ring_phase(&job(s, Some(50.0))), None, "{s}");
+    }
+}
+
+fn mount_ring_card(id: &str, initial: Option<InstallJob>) -> (web_sys::Element, RwSignal<HashMap<String, InstallJob>>) {
+    let doc = leptos::document();
+    let host = doc.create_element("div").unwrap();
+    doc.body().unwrap().append_child(&host).unwrap();
+    let installs = RwSignal::new(HashMap::new());
+    if let Some(j) = initial {
+        installs.update(|m| { m.insert(id.to_string(), j); });
+    }
+    let item = Item { id: id.into(), ..game_with_install(r#"{"job_id":"j","game_id":"g","state":"queued"}"#) };
+    leptos::mount_to(host.clone().unchecked_into(), move || {
+        provide_context(installs);
+        view! { <LandscapeInsetCard item=item base="".to_string() focused=Signal::derive(|| false)
+                                    on_click=Callback::new(|_| {}) on_hover=Callback::new(|_| {}) /> }
+    });
+    (host, installs)
+}
+
+async fn settle() {
+    gloo_timers::future::TimeoutFuture::new(50).await;
+}
+
+#[wasm_bindgen_test]
+async fn ring_shows_percent_in_place_and_replaces_the_bar() {
+    let (host, installs) = mount_ring_card("ring1", Some(job("downloading", Some(42.0))));
+    settle().await;
+    let ring = host.query_selector(".install-ring").unwrap().expect("ring");
+    assert!(ring.get_attribute("style").unwrap().contains("--p:42"));
+    assert!(host.query_selector(".progress").unwrap().is_none());
+    assert!(host.query_selector(".install-badge").unwrap().unwrap()
+        .text_content().unwrap().contains("Installing 42%"));
+    installs.update(|m| { m.insert("ring1".into(), job("downloading", Some(57.0))); });
+    settle().await;
+    assert!(ring.get_attribute("style").unwrap().contains("--p:57"), "same element updated");
+    assert!(ring.is_connected());
+}
+
+#[wasm_bindgen_test]
+async fn finishing_an_install_blooms_the_ring() {
+    let (host, installs) = mount_ring_card("ring2", Some(job("downloading", Some(99.0))));
+    settle().await;
+    installs.update(|m| { m.insert("ring2".into(), job("done", Some(100.0))); });
+    settle().await;
+    assert!(host.query_selector(".install-ring.bloom").unwrap().is_some());
+}
+
+#[wasm_bindgen_test]
+async fn a_card_mounted_already_done_has_no_ring() {
+    let (host, _) = mount_ring_card("ring3", Some(job("done", Some(100.0))));
+    settle().await;
+    assert!(host.query_selector(".install-ring").unwrap().is_none());
 }
