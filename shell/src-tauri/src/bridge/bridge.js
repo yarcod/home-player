@@ -56,6 +56,10 @@
     leaveApp: function () {
       return getInvoke()("bridge_leave_app");
     },
+    // Match the TV's refresh rate to a film's frame rate; null for back to 60 Hz.
+    setRefresh: function (fps) {
+      return getInvoke()("bridge_set_refresh", { fps: fps == null ? null : fps });
+    },
     // action: "suspend" | "reboot" | "poweroff"
     power: function (action) {
       return getInvoke()("bridge_power", { action: action });

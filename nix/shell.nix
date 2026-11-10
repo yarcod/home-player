@@ -4,6 +4,7 @@
   gst_all_1,
   gtk3,
   home-player-web,
+  kdePackages,
   lib,
   libsoup_3,
   home-player-moonlight,
@@ -133,6 +134,8 @@ rustPlatform.buildRustPackage {
       # dbus-send asks KWin's hold script to keep a new app's window back
       # until it is ready. Only a fallback: any session already has one.
       --suffix PATH : "${lib.makeBinPath [ dbus ]}"
+      # kscreen-doctor switches the TV's refresh rate to match a film.
+      --suffix PATH : "${lib.makeBinPath [ kdePackages.libkscreen ]}"
     )
   '';
 

@@ -7,6 +7,7 @@ pub mod input;
 pub mod ipid;
 pub mod ipid_real;
 pub mod power;
+pub mod refresh;
 pub mod resume;
 pub mod stream;
 pub mod windows;
@@ -299,6 +300,7 @@ pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>) {
             commands::bridge_hold_front,
             commands::bridge_reveal,
             commands::bridge_stop_stream,
+            commands::bridge_set_refresh,
             commands::bridge_leave_app,
         ])
         .setup(move |app| {
@@ -393,7 +395,10 @@ pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>) {
                 // unless the remote did the waking, or until a person presses
                 // something (core::tv).
                 let woke = remote.clone();
+                // A crash or kill mid-film must not leave the TV off 60 Hz.
+                std::thread::spawn(|| refresh::set(None, false));
                 resume::watch(move || {
+                    std::thread::spawn(refresh::restore_unless_film);
                     woke.with_tv(|tv| tv.went_dark());
                     let me = woke.clone();
                     std::thread::spawn(move || {

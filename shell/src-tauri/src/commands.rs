@@ -42,6 +42,14 @@ pub fn bridge_reveal() -> Result<(), String> {
     crate::hold::invoke_logged(crate::hold::REVEAL)
 }
 
+/// Match the TV's refresh rate to a film (`fps`), or back to 60 Hz (`None`).
+/// Never fails: a film plays at 60 Hz at worst.
+#[tauri::command(async)]
+pub fn bridge_set_refresh(fps: Option<f64>) -> Result<(), String> {
+    crate::refresh::set(fps, true);
+    Ok(())
+}
+
 /// Kill the game stream that is starting, as when its launch is backed out of.
 /// Nothing happens when there is none.
 #[tauri::command]
