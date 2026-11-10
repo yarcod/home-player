@@ -71,6 +71,10 @@ pub fn HeroBanner(
             logo_src.try_set(Some(trimmed));
         });
     }
+    // A game with only a cover has no wall art, so its cover stands beside the words.
+    let boxart = crate::hero::is_box_art_only(&item)
+        .then(|| item.poster_url.as_ref().map(|u| resolve_image_url(&base, u)))
+        .flatten();
     let title = item.title.clone();
     let long_title = title.chars().count() > 22;
     // For a game, the subtitle only names the store again, which the facts cover.
@@ -80,6 +84,7 @@ pub fn HeroBanner(
     let is_held = move || paused.map(|p| p.get()).unwrap_or(false);
     view! {
         <header class="hero" class:focused=move || focused.get() data-testid="hero">
+            {boxart.map(|src| view! { <img class="hero-boxart" src=src alt="" /> })}
             <div class="hero-copy">
                 {move || match logo_src.get().filter(|_| !logo_failed.get()) {
                     Some(l) => view! {

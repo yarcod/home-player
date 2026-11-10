@@ -1,5 +1,6 @@
 use home_player_web::hero::{
-    carousel_settled, clock, hero_facts, pointer_edge, rating_label, select_slides, step_slide, Fact,
+    carousel_settled, clock, hero_facts, pointer_edge, rating_label, select_slides, select_slides_at, step_slide, wall_art, Fact,
+    RECENT_DAYS,
     MAX_SLIDES, SETTLE_ROUNDS,
 };
 use home_player_web::model::{Item, Row};
@@ -206,4 +207,67 @@ fn an_untouched_carousel_settles_after_its_rounds() {
 fn a_single_slide_never_counts_as_settled() {
     assert!(!carousel_settled(100, 1));
     assert!(!carousel_settled(100, 0));
+}
+
+
+// --- recent and new games ---------------------------------------------------
+
+const NOW: f64 = 10_000_000.0;
+const DAY: f64 = 86_400.0;
+
+fn slides_at(rows: &[String]) -> Vec<String> {
+    let parsed: Vec<Row> = serde_json::from_str(&format!("[{}]", rows.join(","))).unwrap();
+    select_slides_at(&parsed, NOW).into_iter().map(|i| i.id).collect()
+}
+
+fn retro(id: &str, state: &str, key: &str, days_ago: f64) -> String {
+    let t = NOW - days_ago * DAY;
+    item(id, &format!(
+        r#","type":"game","poster_url":"/p.jpg","metadata":{{"state":"{state}","{key}":{t}}}"#
+    )).replace(r#""type":"movie","#, "")
+}
+
+#[wasm_bindgen_test]
+fn a_retro_game_played_lately_is_a_slide_without_logo_or_backdrop() {
+    assert_eq!(RECENT_DAYS, 30.0);
+    let found = slides_at(&[row("games", &[retro("snes", "installed", "last_played", 2.0)])]);
+    assert_eq!(found, ["snes"]);
+}
+
+#[wasm_bindgen_test]
+fn a_game_added_lately_is_a_slide() {
+    let found = slides_at(&[row("games", &[retro("new", "installed", "added_at", 3.0)])]);
+    assert_eq!(found, ["new"]);
+}
+
+#[wasm_bindgen_test]
+fn a_game_played_long_ago_is_not() {
+    let found = slides_at(&[row("games", &[retro("old", "installed", "last_played", 60.0)])]);
+    assert!(found.is_empty());
+}
+
+#[wasm_bindgen_test]
+fn a_game_that_is_not_installed_is_not_recent() {
+    let found = slides_at(&[row("games", &[retro("nope", "not_installed", "added_at", 1.0)])]);
+    assert!(found.is_empty());
+}
+
+#[wasm_bindgen_test]
+fn the_most_recent_game_comes_first() {
+    let found = slides_at(&[row("games", &[
+        retro("older", "installed", "last_played", 9.0),
+        retro("newer", "installed", "added_at", 1.0),
+    ])]);
+    assert_eq!(found, ["newer", "older"]);
+}
+
+#[wasm_bindgen_test]
+fn wall_art_is_none_for_box_art_only() {
+    let parse = |extra: &str| -> Item {
+        serde_json::from_str(&item("g", extra).replace(r#""type":"movie","#, "")).unwrap()
+    };
+    let boxart = parse(r#","type":"game","poster_url":"/p.jpg""#);
+    assert_eq!(wall_art(&boxart, "http://b"), None);
+    let backdrop = parse(r#","type":"game","poster_url":"/p.jpg","metadata":{"has_backdrop":true}"#);
+    assert_eq!(wall_art(&backdrop, "http://b"), Some("http://b/art/g.jpg".to_string()));
 }

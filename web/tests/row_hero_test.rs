@@ -662,3 +662,28 @@ fn dom_hero_banner_hides_play_for_details_only_item() {
     remove_container(&container);
 }
 
+
+/// A game with only a cover shows it as a portrait beside its title.
+#[wasm_bindgen_test]
+fn dom_hero_banner_box_art_only_shows_the_cover() {
+    let container = mount_container();
+    let game = Item {
+        item_type: ItemType::Game,
+        title: "Tetris".into(),
+        metadata: serde_json::Value::Null,
+        ..hero_item()
+    };
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <HeroBanner item=game.clone() base="http://base".to_string() focused=Signal::derive(|| false)
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {})
+                focused_button=Signal::derive(|| 0usize)
+                on_hover=Callback::new(|_: usize| {}) />
+        }
+    });
+    let img = container.query_selector("img.hero-boxart").unwrap().expect("box art");
+    assert_eq!(img.get_attribute("src").unwrap(), "http://base/proxy/j/Primary");
+    let h1 = container.query_selector("h1.hero-title").unwrap().expect("title");
+    assert_eq!(h1.text_content().unwrap_or_default(), "Tetris");
+    remove_container(&container);
+}

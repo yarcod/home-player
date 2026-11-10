@@ -209,6 +209,10 @@ class GameSyncProvider(Provider):
             metadata["year"] = g["release_year"]
         if g.get("rating") is not None:
             metadata["rating"] = g["rating"]
+        if g.get("last_played"):
+            metadata["last_played"] = g["last_played"]
+        if g.get("first_seen"):
+            metadata["added_at"] = g["first_seen"]
         # Only present while a job is in flight, so the UI can treat presence
         # as "this game is busy" without inspecting the state string.
         if g.get("install"):

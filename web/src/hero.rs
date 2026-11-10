@@ -59,6 +59,29 @@ fn gather(
         .collect()
 }
 
+/// How far back a game still counts as new, or as recently played.
+pub const RECENT_DAYS: f64 = 30.0;
+
+/// When a game was last played or added, whichever is later, in seconds since the
+/// epoch; None for one with neither.
+fn game_recency(item: &Item) -> Option<f64> {
+    let stamp = |key: &str| item.metadata.get(key).and_then(|v| v.as_f64());
+    match (stamp("last_played"), stamp("added_at")) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+/// The art for the wall behind a slide. A cover alone would be stretched across the
+/// whole screen, so a box-art-only game leaves the wall bare and shows the cover
+/// in the hero instead.
+pub fn wall_art(item: &Item, base: &str) -> Option<String> {
+    if is_box_art_only(item) {
+        return None;
+    }
+    item.image_url.as_ref().map(|u| crate::config::resolve_image_url(base, u))
+}
+
 /// The carousel's slides for rows already narrowed to a section.
 ///
 /// Something to carry on with comes first, then the new, then games, taking turns
@@ -66,6 +89,11 @@ fn gather(
 /// Only titles with art qualify, since the art is the whole of a slide, and a series
 /// appears once however many of its episodes qualify.
 pub fn select_slides(rows: &[Row]) -> Vec<Item> {
+    select_slides_at(rows, js_sys::Date::now() / 1000.0)
+}
+
+/// `select_slides` at a given time, in seconds since the epoch.
+pub fn select_slides_at(rows: &[Row], now_secs: f64) -> Vec<Item> {
     let has_art = |i: &Item| i.image_url.is_some();
     let carry_on: Vec<Item> = {
         let binge = gather(rows, |id| id == "up-next", is_binge);
@@ -79,10 +107,23 @@ pub fn select_slides(rows: &[Row]) -> Vec<Item> {
         let without = gather(rows, is_recent, |i| i.logo_url.is_none());
         with_logo.into_iter().chain(without).collect::<Vec<_>>()
     };
+    let recent_games = {
+        let cutoff = now_secs - RECENT_DAYS * 86_400.0;
+        let mut found: Vec<(f64, Item)> = gather(
+            rows,
+            |id| id == "games",
+            |i| i.metadata.get("state").and_then(|v| v.as_str()) == Some("installed"),
+        )
+        .into_iter()
+        .filter_map(|i| game_recency(&i).filter(|t| *t >= cutoff).map(|t| (t, i)))
+        .collect();
+        found.sort_by(|a, b| b.0.total_cmp(&a.0));
+        found.into_iter().map(|(_, i)| i).collect::<Vec<_>>()
+    };
     let games = gather(rows, |id| id == "games", is_installed_game);
     let favorites = gather(rows, |id| id == "favorites", |_| true);
 
-    let mut lists: Vec<_> = [carry_on, recent, games, favorites]
+    let mut lists: Vec<_> = [carry_on, recent, recent_games, games, favorites]
         .into_iter()
         .map(|list| list.into_iter().filter(has_art))
         .collect();

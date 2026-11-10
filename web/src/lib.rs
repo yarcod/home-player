@@ -1946,9 +1946,7 @@ pub fn App() -> impl IntoView {
             <UpdateNotice notice=update_notice.into() />
             <Wall held=Signal::derive(move || away.get() || hero_covered.get()) art=Signal::derive({
                 let base = base_for_view.clone();
-                move || current_slide.with(|s| {
-                    s.as_ref().and_then(|i| i.image_url.as_ref()).map(|u| resolve_image_url(&base, u))
-                })
+                move || current_slide.with(|s| s.as_ref().and_then(|i| crate::hero::wall_art(i, &base)))
             }) />
             <Rail current=rail_current open=rail_open cursor=rail_cursor
                 desktop_available=bridge::can_show_desktop()

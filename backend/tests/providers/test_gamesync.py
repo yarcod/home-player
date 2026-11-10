@@ -373,3 +373,21 @@ class TestSnapshot:
             await provider.poll()
         assert provider.vm_host == "gaming"
         assert provider.store_apps()[0]["source"] == "steam"
+
+
+class TestGameSyncRecency:
+    async def test_recency_reaches_item_metadata(self):
+        provider = GameSyncProvider()
+        await provider.setup({"url": "http://gaming-vm:9766"})
+        response = {"vm_hostname": "vm", "games": [
+            {"id": "a", "name": "A", "source": "retroarch", "state": "installed",
+             "last_played": 1700000000.5, "first_seen": 1600000000.0},
+            {"id": "b", "name": "B", "source": "retroarch", "state": "installed",
+             "last_played": None, "first_seen": None},
+        ]}
+        with patch.object(provider, "_get", new_callable=AsyncMock, return_value=response):
+            await provider.poll()
+        a, b = provider.catalogue()
+        assert a.metadata["last_played"] == 1700000000.5
+        assert a.metadata["added_at"] == 1600000000.0
+        assert "last_played" not in b.metadata and "added_at" not in b.metadata
