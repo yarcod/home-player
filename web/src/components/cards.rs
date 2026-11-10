@@ -199,8 +199,26 @@ fn badge_text(item: &Item) -> Option<String> {
 #[component]
 fn CardArt(src: Option<String>, #[prop(optional)] contain: bool) -> impl IntoView {
     let failed = create_rw_signal(false);
+    // Once per card, from its own cover and only once it has been fetched anyway.
+    let ground = create_rw_signal(None::<String>);
     move || match src.clone().filter(|_| !failed.get()) {
-        Some(s) => view! { <img class="card-art" class:boxart=contain src=s loading="lazy" on:error=move |_| failed.set(true) /> }.into_view(),
+        Some(s) => {
+            let cover = s.clone();
+            let on_load = move |_| {
+                if contain {
+                    let cover = cover.clone();
+                    spawn_local(async move {
+                        ground.try_set(crate::art::ground_of(&cover).await);
+                    });
+                }
+            };
+            view! {
+                <img class="card-art" class:boxart=contain src=s loading="lazy"
+                     style=move || ground.get().map(|g| format!("background:{g}"))
+                     on:load=on_load on:error=move |_| failed.set(true) />
+            }
+            .into_view()
+        }
         None => view! { <div class="card-art card-art-tile" data-testid="card-art-tile"></div> }.into_view(),
     }
 }

@@ -241,8 +241,9 @@ body:not(.keys) .player-audio:hover {
 .card.focused { transform: scale(1.06); z-index: 2;
   box-shadow: 0 0 0 .3rem var(--ink), 0 0 0 .8rem var(--paper), 0 1rem 3.2rem .2rem var(--glow); }
 .card .card-art { width: 100%; height: 100%; object-fit: cover; display: block; }
-// A portrait cover on a landscape card is shown whole, on the tile's tint.
-.card .card-art.boxart { object-fit: contain; background: linear-gradient(140deg, var(--a2), var(--a1)); }
+// A portrait cover on a landscape card is shown whole. Its ground is tinted from the
+// cover itself, once (see `CardArt`), so a relight never repaints a row of them.
+.card .card-art.boxart { object-fit: contain; }
 .card.landscape, .card.landscape-inset { width: 40rem; aspect-ratio: 16/9; }
 .card.poster { width: var(--poster-w); aspect-ratio: 2/3; }
 .card-art-tile { background: linear-gradient(140deg, var(--a2), var(--a1)); }

@@ -728,6 +728,41 @@ fn game_with_backdrop_has_no_boxart_class() {
 }
 
 #[wasm_bindgen_test]
+async fn a_box_cover_is_tinted_once_from_its_own_art() {
+    let url = js_sys::eval(
+        "const c = document.createElement('canvas'); c.width = c.height = 8; \
+         const x = c.getContext('2d'); x.fillStyle = 'rgb(200, 30, 30)'; x.fillRect(0, 0, 8, 8); c.toDataURL()",
+    )
+    .unwrap()
+    .as_string()
+    .unwrap();
+    let item = Item { poster_url: Some(url), image_url: None, ..game(false) };
+    let c = mount_container();
+    leptos::mount_to(c.clone(), move || {
+        leptos::view! {
+            <LandscapeInsetCard item=item base="".to_string() focused=Signal::derive(|| false) on_click=leptos::Callback::new(|_| {}) on_hover=Callback::new(|_| {}) />
+        }
+    });
+    let img = c.query_selector(".card-art.boxart").unwrap().unwrap().dyn_into::<web_sys::HtmlElement>().unwrap();
+    // Lazily loaded: it has to come on screen before it is fetched.
+    img.scroll_into_view();
+    gloo_timers::future::TimeoutFuture::new(300).await;
+    let style = img.get_attribute("style").unwrap_or_default();
+    assert!(style.contains("linear-gradient"), "got: {style}");
+    assert!(style.contains("hsl("), "from the cover's palette, got: {style}");
+    assert!(!style.contains("--a"), "not from the room's colours");
+    remove_container(&c);
+}
+
+#[wasm_bindgen_test]
+fn boxart_ground_does_not_follow_the_room() {
+    const SCSS: &str = include_str!("../styles/app.scss");
+    let rule = SCSS.split(".card .card-art.boxart {").nth(1).unwrap();
+    let rule = rule.split('}').next().unwrap();
+    assert!(!rule.contains("--a"), "a relight would repaint every cover: {rule}");
+}
+
+#[wasm_bindgen_test]
 fn boxart_rule_contains_the_whole_cover() {
     const SCSS: &str = include_str!("../styles/app.scss");
     let rule = SCSS.split(".card .card-art.boxart {").nth(1).expect("a boxart rule must exist");

@@ -187,6 +187,21 @@ async fn palette_of(url: Option<&str>, name: &str) -> Palette {
     palette
 }
 
+/// A background for a cover shown whole on a wider card, in the cover's own colours.
+/// None if its art can't be read: then the card's own ground shows through.
+pub async fn ground_of(url: &str) -> Option<String> {
+    let known = PALETTES.with(|p| p.borrow().get(url).cloned());
+    let palette = match known {
+        Some(palette) => palette,
+        None => {
+            let palette = sample(url).await?;
+            PALETTES.with(|p| p.borrow_mut().insert(url.to_string(), palette.clone()));
+            palette
+        }
+    };
+    Some(format!("linear-gradient(140deg, {}, {})", palette.light, palette.base))
+}
+
 /// The root's colours change at once, even with a room swap still waiting: a
 /// page's ground reads them, and colours arriving later would snap under an open page.
 fn apply(palette: &Palette) {
