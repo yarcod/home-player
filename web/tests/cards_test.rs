@@ -727,6 +727,66 @@ fn game_with_backdrop_has_no_boxart_class() {
     remove_container(&c);
 }
 
+/// A card fed live by the install map, as on the homescreen.
+fn mount_installing(installs: RwSignal<HashMap<String, InstallJob>>) -> web_sys::HtmlElement {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        provide_context(installs);
+        let item = Item { id: "g".into(), ..game(false) };
+        leptos::view! {
+            <LandscapeInsetCard item=item base="http://b".to_string() focused=Signal::derive(|| false)
+                on_click=leptos::Callback::new(|_| {}) on_hover=Callback::new(|_| {}) />
+        }
+    });
+    container
+}
+
+fn install_job(job_id: &str, state: &str, percent: Option<f64>) -> InstallJob {
+    serde_json::from_value(serde_json::json!({
+        "job_id": job_id, "game_id": "g", "state": state, "percent": percent,
+    }))
+    .unwrap()
+}
+
+fn ring_percent(c: &web_sys::HtmlElement) -> String {
+    c.query_selector(".install-ring").unwrap().unwrap().get_attribute("style").unwrap()
+}
+
+#[wasm_bindgen_test]
+async fn the_ring_never_runs_backwards_on_a_lower_percent() {
+    use gloo_timers::future::TimeoutFuture;
+    let installs = create_rw_signal(HashMap::<String, InstallJob>::new());
+    let c = mount_installing(installs);
+    let set = move |state: &str, percent: Option<f64>| {
+        installs.set([("g".to_string(), install_job("j1", state, percent))].into_iter().collect());
+    };
+    set("downloading", Some(40.0));
+    TimeoutFuture::new(0).await;
+    assert_eq!(ring_percent(&c), "--p:40");
+
+    set("downloading", Some(20.0));
+    TimeoutFuture::new(0).await;
+    assert_eq!(ring_percent(&c), "--p:40", "a lower percent can't take the ring back");
+    let badge = c.query_selector(".install-badge").unwrap().unwrap();
+    assert!(badge.text_content().unwrap().contains("20"), "the badge still says it as it is");
+
+    set("downloading", Some(60.0));
+    TimeoutFuture::new(0).await;
+    assert_eq!(ring_percent(&c), "--p:60");
+
+    set("queued", None);
+    TimeoutFuture::new(0).await;
+    assert_eq!(ring_percent(&c), "--p:0", "queued again starts over");
+    set("downloading", Some(10.0));
+    TimeoutFuture::new(0).await;
+    assert_eq!(ring_percent(&c), "--p:10");
+
+    installs.set([("g".to_string(), install_job("j2", "downloading", Some(5.0)))].into_iter().collect());
+    TimeoutFuture::new(0).await;
+    assert_eq!(ring_percent(&c), "--p:5", "a new job starts over");
+    remove_container(&c);
+}
+
 #[wasm_bindgen_test]
 async fn a_box_cover_is_tinted_once_from_its_own_art() {
     let url = js_sys::eval(

@@ -82,13 +82,30 @@ fn install_view(item: &Item) -> impl IntoView {
     });
     let for_state = current.clone();
 
+    // The furthest this job's ring has got: a re-check reports a lower percent,
+    // and the ring may never run backwards. A new job starts over.
+    let furthest = store_value((None::<String>, 0.0_f64));
     // (phase, finished): the ring's whole state, so a memo only wakes it on a change.
     let state = create_memo(move |_| {
         let job = for_state().install_job();
-        (
-            job.as_ref().and_then(ring_phase),
-            job.as_ref().map(|j| j.state == "done").unwrap_or(false),
-        )
+        let phase = job.as_ref().and_then(|j| {
+            let phase = ring_phase(j)?;
+            Some(furthest.try_update_value(|(id, high)| {
+                if id.as_deref() != Some(j.job_id.as_str()) || phase == RingPhase::Queued {
+                    *id = Some(j.job_id.clone());
+                    *high = 0.0;
+                }
+                match phase {
+                    RingPhase::Filling(f) => {
+                        *high = high.max(f);
+                        RingPhase::Filling(*high)
+                    }
+                    other => other,
+                }
+            })
+            .unwrap_or(phase))
+        });
+        (phase, job.as_ref().map(|j| j.state == "done").unwrap_or(false))
     });
     // Only a lap that was under way blooms; a card mounted already done stays quiet.
     let prev = store_value(None::<RingPhase>);
