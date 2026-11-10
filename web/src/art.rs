@@ -12,6 +12,8 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlElement, HtmlImageElement};
 
+use crate::motion;
+
 /// The room's colours, as CSS values. Dark enough for paper-white text to read.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Palette {
@@ -147,6 +149,8 @@ thread_local! {
     static PALETTES: RefCell<HashMap<String, Palette>> = RefCell::new(HashMap::new());
     static LOGOS: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
     static LIGHT_TOKEN: Cell<u32> = const { Cell::new(0) };
+    /// The colours waiting for the room's off layer to finish fading out.
+    static ROOM_WAITING: RefCell<Option<Palette>> = const { RefCell::new(None) };
 }
 
 /// The image at `url` drawn `width` by `height`, as RGBA pixels. None if it
@@ -178,6 +182,8 @@ async fn palette_of(url: Option<&str>, name: &str) -> Palette {
     palette
 }
 
+/// The root's colours change at once, even with a room swap still waiting: a
+/// page's ground reads them, and colours arriving later would snap under an open page.
 fn apply(palette: &Palette) {
     let Some(root) = gloo_utils::document().document_element() else { return };
     let Ok(root) = root.dyn_into::<HtmlElement>() else { return };
@@ -216,23 +222,73 @@ fn pin_outgoing_layer(root: &HtmlElement) {
 /// Settle after a card takes focus before the room is relit, so that crossing a row
 /// doesn't flicker every colour along it.
 pub const RELIGHT_SETTLE_MS: u32 = 400;
+/// How often a waiting swap looks at the room's fading layer.
+const ROOM_POLL_MS: u32 = 100;
 
-/// Paint the palette on the room layer that is off, then fade it in over the other.
-/// Only opacity animates, so a relight never restyles the page.
-fn swap_room_layer(palette: &Palette) {
-    let Ok(Some(room)) = gloo_utils::document().query_selector(".room") else { return };
+fn room_layers() -> Option<(web_sys::Element, web_sys::Element)> {
+    let room = gloo_utils::document().query_selector(".room").ok()??;
     let layers = room.children();
     if layers.length() != 2 {
-        return;
+        return None;
     }
-    let (Some(a), Some(b)) = (layers.item(0), layers.item(1)) else { return };
-    let (on, off) = if a.class_list().contains("in") { (a, b) } else { (b, a) };
+    let (a, b) = (layers.item(0)?, layers.item(1)?);
+    Some(if a.class_list().contains("in") { (a, b) } else { (b, a) })
+}
+
+/// Fade `palette` in on the layer that is off. Only opacity animates, so a relight
+/// never restyles the page.
+fn paint_room_layer(on: &web_sys::Element, off: &web_sys::Element, palette: &Palette) {
     let Ok(off_html) = off.clone().dyn_into::<HtmlElement>() else { return };
     let style = off_html.style();
     let _ = style.set_property("--a1", &palette.base);
     let _ = style.set_property("--a2", &palette.light);
     let _ = off.class_list().add_1("in");
     let _ = on.class_list().remove_1("in");
+}
+
+/// Waits while the layer that is off is still fading out, painting whichever
+/// palette is latest once it has gone.
+async fn swap_when_room_is_free() {
+    loop {
+        gloo_timers::future::TimeoutFuture::new(ROOM_POLL_MS).await;
+        match room_layers() {
+            Some((_, off)) if motion::is_animating(&off) => continue,
+            Some((on, off)) => {
+                if let Some(palette) = ROOM_WAITING.with(|w| w.borrow_mut().take()) {
+                    paint_room_layer(&on, &off, &palette);
+                }
+                return;
+            }
+            None => {
+                ROOM_WAITING.with(|w| w.borrow_mut().take());
+                return;
+            }
+        }
+    }
+}
+
+/// Fade the room to `palette`. The layer that is off may still be visibly fading
+/// out from the last relight, and painting it now would snap it to the new colours;
+/// then only the latest palette is kept until it has finished.
+fn swap_room_layer(palette: &Palette) {
+    let waiting = ROOM_WAITING.with(|w| {
+        let mut w = w.borrow_mut();
+        let busy = w.is_some();
+        if busy {
+            *w = Some(palette.clone());
+        }
+        busy
+    });
+    if waiting {
+        return;
+    }
+    let Some((on, off)) = room_layers() else { return };
+    if motion::is_animating(&off) {
+        ROOM_WAITING.with(|w| *w.borrow_mut() = Some(palette.clone()));
+        wasm_bindgen_futures::spawn_local(swap_when_room_is_free());
+    } else {
+        paint_room_layer(&on, &off, palette);
+    }
 }
 
 /// Light the room from this art. A newer call wins, however the two finish.

@@ -1,3 +1,4 @@
+use wasm_bindgen::JsCast;
 use home_player_web::art::{ink_bounds, palette_from_name, palette_from_pixels};
 use wasm_bindgen_test::*;
 
@@ -100,6 +101,61 @@ async fn relighting_swaps_the_room_layer_and_sets_colours_at_once() {
     let root: web_sys::HtmlElement = document.document_element().unwrap().dyn_into().unwrap();
     assert_eq!(root.style().get_property_value("--a1").unwrap(), want);
     room.remove();
+}
+
+/// A room whose layers really do cross-fade: the stylesheet isn't loaded here.
+fn fading_room() -> (web_sys::Element, web_sys::Element) {
+    let document = gloo_utils::document();
+    let style = document.create_element("style").unwrap();
+    style.set_text_content(Some(
+        ".room-layer { opacity: 0; transition: opacity 300ms linear; } .room-layer.in { opacity: 1; }",
+    ));
+    document.body().unwrap().append_child(&style).unwrap();
+    let room = document.create_element("div").unwrap();
+    room.set_class_name("room");
+    room.set_inner_html(r#"<div class="room-layer in"></div><div class="room-layer"></div>"#);
+    document.body().unwrap().append_child(&room).unwrap();
+    (room, style)
+}
+
+fn a1(el: &web_sys::Element) -> String {
+    use wasm_bindgen::JsCast;
+    el.clone().dyn_into::<web_sys::HtmlElement>().unwrap().style().get_property_value("--a1").unwrap()
+}
+
+#[wasm_bindgen_test]
+async fn a_layer_still_fading_out_keeps_its_colours_and_only_the_latest_comes_after() {
+    use gloo_timers::future::TimeoutFuture;
+    use home_player_web::art::light_by;
+    let (room, style) = fading_room();
+    let root = gloo_utils::document().document_element().unwrap();
+    TimeoutFuture::new(50).await;
+
+    light_by(None, "Aaa".into());
+    TimeoutFuture::new(60).await;
+    let layers = room.query_selector_all(".room-layer").unwrap();
+    let first = layers.item(0).unwrap().dyn_into::<web_sys::Element>().unwrap();
+    let second = layers.item(1).unwrap().dyn_into::<web_sys::Element>().unwrap();
+    assert!(second.class_list().contains("in"), "the first relight lit the other layer");
+    let before = a1(&first);
+
+    // Two more relights while `first` is still on its way out.
+    light_by(None, "Bbb".into());
+    TimeoutFuture::new(30).await;
+    light_by(None, "Ccc".into());
+    TimeoutFuture::new(30).await;
+    let latest = palette_from_name("Ccc").base;
+    assert_eq!(a1(&first), before, "a layer mid-fade must not change colour");
+    assert!(second.class_list().contains("in"), "and the swap waits");
+    assert_eq!(a1(&root), latest, "the root's colours change at once");
+
+    TimeoutFuture::new(600).await;
+    assert_eq!(a1(&first), latest, "the latest palette goes on once it has faded");
+    assert!(first.class_list().contains("in"));
+    assert!(!second.class_list().contains("in"));
+
+    room.remove();
+    style.remove();
 }
 
 #[wasm_bindgen_test]

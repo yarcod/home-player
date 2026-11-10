@@ -175,6 +175,22 @@ pub fn cancel_all(el: &web_sys::Element) {
     }
 }
 
+/// Whether `el` has an animation or transition still running.
+pub fn is_animating(el: &web_sys::Element) -> bool {
+    let Ok(get) = js_sys::Reflect::get(el, &JsValue::from_str("getAnimations")) else {
+        return false;
+    };
+    let Ok(list) = get.unchecked_into::<js_sys::Function>().call0(el) else {
+        return false;
+    };
+    js_sys::Array::from(&list).iter().any(|anim| {
+        js_sys::Reflect::get(&anim, &JsValue::from_str("playState"))
+            .ok()
+            .and_then(|s| s.as_string())
+            .is_some_and(|s| s == "running")
+    })
+}
+
 /// Cancel the animations on `el` that have finished and are only holding their
 /// last frame, leaving alone any that a newer fade has started since.
 pub fn release_finished(el: &web_sys::Element) {
