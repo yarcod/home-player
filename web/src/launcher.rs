@@ -493,8 +493,11 @@ impl Launcher {
         self.send(Event::Failed(why));
     }
 
-    /// The film played to its end. One on the TV at its own rate goes home to
-    /// put that back; any other stays on its last frame until Back, as ever.
+    /// The film played to its end. Any film with a known frame rate on a shell
+    /// that can change the TV's mode goes home by itself: `matched` is set for
+    /// every known rate, 30 and 60 fps included, and with the shell's matching
+    /// switched off. Only a film of unknown rate, or a shell without the
+    /// capability, stays on its last frame until Back.
     pub fn film_ended(&self) {
         if self.matched.get_value() {
             self.player_closed();
