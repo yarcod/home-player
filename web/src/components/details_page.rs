@@ -9,6 +9,7 @@
 //! and says how that's going under its buttons, so Play can come whenever.
 
 use crate::api;
+use crate::art;
 use crate::components::hero::fact_view;
 use crate::components::overlay::{install_status_text, GPU_PROFILES};
 use crate::components::pc_pill::clock;
@@ -38,6 +39,8 @@ const HOME_FADE_MS: u32 = 300;
 const RETURN_MS: u32 = 380;
 /// The poster's corners, as a card's.
 const RADIUS_REM: f64 = 1.8;
+/// How long the page waits for a relight still working out its colours.
+const LIGHT_PATIENCE_MS: u32 = 400;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PlayFrom {
@@ -283,6 +286,8 @@ pub fn DetailsPage(
     #[prop(optional)]
     game: Option<GameExtras>,
 ) -> impl IntoView {
+    // Before the ground starts to show: it reads the room's colours.
+    art::flush_relight();
     let episode = item.item_type == ItemType::Episode;
     let game_view = game.map(|extras| game_section(&item, &base, extras));
     let picture = picture.or_else(|| default_picture(&item, &base));
@@ -362,6 +367,8 @@ pub fn DetailsPage(
                     if let Some(src) = &backdrop_src {
                         motion::decoded(src).await;
                     }
+                    // The colours the ground reads stay put from here on.
+                    art::lit(LIGHT_PATIENCE_MS).await;
                     if !live() || launching.get() {
                         return;
                     }

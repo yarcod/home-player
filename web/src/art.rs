@@ -149,6 +149,11 @@ thread_local! {
     static PALETTES: RefCell<HashMap<String, Palette>> = RefCell::new(HashMap::new());
     static LOGOS: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
     static LIGHT_TOKEN: Cell<u32> = const { Cell::new(0) };
+    /// The latest relight to have reached the room.
+    static LIGHT_DONE: Cell<u32> = const { Cell::new(0) };
+    /// A relight waiting for focus to settle, and the mark of its timer.
+    static SETTLING: RefCell<Option<(Option<String>, String)>> = const { RefCell::new(None) };
+    static SETTLE_TOKEN: Cell<u32> = const { Cell::new(0) };
     /// The colours waiting for the room's off layer to finish fading out.
     static ROOM_WAITING: RefCell<Option<Palette>> = const { RefCell::new(None) };
 }
@@ -301,8 +306,53 @@ pub fn light_by(url: Option<String>, name: String) {
         let palette = palette_of(url.as_deref(), &name).await;
         if LIGHT_TOKEN.with(|t| t.get()) == token {
             apply(&palette);
+            LIGHT_DONE.with(|d| d.set(token));
         }
     });
+}
+
+/// Light the room from this art once focus has rested for `wait_ms`. Moving on
+/// sooner cancels it.
+pub fn light_when_settled(url: Option<String>, name: String, wait_ms: u32) {
+    let token = SETTLE_TOKEN.with(|t| {
+        t.set(t.get().wrapping_add(1));
+        t.get()
+    });
+    SETTLING.with(|s| *s.borrow_mut() = Some((url, name)));
+    leptos::set_timeout(
+        move || {
+            if SETTLE_TOKEN.with(|t| t.get()) == token {
+                flush_relight();
+            }
+        },
+        std::time::Duration::from_millis(wait_ms as u64),
+    );
+}
+
+/// Light the room now with any relight still waiting for focus to settle, and
+/// cancel its timer: a page opening must not have its ground relit from under it.
+pub fn flush_relight() {
+    SETTLE_TOKEN.with(|t| t.set(t.get().wrapping_add(1)));
+    if let Some((url, name)) = SETTLING.with(|s| s.borrow_mut().take()) {
+        light_by(url, name);
+    }
+}
+
+/// Resolves once the latest relight has reached the room. One that outlasts
+/// `patience_ms` (art that won't load) is dropped, or it would arrive late and
+/// snap whatever is reading the colours by then.
+pub async fn lit(patience_ms: u32) {
+    let started = js_sys::Date::now();
+    while LIGHT_TOKEN.with(|t| t.get()) != LIGHT_DONE.with(|d| d.get()) {
+        if js_sys::Date::now() - started >= patience_ms as f64 {
+            LIGHT_TOKEN.with(|t| {
+                t.set(t.get().wrapping_add(1));
+                LIGHT_DONE.with(|d| d.set(t.get()));
+            });
+            return;
+        }
+        gloo_timers::future::TimeoutFuture::new(16).await;
+    }
 }
 
 async fn trim(url: &str) -> Option<String> {

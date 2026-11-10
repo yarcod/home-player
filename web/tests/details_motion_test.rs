@@ -255,6 +255,58 @@ async fn a_normal_close_gives_home_back_its_own_opacity_and_lets_go() {
     opened.details.set(None);
 }
 
+fn root_a1() -> String {
+    document()
+        .document_element()
+        .unwrap()
+        .dyn_into::<web_sys::HtmlElement>()
+        .unwrap()
+        .style()
+        .get_property_value("--a1")
+        .unwrap()
+}
+
+/// A press within the settle: the room is relit as the page opens, before its
+/// ground shows, not under it a moment later.
+#[wasm_bindgen_test]
+async fn a_page_opening_relights_at_once_and_cancels_the_settle() {
+    use home_player_web::art;
+    let _home = Home::new();
+    let want = art::palette_from_name("Settling").base;
+    art::light_when_settled(None, "Settling".into(), art::RELIGHT_SETTLE_MS);
+    assert_ne!(root_a1(), want, "still settling");
+
+    let _page = mount_page();
+    TimeoutFuture::new(0).await;
+    let ground = query(".details-ground").expect("the page is up");
+    assert_eq!(opacity(&ground), 0.0, "the ground hasn't started");
+    assert_eq!(root_a1(), want, "the room is already relit");
+
+    // Nothing comes along when the old timer would have fired.
+    let root = document().document_element().unwrap().dyn_into::<web_sys::HtmlElement>().unwrap();
+    root.style().set_property("--a1", "rgb(9, 9, 9)").unwrap();
+    TimeoutFuture::new(art::RELIGHT_SETTLE_MS + 100).await;
+    assert_eq!(root_a1(), "rgb(9, 9, 9)", "the settle's timer was cancelled");
+}
+
+/// The room's colours are worked out before the ground fades in, or a relight
+/// for cold art would land under the open page.
+#[wasm_bindgen_test]
+async fn the_ground_waits_for_a_relight_still_in_flight() {
+    use home_player_web::art;
+    js_sys::eval("window.__realImage = window.Image; window.Image = function () { const i = document.createElement('img'); Object.defineProperty(i, 'src', { set() {} }); return i; };").unwrap();
+    let _home = Home::new();
+    art::light_by(Some("http://127.0.0.1:1/cold.jpg".into()), "Cold".into());
+    let _page = mount_page();
+    TimeoutFuture::new(200).await;
+    let ground = query(".details-ground").expect("the page is up");
+    assert_eq!(opacity(&ground), 0.0, "the ground waits for the colours");
+    js_sys::eval("window.Image = window.__realImage; delete window.__realImage").unwrap();
+    // Patience runs out: the relight is given up and the page opens regardless.
+    TimeoutFuture::new(900).await;
+    assert!(opacity(&ground) > 0.99, "the ground arrived, at {}", opacity(&ground));
+}
+
 #[wasm_bindgen_test]
 async fn a_page_unmounted_without_closing_puts_home_back() {
     let opened = open_from_card();

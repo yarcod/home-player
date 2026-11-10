@@ -1411,7 +1411,6 @@ pub fn App() -> impl IntoView {
     // row would otherwise flicker every colour along it.
     {
         let base = base.clone();
-        let light_token = store_value(0u32);
         create_effect(move |_| {
             let f = focus.get();
             let target = if f.on_hero {
@@ -1425,17 +1424,8 @@ pub fn App() -> impl IntoView {
                 .as_ref()
                 .or(item.poster_url.as_ref())
                 .map(|u| resolve_image_url(&base, u));
-            let token = light_token.get_value().wrapping_add(1);
-            light_token.set_value(token);
-            let wait = if f.on_hero { 0 } else { art::RELIGHT_SETTLE_MS as u64 };
-            set_timeout(
-                move || {
-                    if light_token.get_value() == token {
-                        art::light_by(art, item.title);
-                    }
-                },
-                std::time::Duration::from_millis(wait),
-            );
+            let wait = if f.on_hero { 0 } else { art::RELIGHT_SETTLE_MS };
+            art::light_when_settled(art, item.title, wait);
         });
     }
 
