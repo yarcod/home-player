@@ -40,6 +40,7 @@ from home_player.home_assistant import (
 )
 from home_player.icons import MEDIA_TYPES, find_icon
 from home_player.identity import read_caller_identity
+from home_player.game_state import GameStateRelay
 from home_player.installs import InstallRelay
 from home_player.launch import LaunchManager
 from home_player.letters import letter_starts, sort_key
@@ -270,6 +271,7 @@ def create_app(
     art_cache_dir: Path | None = None,
     home_assistant: HomeAssistantClient | None = None,
     cec_tv: CecTv | None = None,
+    game_states: GameStateRelay | None = None,
 ) -> FastAPI:
     _cache = cache or RowCache()
     _config = config or AppConfig()
@@ -321,6 +323,14 @@ def create_app(
         vm_map=gm_cfg.vm_map if gm_cfg else {},
         default_profile=gm_cfg.default_profile if gm_cfg else "Q-8C",
         pairing=_pin_if_unpaired,
+    )
+
+    # What the streamed game is doing on the PC (starting, on screen, ended),
+    # so the TV can hold its transition until the game itself shows.
+    _game_states = game_states or GameStateRelay(
+        lambda: registry.get("gamesync") if registry else None,
+        _ws_manager.broadcast,
+        is_live=lambda: bool(_stream["live"]),
     )
 
     # Shared httpx client for proxy requests (connection pooling)
@@ -403,6 +413,7 @@ def create_app(
         for task in _poll_tasks:
             task.cancel()
         await asyncio.gather(*_poll_tasks, return_exceptions=True)
+        await _game_states.aclose()
         if _art_cache is not None:
             await _art_cache.aclose()
         if registry is not None:
@@ -486,6 +497,7 @@ def create_app(
         page it was started from, which already kept or cancelled it."""
         was_live = bool(_stream["live"])
         _stream["live"] = False
+        _game_states.stop()
         if was_live and _stream["item_id"]:
             await _launch_manager.leave(str(_stream["item_id"]))
 
@@ -765,6 +777,7 @@ def create_app(
         live = bool(_stream["live"]) and _stream["app"] == app
         _stream.update(item_id=item_id, title=title, app=app, vm_host=vm_host, live=live)
         await _launch_manager.start(item_id, vm_host, app, profile)
+        _game_states.follow(item_id)
 
     app.state.start_stream = _start_stream
 
@@ -790,6 +803,12 @@ def create_app(
         )
         return {"status": "started"}
 
+    def _stop_following_unless_live(item_id: str) -> None:
+        """A launch backed out of is no longer followed; a stream that is up
+        is, until it ends, whatever becomes of its game's page."""
+        if not (_stream["live"] and _stream["item_id"] == item_id):
+            _game_states.stop(item_id)
+
     @app.post("/games/{item_id}/launch/confirm-preempt", status_code=204)
     async def launch_confirm(item_id: str) -> None:
         if not await _launch_manager.confirm(item_id):
@@ -797,11 +816,13 @@ def create_app(
 
     @app.post("/games/{item_id}/launch/cancel", status_code=204)
     async def launch_cancel(item_id: str) -> None:
+        _stop_following_unless_live(item_id)
         if not await _launch_manager.cancel(item_id):
             raise HTTPException(status_code=404, detail="no launch session")
 
     @app.post("/games/{item_id}/launch/leave", status_code=204)
     async def launch_leave(item_id: str) -> Response:
+        _stop_following_unless_live(item_id)
         if _launch_manager.status(item_id) is None:
             raise HTTPException(status_code=404, detail="no launch session")
         if await _launch_manager.leave(item_id):

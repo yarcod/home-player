@@ -310,3 +310,71 @@ async def test_quit_game_that_will_not_close_says_so(tmp_path):
         resp = await c.post("/gaming/close")
     assert resp.status_code == 502
     assert resp.json()["detail"]["code"] == "close_failed"
+
+
+class FollowRecorder:
+    """Stands in for the GameStateRelay: records what it's asked to follow."""
+
+    def __init__(self):
+        self.calls: list[tuple] = []
+        self.following = None
+
+    def follow(self, item_id):
+        self.calls.append(("follow", item_id))
+        self.following = item_id
+
+    def stop(self, item_id=None):
+        self.calls.append(("stop", item_id))
+        if item_id is None or item_id == self.following:
+            self.following = None
+
+    async def aclose(self):
+        self.following = None
+
+
+def _app_following(manager, host, follower):
+    return create_app(
+        cache=games_cache(), launch_manager=manager, sunshine_host=host, game_states=follower,
+    )
+
+
+async def test_a_game_launch_follows_the_game_until_its_stream_ends():
+    follower = FollowRecorder()
+    async with _client_for(_app_following(PreparingManager(), FakeHost(), follower)) as c:
+        await c.post("/games/gamesync:7/launch", json={})
+        assert follower.following == "gamesync:7"
+        await c.post("/system/stream-started")
+        await c.post("/system/stream-ended")
+    assert follower.following is None
+
+
+async def test_a_refused_launch_is_not_followed():
+    follower = FollowRecorder()
+    async with _client_for(_app_following(PreparingManager(), FakeHost(busy=True), follower)) as c:
+        assert (await c.post("/games/gamesync:7/launch", json={})).status_code == 409
+    assert follower.calls == []
+
+
+async def test_backing_out_of_a_launch_stops_following_it():
+    for route in ("leave", "cancel"):
+        follower = FollowRecorder()
+        async with _client_for(_app_following(PreparingManager(), FakeHost(), follower)) as c:
+            await c.post("/games/gamesync:7/launch", json={})
+            await c.post(f"/games/gamesync:7/launch/{route}")
+        assert follower.following is None, route
+
+
+async def test_leaving_a_page_does_not_stop_following_a_live_stream():
+    follower = FollowRecorder()
+    async with _client_for(_app_following(PreparingManager(), FakeHost(), follower)) as c:
+        await c.post("/games/gamesync:7/launch", json={})
+        await c.post("/system/stream-started")
+        await c.post("/games/gamesync:7/launch/leave")
+    assert follower.following == "gamesync:7"
+
+
+async def test_preparing_the_pc_follows_nothing(tmp_path):
+    follower = FollowRecorder()
+    async with _client_for(_app_following(PreparingManager(), FakeHost(), follower)) as c:
+        await c.post("/games/gamesync:7/prepare")
+    assert follower.calls == []
