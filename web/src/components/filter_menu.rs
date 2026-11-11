@@ -7,6 +7,7 @@ use crate::scroll;
 use leptos::*;
 use std::cell::Cell;
 use std::collections::BTreeMap;
+use wasm_bindgen::JsCast;
 
 /// The menu's root, for remote navigation.
 pub const MENU_SCOPE: &str = ".filter-menu";
@@ -115,7 +116,32 @@ pub fn press(dir: Direction) {
             }
         }
         Direction::Back => close(),
+        // The menu hangs below the chip, so Left is a move off the chip: shut
+        // the menu and go on to whatever sits to its left, if anything does.
+        Direction::Left => {
+            close();
+            focus_left_of_chip();
+        }
         _ => {}
+    }
+}
+
+/// Focus the control just before the chip on its line, if there is one.
+fn focus_left_of_chip() {
+    let Some(chip) = ON_SCREEN.get().and_then(|m| m.chip.get_untracked()) else { return };
+    let chip: &web_sys::Element = chip.as_ref();
+    let Some(line) = chip.parent_element().and_then(|anchor| anchor.parent_element()) else { return };
+    let Ok(list) = line.query_selector_all("[data-nav]:not([disabled])") else { return };
+    let controls: Vec<web_sys::HtmlElement> = (0..list.length())
+        .filter_map(|i| list.item(i))
+        .filter_map(|node| node.dyn_into::<web_sys::HtmlElement>().ok())
+        .collect();
+    let at = controls.iter().position(|el| {
+        let el: &web_sys::Element = el.as_ref();
+        el == chip
+    });
+    if let Some(before) = at.and_then(|i| i.checked_sub(1)).and_then(|i| controls.get(i)) {
+        let _ = before.focus();
     }
 }
 

@@ -739,6 +739,39 @@ async fn back_shuts_the_menu_and_only_the_menu() {
 }
 
 #[wasm_bindgen_test]
+async fn left_shuts_the_menu_and_stays_on_the_chip_with_nothing_beside_it() {
+    stub_catalogue(3);
+    let container = mount_games("");
+    settle().await;
+    open_menu().await;
+    filter_menu::press(Direction::Left);
+    assert!(!filter_menu::is_open());
+    assert!(find(&container, ".filter-menu").is_none());
+    assert!(focused_is(".filter-chip"), "nothing to its left, so focus stays on the chip");
+    container.remove();
+    unstub_fetch();
+}
+
+#[wasm_bindgen_test]
+async fn left_shuts_the_menu_onto_the_store_button_beside_it() {
+    stub_catalogue(3);
+    let container = mount_games("steam");
+    settle().await;
+    assert!(browse::enter_bar());
+    browse::bar_press(Direction::Up);
+    browse::bar_press(Direction::Right);
+    assert!(focused_is(".filter-chip"));
+    browse::bar_press(Direction::Select);
+    settle().await;
+    assert!(filter_menu::is_open());
+    filter_menu::press(Direction::Left);
+    assert!(!filter_menu::is_open());
+    assert!(focused_is("[data-testid=browse-open-store]"), "Left goes on to what is left of the chip");
+    container.remove();
+    unstub_fetch();
+}
+
+#[wasm_bindgen_test]
 async fn the_menu_works_by_pointer_too() {
     stub_catalogue(3);
     let container = mount_games("");
