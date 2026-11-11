@@ -470,8 +470,11 @@ body:not(.keys) .overlay-panel .hero-btn:hover, body:not(.keys) .overlay-panel .
 // The game's art comes into focus as the launch progresses, so the wait reads as
 // progress with nothing else moving on the screen.
 .launch-overlay { position: fixed; inset: 0; z-index: 30; display: flex; align-items: flex-end; justify-content: flex-start; background: #000; }
+// It also drifts in, slowly enough that the wait is the only thing that moves.
 .launch-art { position: absolute; inset: -60px; width: calc(100% + 120px); height: calc(100% + 120px);
-              object-fit: cover; opacity: .9; transition: filter 2.4s cubic-bezier(.2,.8,.2,1); }
+              object-fit: cover; opacity: .9; transition: filter 2.4s cubic-bezier(.2,.8,.2,1);
+              animation: launch-drift 90s cubic-bezier(.3,.1,.3,1) forwards; }
+@keyframes launch-drift { from { transform: scale(1) translate(0, 0); } to { transform: scale(1.12) translate(-1.5%, -1%); } }
 .launch-art-empty { @include room-fill; }
 .launch-overlay::after { content: ""; position: absolute; inset: 0; pointer-events: none;
                          background: linear-gradient(to top, rgba(0,0,0,.92) 8%, rgba(0,0,0,.25) 45%, transparent 70%); }
@@ -489,12 +492,41 @@ body:not(.keys) .overlay-panel .hero-btn:hover, body:not(.keys) .overlay-panel .
 // launch stage brought it, and the steps beside it.
 .launch-overlay.spotlight { display: block; animation: scrim-in .2s ease-out; }
 .launch-overlay.spotlight::after { content: none; }
-.launch-poster { position: absolute; left: 34rem; top: 24rem; width: 40rem; height: 60rem; object-fit: cover;
+// The poster drifts inside its frame, which stays where the launch stage left it.
+.launch-poster { position: absolute; left: 34rem; top: 24rem; width: 40rem; height: 60rem; overflow: hidden;
                  border-radius: 1.8rem; box-shadow: 0 0 14em #fff9ec26; }
+.launch-poster-img { display: block; width: 100%; height: 100%; object-fit: cover; transform-origin: 50% 40%;
+                     animation: launch-drift-poster 90s cubic-bezier(.3,.1,.3,1) forwards; }
+@keyframes launch-drift-poster { from { transform: scale(1); } to { transform: scale(1.1); } }
 .launch-overlay.spotlight .launch-panel { position: absolute; left: 80rem; top: 26rem; width: 80rem; max-width: none; padding: 0; }
 .launch-overlay.spotlight .launch-title { font-size: 7rem; }
-.launch-line { height: .5rem; width: 46rem; margin-top: 1rem; border-radius: 1rem; overflow: hidden; background: #fff9ec26; }
-.launch-line b { display: block; height: 100%; background: var(--paper); transform-origin: left; transition: transform 1s linear; }
+// The steps from Play to the game: each a picture and a word, joined by a line
+// that fills as they tick off. The one under way breathes; done ones get a tick.
+.launch-track { display: flex; align-items: flex-start; list-style: none; margin: 1.6rem 0 0; padding: 0; }
+.launch-track-step { position: relative; display: flex; flex-direction: column; align-items: center; gap: 1rem;
+                     width: 15rem; color: #fff9ec66; transition: color .6s ease; }
+// The line into a step, from the last step's icon to this one's.
+.launch-track-step + .launch-track-step::before { content: ""; position: absolute; top: 3.35rem; right: calc(50% + 3.5rem);
+  width: 8rem; height: .3rem; border-radius: 1rem; background: #fff9ec26; transition: background .6s ease; }
+.launch-track-step[data-state="done"] + .launch-track-step::before { background: var(--paper); }
+.launch-track-icon { position: relative; display: grid; place-items: center; width: 7rem; height: 7rem; border-radius: 50%;
+                     border: .2rem solid #fff9ec33; background: #0000004d; transition: border-color .6s ease, background .6s ease; }
+.launch-track-icon svg { width: 3.6rem; height: 3.6rem; }
+.launch-track-label { font-size: 2.2rem; font-weight: 600; white-space: nowrap; }
+.launch-track-step[data-state="active"] { color: var(--paper); }
+.launch-track-step[data-state="active"] .launch-track-icon { border-color: var(--paper);
+  animation: step-breathe 2.4s ease-in-out infinite; }
+.launch-track-step[data-state="done"] { color: #fff9ecd9; }
+.launch-track-step[data-state="done"] .launch-track-icon { border-color: var(--paper); background: #fff9ec1f; }
+// The tick: a small paper disc on the icon's shoulder with a check drawn in ink.
+.launch-track-step[data-state="done"] .launch-track-icon::after { content: ""; position: absolute; right: -.4rem; top: -.4rem;
+  width: 2.4rem; height: 2.4rem; border-radius: 50%; background: var(--paper);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23111' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 12.5l4 4 8-9'/%3E%3C/svg%3E");
+  background-size: 70%; background-position: center; background-repeat: no-repeat;
+  animation: tick-in .35s cubic-bezier(.2,1.4,.4,1) both; }
+@keyframes step-breathe { 0%, 100% { box-shadow: 0 0 0 0 #fff9ec00; opacity: 1; }
+                          50% { box-shadow: 0 0 0 1.2rem #fff9ec1a; opacity: .82; } }
+@keyframes tick-in { from { transform: scale(0); } to { transform: scale(1); } }
 .launch-eta { margin: 0; font-size: 2.4rem; color: #fff9ecb0; font-variant-numeric: tabular-nums; }
 .launch-hint { margin: 4rem 0 0; font-size: 2.3rem; color: #fff9ec99; }
 
@@ -613,7 +645,10 @@ body:not(.keys) .overlay-panel .hero-btn:hover, body:not(.keys) .overlay-panel .
   .rows, .hero-copy, .hero-boxart, .overlay-panel, .overlay-scrim { animation: none; }
   .hero-btn, .card, .rail, .edge-turn { transition-duration: .01s; }
   .hero-btn.focused, .hero-btn:focus, .card.focused, .filter-chip:focus { transform: none; }
-  .launch-art, .launch-line b { transition: none; }
+  .launch-art { transition: none; }
+  .launch-art, .launch-poster-img { animation: none; }
+  .launch-track-step[data-state="active"] .launch-track-icon { animation: none; }
+  .launch-track-step[data-state="done"] .launch-track-icon::after { animation: none; }
   .card.poster.celebrating { animation: arrival-collapse 200ms linear forwards; }
 }
 

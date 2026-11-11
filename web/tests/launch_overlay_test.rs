@@ -111,33 +111,81 @@ fn overlay_hidden_when_no_session() {
     assert!(guard.element().query_selector(".launch-overlay").unwrap().is_none());
 }
 
+/// Each step of the track as `(step, state)`, in order.
+fn track(container: &web_sys::HtmlElement) -> Vec<(String, String)> {
+    let steps = container.query_selector_all("[data-testid=\"launch-track\"] [data-step]").unwrap();
+    (0..steps.length())
+        .filter_map(|i| steps.item(i))
+        .filter_map(|n| n.dyn_into::<web_sys::Element>().ok())
+        .map(|e| (e.get_attribute("data-step").unwrap_or_default(), e.get_attribute("data-state").unwrap_or_default()))
+        .collect()
+}
+
+fn states(container: &web_sys::HtmlElement) -> Vec<String> {
+    track(container).into_iter().map(|(_, state)| state).collect()
+}
+
 #[wasm_bindgen_test]
-fn overlay_shows_allocating_step() {
+fn the_track_names_the_four_steps() {
     let guard = mount_overlay(Some(session("allocating")));
-    let step = guard.element().query_selector(".launch-step").unwrap().unwrap();
-    assert!(step.text_content().unwrap().contains("Getting the graphics card ready"));
-    assert!(guard.element().query_selector("[data-testid=\"launch-spinner\"]").unwrap().is_some());
+    let steps: Vec<String> = track(guard.element()).into_iter().map(|(step, _)| step).collect();
+    assert_eq!(steps, vec!["gpu", "pc", "stream", "game"]);
+    let text = guard.element().query_selector("[data-testid=\"launch-track\"]").unwrap().unwrap().text_content().unwrap();
+    for label in ["Graphics card", "Gaming PC", "Stream", "Game"] {
+        assert!(text.contains(label), "{label} in {text}");
+    }
+    // Each step has its picture.
+    assert_eq!(guard.element().query_selector_all("[data-testid=\"launch-track\"] [data-step] svg").unwrap().length(), 4);
 }
 
 #[wasm_bindgen_test]
-fn overlay_shows_reconfigure_step() {
+fn the_track_ticks_off_as_the_launch_goes() {
+    use home_player_web::launch_flow::{step_states, StepState::*};
+    assert_eq!(step_states("allocating"), Some([Active, Pending, Pending, Pending]));
+    assert_eq!(step_states("reconfiguring_gpu"), Some([Active, Pending, Pending, Pending]));
+    assert_eq!(step_states("waking_vm"), Some([Done, Active, Pending, Pending]));
+    assert_eq!(step_states("starting_stream"), Some([Done, Active, Pending, Pending]));
+    assert_eq!(step_states("ready"), Some([Done, Done, Active, Pending]));
+    assert_eq!(step_states("connecting"), Some([Done, Done, Active, Pending]));
+    assert_eq!(step_states("starting_game"), Some([Done, Done, Done, Active]));
+    // Prompts and failures have no track: their words are what matters.
+    for phase in ["pending_confirmation", "app_running", "failed", "anything"] {
+        assert_eq!(step_states(phase), None, "{phase}");
+    }
+}
+
+#[wasm_bindgen_test]
+fn the_overlay_shows_where_the_launch_is_on_the_track() {
+    let m = mount_overlay_with_signal(Some(session("allocating")));
+    assert_eq!(states(m.container()), vec!["active", "pending", "pending", "pending"]);
+    m.session.set(Some(session("waking_vm")));
+    assert_eq!(states(m.container()), vec!["done", "active", "pending", "pending"]);
+    m.session.set(Some(session("starting_game")));
+    assert_eq!(states(m.container()), vec!["done", "done", "done", "active"]);
+}
+
+/// A PC already awake goes straight from the graphics card to the stream.
+#[wasm_bindgen_test]
+fn skipped_steps_are_done_at_once() {
+    let m = mount_overlay_with_signal(Some(session("allocating")));
+    m.session.set(Some(session("connecting")));
+    assert_eq!(states(m.container()), vec!["done", "done", "active", "pending"]);
+}
+
+#[wasm_bindgen_test]
+fn resizing_the_graphics_card_says_it_takes_a_while() {
     let guard = mount_overlay(Some(session("reconfiguring_gpu")));
-    let step = guard.element().query_selector(".launch-step").unwrap().unwrap();
-    assert!(step.text_content().unwrap().contains("Resizing the graphics card"));
+    let text = guard.element().text_content().unwrap();
+    assert!(text.contains("This takes a few minutes"), "{text}");
 }
 
+/// The wake has a known length, so it counts down under the track.
 #[wasm_bindgen_test]
-fn overlay_shows_waking_vm_step() {
+fn waking_counts_down_under_the_track() {
     let guard = mount_overlay(Some(session("waking_vm")));
-    let step = guard.element().query_selector(".launch-step").unwrap().unwrap();
-    assert!(step.text_content().unwrap().contains("Waking the gaming PC"));
-}
-
-#[wasm_bindgen_test]
-fn overlay_shows_starting_stream_step() {
-    let guard = mount_overlay(Some(session("starting_stream")));
-    let step = guard.element().query_selector(".launch-step").unwrap().unwrap();
-    assert!(step.text_content().unwrap().contains("Waiting for the gaming PC"));
+    let eta = guard.element().query_selector("[data-testid=\"launch-eta\"]").unwrap().expect("the countdown");
+    assert!(eta.text_content().unwrap().starts_with("About "), "{:?}", eta.text_content());
+    assert!(eta.text_content().unwrap().ends_with(" s left"));
 }
 
 #[wasm_bindgen_test]
@@ -156,9 +204,9 @@ fn overlay_pending_shows_confirm_and_cancel() {
 }
 
 #[wasm_bindgen_test]
-fn overlay_pending_no_spinner() {
+fn overlay_pending_no_track() {
     let guard = mount_overlay(Some(session("pending_confirmation")));
-    assert!(guard.element().query_selector("[data-testid=\"launch-spinner\"]").unwrap().is_none());
+    assert!(guard.element().query_selector("[data-testid=\"launch-track\"]").unwrap().is_none());
 }
 
 #[wasm_bindgen_test]
@@ -209,7 +257,7 @@ fn cancel_button_fires_on_cancel() {
 #[wasm_bindgen_test]
 fn overlay_reacts_to_signal_updates() {
     let m = mount_overlay_with_signal(Some(session("allocating")));
-    assert!(m.container().query_selector("[data-testid=\"launch-spinner\"]").unwrap().is_some());
+    assert!(m.container().query_selector("[data-testid=\"launch-track\"]").unwrap().is_some());
     m.session.set(None);
     assert!(m.container().query_selector(".launch-overlay").unwrap().is_none());
 }
@@ -219,7 +267,10 @@ fn art_sharpens_as_the_launch_progresses() {
     use home_player_web::launch_flow::blur_for_phase;
     assert!(blur_for_phase("allocating") > blur_for_phase("waking_vm"));
     assert!(blur_for_phase("waking_vm") > blur_for_phase("starting_stream"));
+    assert!(blur_for_phase("starting_stream") > blur_for_phase("ready"));
     assert_eq!(blur_for_phase("connecting"), 0);
+    // Waiting for the game itself, the art is as sharp as it gets.
+    assert_eq!(blur_for_phase("starting_game"), 0);
 }
 
 #[wasm_bindgen_test]
@@ -319,7 +370,7 @@ fn spotlight_shows_poster_and_waking_hint() {
     assert!(overlay.query_selector("[data-testid=\"launch-art\"]").unwrap().is_none());
     let text = overlay.text_content().unwrap();
     assert!(text.contains("Portal"));
-    assert!(text.contains("Waking the gaming PC"));
+    assert_eq!(states(guard.element()), vec!["done", "active", "pending", "pending"]);
     assert!(text.contains("s left"), "waking counts down: {text}");
     let hint = overlay.query_selector("[data-testid=\"launch-hint\"]").unwrap().expect("the hint");
     assert_eq!(hint.text_content().as_deref(), Some("Back to pick another game. The PC keeps waking."));
@@ -331,7 +382,7 @@ fn no_hint_after_waking() {
     let session = create_rw_signal(Some(game_session("connecting")));
     let guard = mount_spotlight(session);
     let text = guard.element().text_content().unwrap();
-    assert!(text.contains("Starting the stream"), "{text}");
+    assert_eq!(states(guard.element()), vec!["done", "done", "active", "pending"]);
     assert!(guard.element().query_selector("[data-testid=\"launch-hint\"]").unwrap().is_none());
     // Only waking has a known length.
     assert!(!text.contains("s left"));
@@ -344,8 +395,7 @@ fn no_hint_after_waking() {
 fn the_spotlight_says_the_game_is_starting_once_the_stream_is_up() {
     let session = create_rw_signal(Some(game_session("starting_game")));
     let guard = mount_spotlight(session);
-    let text = guard.element().text_content().unwrap();
-    assert!(text.contains("Starting the game"), "{text}");
+    assert_eq!(states(guard.element()), vec!["done", "done", "done", "active"]);
 }
 
 #[wasm_bindgen_test]

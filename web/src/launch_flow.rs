@@ -39,9 +39,57 @@ pub fn blur_for_phase(phase: &str) -> u32 {
         "reconfiguring_gpu" => 22,
         "waking_vm" => 14,
         "starting_stream" => 6,
-        "connecting" => 0,
+        "ready" => 3,
+        "connecting" | "starting_game" => 0,
         _ => 18,
     }
+}
+
+/// Where a step of the launch screen's track is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepState {
+    Pending,
+    Active,
+    Done,
+}
+
+impl StepState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StepState::Pending => "pending",
+            StepState::Active => "active",
+            StepState::Done => "done",
+        }
+    }
+}
+
+/// The track's steps, as things you can picture: the graphics card, the
+/// gaming PC, the stream between it and the TV, and the game itself.
+pub const STEPS: [(&str, &str); 4] =
+    [("gpu", "Graphics card"), ("pc", "Gaming PC"), ("stream", "Stream"), ("game", "Game")];
+
+/// Which step a phase is on, if it is one of the track's.
+fn step_for_phase(phase: &str) -> Option<usize> {
+    Some(match phase {
+        "allocating" | "reconfiguring_gpu" => 0,
+        "waking_vm" | "starting_stream" => 1,
+        // The PC is up and the stream is next.
+        "ready" | "connecting" => 2,
+        "starting_game" => 3,
+        _ => return None,
+    })
+}
+
+/// Each step's state for `phase`: those before it done, its own active. A
+/// phase skipped (the PC already awake) is simply done. None for prompts and
+/// failures, which have no track.
+pub fn step_states(phase: &str) -> Option<[StepState; 4]> {
+    let at = step_for_phase(phase)?;
+    Some(std::array::from_fn(|i| match i.cmp(&at) {
+        std::cmp::Ordering::Less => StepState::Done,
+        std::cmp::Ordering::Equal => StepState::Active,
+        std::cmp::Ordering::Greater => StepState::Pending,
+    }))
 }
 
 /// Whether a launch is past the backend and waiting on Moonlight.

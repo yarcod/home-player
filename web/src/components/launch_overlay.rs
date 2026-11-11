@@ -1,47 +1,136 @@
 use crate::components::pc_pill::{clock, now_s};
-use crate::launch_flow::{blur_for_phase, launch_target, waking_left, waking_since, WAKING_S};
+use crate::launch_flow::{blur_for_phase, launch_target, step_states, waking_left, waking_since, STEPS};
 use crate::model::LaunchSession;
 use leptos::*;
 
-/// What's happening, in terms of the machine you can picture rather than the
-/// parts of it. Empty for phases with their own branch, or unknown phases.
-fn step_label(phase: &str) -> &'static str {
-    match phase {
-        "allocating" => "Getting the graphics card ready",
-        "reconfiguring_gpu" => "Resizing the graphics card’s share. This takes a few minutes.",
-        "waking_vm" => "Waking the gaming PC. This takes about a minute and a half.",
-        "starting_stream" => "Waiting for the gaming PC",
-        "connecting" => "Connecting",
-        "starting_game" => "Starting the game",
-        _ => "",
+/// A step's picture, drawn in the label's colour.
+fn step_icon(step: &str) -> View {
+    let path = match step {
+        // A graphics card: its board and fan.
+        "gpu" => "M3 7h18v10H3zM6 17v2M10 17v2M9 12m-2.5 0a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0M15 10h3M15 14h3",
+        // The gaming PC: a screen on its stand.
+        "pc" => "M3 4h18v12H3zM8 20h8M12 16v4",
+        // The stream: waves reaching the TV.
+        "stream" => "M4.5 10.5a10.5 10.5 0 0 1 15 0M7.8 13.8a6 6 0 0 1 8.4 0M12 17.5v.01",
+        // The game: a gamepad.
+        _ => "M7 8h10a4 4 0 0 1 3.9 4.8l-.9 4a2.4 2.4 0 0 1-4.2 1L14 16h-4l-1.8 1.8a2.4 2.4 0 0 1-4.2-1l-.9-4A4 4 0 0 1 7 8zM8 11v3M6.5 12.5h3M15.5 12h.01M17.5 13.5h.01",
+    };
+    view! {
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d=path />
+        </svg>
     }
+    .into_view()
 }
 
-/// The same steps beside the spotlight, where waking counts down on its own line
-/// and the last step is named for what you're waiting for.
-fn spot_label(phase: &str) -> &'static str {
-    match phase {
-        "waking_vm" => "Waking the gaming PC",
-        "starting_stream" | "connecting" => "Starting the stream",
-        p => step_label(p),
+/// The steps from pressing Play to the game, ticking off as they pass. The
+/// one under way breathes; one skipped (the PC already awake) is done at once.
+fn track_view(phase: Memo<String>) -> View {
+    let state = move |i: usize| step_states(&phase.get()).map(|s| s[i].as_str()).unwrap_or("pending");
+    view! {
+        <ol class="launch-track" data-testid="launch-track">
+            {STEPS.iter().enumerate().map(|(i, (step, label))| view! {
+                <li class="launch-track-step" data-step=*step data-state=move || state(i)>
+                    <span class="launch-track-icon">{step_icon(step)}</span>
+                    <span class="launch-track-label">{*label}</span>
+                </li>
+            }).collect_view()}
+        </ol>
     }
+    .into_view()
 }
 
-/// Waking's countdown beside the spotlight: a bar filling up, the seconds left,
-/// and the way out that keeps the PC waking.
-fn waking_view() -> View {
+/// Waking's countdown under the track, and beside the spotlight the way out
+/// that keeps the PC waking.
+fn waking_view(spotlight: bool) -> View {
     let now = clock();
     let left = move || {
         now.track();
         waking_left(now_s(), waking_since())
     };
-    let done = move || 1.0 - left() as f64 / WAKING_S;
     view! {
-        <div class="launch-line"><b style=move || format!("transform:scaleX({:.3})", done())></b></div>
-        <p class="launch-eta">{move || format!("About {} s left", left())}</p>
-        <p class="launch-hint" data-testid="launch-hint">"Back to pick another game. The PC keeps waking."</p>
+        <p class="launch-eta" data-testid="launch-eta">{move || format!("About {} s left", left())}</p>
+        {spotlight.then(|| view! {
+            <p class="launch-hint" data-testid="launch-hint">"Back to pick another game. The PC keeps waking."</p>
+        })}
     }
     .into_view()
+}
+
+/// What's said under the track, for the steps that take long enough to say so.
+fn track_note(phase: &str, spotlight: bool) -> View {
+    match phase {
+        "waking_vm" => waking_view(spotlight),
+        "reconfiguring_gpu" => view! {
+            <p class="launch-eta">"Resizing the graphics card’s share. This takes a few minutes."</p>
+        }
+        .into_view(),
+        _ => ().into_view(),
+    }
+}
+
+/// The prompts and failures, in place of the track. Nothing for a phase on it.
+fn prompt_view(
+    s: LaunchSession,
+    on_confirm: Callback<()>,
+    on_cancel: Callback<()>,
+    on_replace: Option<Callback<()>>,
+    on_resume: Option<Callback<()>>,
+) -> View {
+    let reason = s.reason.clone().unwrap_or_default();
+    match s.phase.as_str() {
+        "pending_confirmation" => view! {
+            <p class="launch-step">{reason.clone()}</p>
+            {(!s.blocked_by.is_empty()).then(|| view! {
+                <p class="launch-blocked" data-testid="launch-blocked">
+                    {format!("In use by {}", s.blocked_by.join(" and "))}
+                </p>
+            })}
+            <div class="launch-actions">
+                <button class="launch-confirm" data-testid="launch-confirm" data-nav="confirm"
+                    on:click=move |_| on_confirm.call(())>"Suspend it"</button>
+                <button class="launch-cancel" data-testid="launch-cancel" data-nav="cancel"
+                    on:click=move |_| on_cancel.call(())>"Cancel"</button>
+            </div>
+        }.into_view(),
+        "app_running" => {
+            let running = if reason.is_empty() {
+                "Something".to_string()
+            } else {
+                reason.clone()
+            };
+            let resume_label = format!("Go back to {running}");
+            let quit_label = if reason.is_empty() {
+                "Quit it and play".to_string()
+            } else {
+                format!("Quit {reason} and play")
+            };
+            view! {
+                <p class="launch-step">{format!("{running} is still running.")}</p>
+                <div class="launch-actions">
+                    {on_resume.map(|resume| view! {
+                        <button class="launch-confirm" data-testid="launch-resume" data-nav="resume"
+                            on:click=move |_| resume.call(())>{resume_label.clone()}</button>
+                    })}
+                    <button class="launch-cancel" data-testid="launch-replace" data-nav="replace"
+                        on:click=move |_| {
+                            if let Some(replace) = on_replace { replace.call(()) }
+                        }>{quit_label}</button>
+                    <button class="launch-cancel" data-testid="launch-cancel" data-nav="cancel"
+                        on:click=move |_| on_cancel.call(())>"Cancel"</button>
+                </div>
+            }.into_view()
+        }
+        "failed" => view! {
+            <p class="launch-step">{format!("Launch failed: {reason}")}</p>
+            <div class="launch-actions">
+                <button class="launch-cancel" data-testid="launch-cancel" data-nav="cancel"
+                    on:click=move |_| on_cancel.call(())>"Close"</button>
+            </div>
+        }.into_view(),
+        _ => ().into_view(),
+    }
 }
 
 /// Full-screen launch screen, driven entirely by `session`.
@@ -70,27 +159,32 @@ pub fn LaunchOverlay(
     #[prop(optional)]
     poster: Option<String>,
 ) -> impl IntoView {
+    // Built once per launch, not per message, so the art can sharpen and drift
+    // and the track tick off, rather than each step starting afresh.
+    let item = create_memo(move |_| session.with(|s| s.as_ref().map(|s| s.item_id.clone())));
+    let phase = create_memo(move |_| session.with(|s| s.as_ref().map(|s| s.phase.clone()).unwrap_or_default()));
+    let on_track = create_memo(move |_| step_states(&phase.get()).is_some());
     move || {
-        session.get().map(|s| {
-            let phase = s.phase.clone();
-            let reason = s.reason.clone().unwrap_or_default();
+        item.get().map(|_| {
             let target = launch_target();
             let title = target.as_ref().map(|t| t.title.clone()).unwrap_or_default();
             let backdrop = target.as_ref().and_then(|t| t.backdrop.clone());
             let logo = target.as_ref().and_then(|t| t.logo.clone());
-            let blur = blur_for_phase(&phase);
             let spotlight = poster.is_some();
             view! {
                 <div class="launch-overlay" class:spotlight=spotlight data-testid="launch-overlay">
                     {match (&poster, backdrop) {
                         // A game with no picture waits with none.
                         (Some(src), _) if src.is_empty() => ().into_view(),
+                        // Framed, so it can drift inside the place the launch stage brought it to.
                         (Some(src), _) => view! {
-                            <img class="launch-poster" data-testid="launch-poster" src=src.clone() alt="" />
+                            <div class="launch-poster">
+                                <img class="launch-poster-img" data-testid="launch-poster" src=src.clone() alt="" />
+                            </div>
                         }.into_view(),
                         (None, Some(src)) => view! {
                             <img class="launch-art" data-testid="launch-art" src=src
-                                 style=format!("filter: blur({blur}px)") />
+                                 style=move || format!("filter: blur({}px)", blur_for_phase(&phase.get())) />
                         }.into_view(),
                         (None, None) => view! { <div class="launch-art launch-art-empty" /> }.into_view(),
                     }}
@@ -99,64 +193,9 @@ pub fn LaunchOverlay(
                             Some(src) => view! { <img class="launch-logo" src=src alt=title.clone() /> }.into_view(),
                             None => view! { <h1 class="launch-title" data-testid="launch-title">{title.clone()}</h1> }.into_view(),
                         }}
-                        {match phase.as_str() {
-                            "pending_confirmation" => view! {
-                                <p class="launch-step">{reason.clone()}</p>
-                                {(!s.blocked_by.is_empty()).then(|| view! {
-                                    <p class="launch-blocked" data-testid="launch-blocked">
-                                        {format!("In use by {}", s.blocked_by.join(" and "))}
-                                    </p>
-                                })}
-                                <div class="launch-actions">
-                                    <button class="launch-confirm" data-testid="launch-confirm" data-nav="confirm"
-                                        on:click=move |_| on_confirm.call(())>"Suspend it"</button>
-                                    <button class="launch-cancel" data-testid="launch-cancel" data-nav="cancel"
-                                        on:click=move |_| on_cancel.call(())>"Cancel"</button>
-                                </div>
-                            }.into_view(),
-                            "app_running" => {
-                                let running = if reason.is_empty() {
-                                    "Something".to_string()
-                                } else {
-                                    reason.clone()
-                                };
-                                let resume_label = format!("Go back to {running}");
-                                let quit_label = if reason.is_empty() {
-                                    "Quit it and play".to_string()
-                                } else {
-                                    format!("Quit {reason} and play")
-                                };
-                                view! {
-                                    <p class="launch-step">{format!("{running} is still running.")}</p>
-                                    <div class="launch-actions">
-                                        {on_resume.map(|resume| view! {
-                                            <button class="launch-confirm" data-testid="launch-resume" data-nav="resume"
-                                                on:click=move |_| resume.call(())>{resume_label.clone()}</button>
-                                        })}
-                                        <button class="launch-cancel" data-testid="launch-replace" data-nav="replace"
-                                            on:click=move |_| {
-                                                if let Some(replace) = on_replace { replace.call(()) }
-                                            }>{quit_label}</button>
-                                        <button class="launch-cancel" data-testid="launch-cancel" data-nav="cancel"
-                                            on:click=move |_| on_cancel.call(())>"Cancel"</button>
-                                    </div>
-                                }.into_view()
-                            }
-                            "failed" => view! {
-                                <p class="launch-step">{format!("Launch failed: {reason}")}</p>
-                                <div class="launch-actions">
-                                    <button class="launch-cancel" data-testid="launch-cancel" data-nav="cancel"
-                                        on:click=move |_| on_cancel.call(())>"Close"</button>
-                                </div>
-                            }.into_view(),
-                            p if spotlight => view! {
-                                <p class="launch-step" data-testid="launch-spinner">{spot_label(p)}</p>
-                                {(p == "waking_vm").then(waking_view)}
-                            }.into_view(),
-                            p => view! {
-                                <p class="launch-step" data-testid="launch-spinner">{step_label(p)}</p>
-                            }.into_view(),
-                        }}
+                        {move || session.get().map(|s| prompt_view(s, on_confirm, on_cancel, on_replace, on_resume))}
+                        {move || on_track.get().then(|| track_view(phase))}
+                        {move || track_note(&phase.get(), spotlight)}
                     </div>
                 </div>
             }
