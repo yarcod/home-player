@@ -31,7 +31,7 @@ use crate::components::browse;
 use crate::components::browse::BrowseScreen;
 use crate::components::filter_menu;
 use crate::components::context_menu::{
-    has_resume_point, opens_menu, watched_target, ContextMenu, CONTEXT_SCOPE,
+    has_resume_point, offers_prepare, opens_menu, watched_target, ContextMenu, CONTEXT_SCOPE,
 };
 use crate::components::details_page::{self, DetailsPage, GameExtras, Opening, Picture, PlayFrom, Prompt, DETAILS_SCOPE};
 use crate::components::home_assistant::{HomeAssistantScreen, HA_COLUMNS, HA_SCOPE};
@@ -594,6 +594,33 @@ fn leave_game_page(
             });
         }
     }
+}
+
+/// "Prepare the gaming PC" on a game's card: claim the GPU with that game's
+/// share and wake the PC, without playing anything. It is followed as a claim
+/// kept after Back: quietly, with nothing taking focus, the pill saying how the
+/// PC is getting on until the backend lets the claim go, and Play on any game
+/// then claiming again on the warm PC.
+fn prepare_pc(base: &str, item: &Item, launch: RwSignal<Option<LaunchSession>>, ui: LaunchUi, active_launch: ActiveLaunch) {
+    let base = base.to_string();
+    let item_id = item.id.clone();
+    set_launch_target(target_for(&base, item));
+    *active_launch.borrow_mut() = Some(item_id.clone());
+    batch(|| {
+        ui.quiet.set(true);
+        ui.play_pressed.set(false);
+        launch.set(Some(launch_message(&item_id, "allocating", None)));
+    });
+    let claimed = item_id.clone();
+    launch_flow::track_claim(&claimed, async move {
+        let Err(error) = api::prepare_game(&base, &item_id).await else { return };
+        leptos::logging::error!("prepare failed: {error:?}");
+        // Nothing to show it on: the pill only follows a claim being kept.
+        if active_launch.borrow().as_deref() == Some(item_id.as_str()) {
+            *active_launch.borrow_mut() = None;
+            launch.set(None);
+        }
+    });
 }
 
 /// A store's own client, launched like a game.
@@ -2160,6 +2187,9 @@ pub fn App() -> impl IntoView {
                     let base_for_resume = base.clone();
                     let base_for_cancel = base.clone();
                     let active_launch_for_cancel = active_launch.clone();
+                    let base_for_prepare = base.clone();
+                    let active_launch_for_prepare = active_launch.clone();
+                    let for_prepare = item.clone();
                     let pill_up = launch
                         .get_untracked()
                         .filter(|_| ui.quiet.get_untracked() && details.with_untracked(|d| d.is_none()))
@@ -2213,6 +2243,10 @@ pub fn App() -> impl IntoView {
                                         leptos::logging::error!("reset_resume failed: {e}");
                                     }
                                 });
+                            }))
+                            on_prepare=offers_prepare(&for_prepare, pill_up).then(|| Callback::new(move |_| {
+                                context_item.set(None);
+                                prepare_pc(&base_for_prepare, &for_prepare, launch, ui, active_launch_for_prepare.clone());
                             }))
                             on_cancel_waking=pill_up.then(|| Callback::new(move |_| {
                                 context_item.set(None);

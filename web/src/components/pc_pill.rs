@@ -24,7 +24,8 @@ pub fn clock() -> Signal<f64> {
     })
 }
 
-/// The pill's words: "Gaming PC waking · 41 s", "Gaming PC ready". None when no
+/// The pill's words: "Gaming PC waking · 41 s", "Gaming PC ready", or what
+/// holds the GPU up for a prepare. None when no
 /// claim is being kept, or the backend has let it go.
 pub fn pill_text(session: Option<&LaunchSession>, now_s: f64, waking_since_s: Option<f64>) -> Option<String> {
     let session = session?;
@@ -34,7 +35,14 @@ pub fn pill_text(session: Option<&LaunchSession>, now_s: f64, waking_since_s: Op
     }
     match session.phase.as_str() {
         "waking_vm" => Some(format!("Gaming PC waking · {} s", waking_left(now_s, waking_since_s))),
+        "allocating" | "starting_stream" => Some("Gaming PC waking".to_string()),
+        "reconfiguring_gpu" => Some("Gaming PC resizing its graphics share".to_string()),
         "ready" => Some("Gaming PC ready".to_string()),
+        // Only a prepare gets here (Back on a page cancels a prompt): something
+        // that outranks a game holds the GPU. Say so, naming it, rather than
+        // wait without a word; the claim takes the GPU if it frees in time.
+        "pending_confirmation" if session.blocked_by.is_empty() => Some("Gaming PC waiting · GPU busy".to_string()),
+        "pending_confirmation" => Some(format!("Gaming PC waiting · GPU busy with {}", session.blocked_by.join(", "))),
         _ => None,
     }
 }

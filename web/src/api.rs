@@ -277,6 +277,12 @@ pub async fn close_game_app(base: &str) -> Result<(), String> {
     send_ok(&url, Request::post(&url)).await
 }
 
+/// Claim the GPU and wake the gaming PC for a game without streaming it.
+pub async fn prepare_game(base: &str, item_id: &str) -> Result<(), LaunchError> {
+    let url = format!("{}/games/{}/prepare", base.trim_end_matches('/'), item_id);
+    post_launch(&url, json!({})).await
+}
+
 /// Tell the backend this box's Moonlight is streaming, so the TV counts as in
 /// use. Not on launch: a game's page starts one only to wake the PC.
 pub async fn report_stream_started(base: &str) -> Result<(), String> {

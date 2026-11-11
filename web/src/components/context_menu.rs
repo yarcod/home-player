@@ -2,7 +2,7 @@
 //! it, as a right click would give on a desktop.
 
 use crate::dom_nav;
-use crate::model::{Item, ItemType};
+use crate::model::{ActionType, Item, ItemType};
 use crate::nav::Direction;
 use leptos::*;
 
@@ -58,6 +58,13 @@ pub fn has_resume_point(item: &Item, in_continue_row: bool) -> bool {
     item.id.starts_with("jellyfin:") && (in_continue_row || item.progress.unwrap_or(0.0) > 0.0)
 }
 
+/// Whether the menu offers to get the gaming PC ready for this card: a game
+/// that streams, while nothing is keeping the PC already (`keeping`; the menu
+/// then offers to cancel that instead).
+pub fn offers_prepare(item: &Item, keeping: bool) -> bool {
+    !keeping && item.item_type == ItemType::Game && item.action.action_type == ActionType::Moonlight
+}
+
 #[component]
 pub fn ContextMenu(
     item: Item,
@@ -67,6 +74,8 @@ pub fn ContextMenu(
     /// Sets the item watched (true) or unwatched (false). Offered when given.
     #[prop(default = None)] on_watched: Option<Callback<bool>>,
     #[prop(default = None)] on_remove_resume: Option<Callback<()>>,
+    /// Claims the GPU and wakes the gaming PC for this game, without playing it.
+    #[prop(default = None)] on_prepare: Option<Callback<()>>,
     /// Only while the gaming PC is being kept awake for a game.
     #[prop(default = None)] on_cancel_waking: Option<Callback<()>>,
 ) -> impl IntoView {
@@ -93,6 +102,10 @@ pub fn ContextMenu(
                 {on_remove_resume.map(|cb| view! {
                     <button class="hero-btn context-option" data-nav="resume" data-testid="context-remove-resume"
                             on:click=move |_| cb.call(())>"Remove from Continue Watching"</button>
+                })}
+                {on_prepare.map(|cb| view! {
+                    <button class="hero-btn context-option" data-nav="prepare" data-testid="context-prepare"
+                            on:click=move |_| cb.call(())>"Prepare the gaming PC"</button>
                 })}
                 {on_cancel_waking.map(|cb| view! {
                     <button class="hero-btn context-option" data-nav="cancel-waking" data-testid="context-cancel-waking"

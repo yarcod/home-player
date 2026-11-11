@@ -2,7 +2,8 @@
 
 use home_player_web::api::HaEntity;
 use home_player_web::components::context_menu::{
-    has_resume_point, offers_info, opens_menu, primary_label, watched_label, watched_target, ContextMenu,
+    has_resume_point, offers_info, offers_prepare, opens_menu, primary_label, watched_label, watched_target,
+    ContextMenu,
 };
 use leptos::*;
 use wasm_bindgen::JsCast;
@@ -101,6 +102,10 @@ fn resume_entry_needs_a_resume_point() {
 }
 
 fn menu_labels(on_watched: bool, on_resume: bool, on_cancel: bool) -> Vec<String> {
+    menu_labels_with(on_watched, on_resume, false, on_cancel)
+}
+
+fn menu_labels_with(on_watched: bool, on_resume: bool, on_prepare: bool, on_cancel: bool) -> Vec<String> {
     let doc = web_sys::window().unwrap().document().unwrap();
     let container = doc.create_element("div").unwrap().dyn_into::<web_sys::HtmlElement>().unwrap();
     doc.body().unwrap().append_child(&container).unwrap();
@@ -110,6 +115,7 @@ fn menu_labels(on_watched: bool, on_resume: bool, on_cancel: bool) -> Vec<String
                 on_primary=Callback::new(|_| {}) on_info=Callback::new(|_| {}) on_close=Callback::new(|_| {})
                 on_watched=on_watched.then(|| Callback::new(|_: bool| {}))
                 on_remove_resume=on_resume.then(|| Callback::new(|_| {}))
+                on_prepare=on_prepare.then(|| Callback::new(|_| {}))
                 on_cancel_waking=on_cancel.then(|| Callback::new(|_| {})) />
         }
         .into_view()
@@ -138,6 +144,29 @@ fn menu_shows_watched_entries() {
         ]
     );
     assert_eq!(menu_labels(false, false, false), vec!["Play", "More info", "Close"]);
+}
+
+#[wasm_bindgen_test]
+fn menu_offers_to_prepare_the_gaming_pc() {
+    assert_eq!(
+        menu_labels_with(false, false, true, false),
+        vec!["Play", "More info", "Prepare the gaming PC", "Close"]
+    );
+}
+
+/// Only a game that streams has a PC to prepare, and only while nothing is
+/// keeping it already (then the menu offers to cancel that instead).
+#[wasm_bindgen_test]
+fn prepare_is_for_streamed_games_with_no_pc_kept() {
+    let game = Item {
+        action: Action { action_type: ActionType::Moonlight, value: "gaming\tElden Ring".into() },
+        ..item(ItemType::Game)
+    };
+    assert!(offers_prepare(&game, false));
+    assert!(!offers_prepare(&game, true));
+    assert!(!offers_prepare(&item(ItemType::Game), false));
+    let app = Item { action: game.action.clone(), ..item(ItemType::App) };
+    assert!(!offers_prepare(&app, false));
 }
 
 // --- Home Assistant ---------------------------------------------------------------

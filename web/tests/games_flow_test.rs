@@ -249,3 +249,44 @@ fn a_stream_ending_keeps_its_game_like_back_does() {
     assert_eq!(kept_after_stream(true, None, Some("gamesync:8"), last), None);
     assert_eq!(kept_after_stream(true, None, None, None), None);
 }
+
+/// "Prepare the gaming PC" held up by something that outranks a game on the
+/// GPU: the pill says so, naming it, rather than waiting without a word.
+#[wasm_bindgen_test]
+fn a_prepare_held_up_says_what_holds_the_gpu() {
+    use home_player_web::components::pc_pill::{pill_shown, pill_text};
+    let now = js_sys::Date::now() / 1000.0;
+    let mut blocked = waking(Some(now + 600.0));
+    blocked.phase = "pending_confirmation".into();
+    blocked.blocked_by = vec!["ai-vm".into()];
+    assert_eq!(pill_text(Some(&blocked), now, None).as_deref(), Some("Gaming PC waiting · GPU busy with ai-vm"));
+    assert!(pill_shown(Some(&blocked), now, None));
+    blocked.blocked_by = vec![];
+    assert_eq!(pill_text(Some(&blocked), now, None).as_deref(), Some("Gaming PC waiting · GPU busy"));
+}
+
+#[wasm_bindgen_test]
+async fn prepare_asks_the_backend_for_that_game() {
+    stub_fetch();
+    home_player_web::api::prepare_game("http://backend", "gamesync:7").await.unwrap();
+    assert_eq!(fetched(), vec!["POST http://backend/games/gamesync:7/prepare"]);
+    unstub_fetch();
+}
+
+/// A kept claim says how the PC is getting on at every step, so a prepare
+/// that has to resize the GPU's share isn't silent (or uncancellable) for the
+/// minutes that takes.
+#[wasm_bindgen_test]
+fn the_pill_follows_every_step_of_a_kept_claim() {
+    use home_player_web::components::pc_pill::pill_text;
+    let now = js_sys::Date::now() / 1000.0;
+    let at = |phase: &str| {
+        let mut s = waking(Some(now + 600.0));
+        s.phase = phase.into();
+        pill_text(Some(&s), now, None)
+    };
+    assert_eq!(at("allocating").as_deref(), Some("Gaming PC waking"));
+    assert_eq!(at("starting_stream").as_deref(), Some("Gaming PC waking"));
+    assert_eq!(at("reconfiguring_gpu").as_deref(), Some("Gaming PC resizing its graphics share"));
+    assert_eq!(at("failed"), None);
+}
