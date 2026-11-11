@@ -339,6 +339,15 @@ fn no_hint_after_waking() {
     assert!(guard.element().query_selector("[data-testid=\"launch-hint\"]").unwrap().is_none());
 }
 
+/// The stream is up and held behind home until the game itself shows.
+#[wasm_bindgen_test]
+fn the_spotlight_says_the_game_is_starting_once_the_stream_is_up() {
+    let session = create_rw_signal(Some(game_session("starting_game")));
+    let guard = mount_spotlight(session);
+    let text = guard.element().text_content().unwrap();
+    assert!(text.contains("Starting the game"), "{text}");
+}
+
 #[wasm_bindgen_test]
 fn spotlight_keeps_the_prompts() {
     let session = create_rw_signal(Some(game_session("pending_confirmation")));

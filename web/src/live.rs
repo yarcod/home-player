@@ -1,5 +1,6 @@
 use crate::api::fetch_rows;
 use crate::config::Capability;
+use crate::game_state::{parse_game_state, GameState};
 use crate::model::{InstallJobMsg, LaunchSession, ReceiverVolume, Row, RowsUpdated};
 use futures::StreamExt;
 use gloo_net::websocket::{futures::WebSocket, Message};
@@ -83,16 +84,19 @@ where
 /// messages are handed to `on_launch` instead of triggering a refetch. If it closes or
 /// can't open, keep trying and catch up on rows meanwhile: launch and install progress
 /// only ever arrive here, so a client that settled for polling would stop seeing them.
-pub fn spawn_live_updates<F, L, I>(
+/// What the gaming PC says of a streamed game goes to `on_game_state`.
+pub fn spawn_live_updates<F, L, I, G>(
     base: String,
     caps: Vec<Capability>,
     on_rows: F,
     on_launch: L,
     on_install: I,
+    on_game_state: G,
 ) where
     F: Fn(Vec<Row>) + Clone + 'static,
     L: Fn(LaunchSession) + 'static,
     I: Fn(InstallJobMsg) + 'static,
+    G: Fn(GameState) + 'static,
 {
     spawn_local(async move {
         loop {
@@ -109,6 +113,10 @@ pub fn spawn_live_updates<F, L, I>(
                         // restore the Install button with no explanation.
                         if let Some(job) = parse_install_job(&text) {
                             on_install(job);
+                            continue;
+                        }
+                        if let Some(state) = parse_game_state(&text) {
+                            on_game_state(state);
                             continue;
                         }
                         if is_refetch_signal(&text) {

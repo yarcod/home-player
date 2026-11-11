@@ -304,6 +304,8 @@ fn hero_art_on_screen() -> Option<(Rect, Option<String>, web_sys::HtmlElement)> 
 /// A stream that hasn't started by now isn't going to. Generous, as Moonlight has
 /// to reach a VM that may have only just woken.
 const STREAM_START_TIMEOUT_MS: u32 = 120_000;
+/// The stream is up and held, waiting for the game itself to show.
+const STARTING_GAME: &str = "starting_game";
 /// How often the home screen re-reads the update status.
 const UPDATE_NOTICE_REFRESH_MS: u64 = 60 * 60 * 1000;
 
@@ -560,6 +562,7 @@ fn play_game_spotlight(
         return true;
     }
     launcher.play_game(source, game_abandon(base, item, launch, ui, active_launch.clone()));
+    launcher.follow_game(&item.id);
     play_game_page(base, item, launch, ui, details, active_launch, launcher);
     true
 }
@@ -1132,13 +1135,18 @@ pub fn App() -> impl IntoView {
                 report_stream(&base_for_stream_end, true);
                 // A game waiting in the spotlight goes in, if this is its stream.
                 // First, so the spotlight's words can fade from what they said.
-                launcher.stream_started();
-                if is_connecting(waiting.as_ref()) {
-                    launch.set(None);
+                // Or it waits on for the game itself to show, saying so.
+                let held = launcher.stream_started();
+                if let Some(session) = waiting.filter(|s| s.phase == "connecting") {
+                    launch.set(held.then(|| launch_message(&session.item_id, STARTING_GAME, None)));
                 }
             }
             StreamEvent::Ended { clean, started } => {
                 report_stream(&base_for_stream_end, false);
+                // Its stream was up: whatever becomes of the launch, it didn't fail.
+                if waiting.as_ref().is_some_and(|s| s.phase == STARTING_GAME) {
+                    launch.set(None);
+                }
                 if let Some(session) = waiting.filter(|s| s.phase == "connecting") {
                     if started && clean {
                         launch.set(None);
@@ -1170,6 +1178,15 @@ pub fn App() -> impl IntoView {
                     *active_for_stream_end.borrow_mut() = Some(item_id);
                 }
             }
+        }
+    });
+    // A stream held for its game is no longer waited on once it goes in, or
+    // the launch is let go.
+    create_effect(move |_| {
+        if !matches!(launcher.phase.get(), Phase::Lifting | Phase::Holding)
+            && launch.with_untracked(|s| s.as_ref().is_some_and(|s| s.phase == STARTING_GAME))
+        {
+            launch.set(None);
         }
     });
     // A game in the spotlight that can't go in says why there, however its
@@ -1254,6 +1271,9 @@ pub fn App() -> impl IntoView {
             installs.update(|m| {
                 m.insert(msg.item_id.clone(), msg.job.clone());
             });
+        }, move |state: game_state::GameState| {
+            game_state::remember(&state);
+            launcher.game_state(&state.item_id, &state.phase);
         });
     }
 

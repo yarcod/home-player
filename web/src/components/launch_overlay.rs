@@ -12,6 +12,7 @@ fn step_label(phase: &str) -> &'static str {
         "waking_vm" => "Waking the gaming PC. This takes about a minute and a half.",
         "starting_stream" => "Waiting for the gaming PC",
         "connecting" => "Connecting",
+        "starting_game" => "Starting the game",
         _ => "",
     }
 }
