@@ -391,3 +391,31 @@ class TestGameSyncRecency:
         assert a.metadata["last_played"] == 1700000000.5
         assert a.metadata["added_at"] == 1600000000.0
         assert "last_played" not in b.metadata and "added_at" not in b.metadata
+
+
+class TestPlaying:
+    async def test_asks_game_sync_what_is_playing_without_waiting_long(self):
+        seen = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen["path"] = request.url.path
+            seen["timeout"] = request.extensions.get("timeout")
+            return httpx.Response(200, json={"game_id": "steam-1", "phase": "starting", "since": 1.0})
+
+        p = GameSyncProvider()
+        await p.setup({"url": "http://gaming-vm:9766"})
+        p._client = httpx.AsyncClient(base_url="http://gaming-vm:9766", transport=httpx.MockTransport(handler))
+        assert await p.playing() == {"game_id": "steam-1", "phase": "starting", "since": 1.0}
+        assert seen["path"] == "/playing"
+        # Polled twice a second: a PC that's off must not stall it for long.
+        assert seen["timeout"]["connect"] <= 2
+
+    async def test_an_error_is_raised_for_the_caller_to_ignore(self):
+        p = GameSyncProvider()
+        await p.setup({"url": "http://gaming-vm:9766"})
+        p._client = httpx.AsyncClient(
+            base_url="http://gaming-vm:9766",
+            transport=httpx.MockTransport(lambda r: httpx.Response(404)),
+        )
+        with pytest.raises(httpx.HTTPStatusError):
+            await p.playing()

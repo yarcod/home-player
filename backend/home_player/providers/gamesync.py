@@ -134,6 +134,14 @@ class GameSyncProvider(Provider):
         resp.raise_for_status()
         return resp.json().get("jobs", [])
 
+    async def playing(self) -> dict:
+        """What game-sync says the launched game is doing: `{"game_id",
+        "phase", "since"}`, or `{"phase": "idle"}`. Polled often while a game
+        streams, so it gives up quickly on a PC that's off."""
+        resp = await self._client.get("/playing", timeout=2)
+        resp.raise_for_status()
+        return resp.json()
+
     async def poll(self) -> list[Row]:
         try:
             data = await self._get()
