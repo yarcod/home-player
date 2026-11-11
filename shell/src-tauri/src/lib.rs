@@ -296,6 +296,7 @@ pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>) {
             commands::bridge_hide_overlay,
             commands::bridge_ask_volume_limit,
             commands::bridge_go_home,
+            commands::bridge_bring_front,
             commands::bridge_power,
             commands::bridge_hold_front,
             commands::bridge_reveal,

@@ -147,16 +147,25 @@ pub fn hide_overlay(app: &AppHandle) {
 /// Bring the homescreen forward — from a game, the desktop or a menu — and
 /// send it home.
 pub fn go_home(app: &AppHandle) {
+    crate::android::leave();
+    bring_front(app);
+    if let Some(w) = main_window(app) {
+        let _ = w.eval(&js_call(&InputEvent { dir: Dir::Home, source: Source::Key }));
+    }
+}
+
+/// Bring the homescreen forward over whatever is in front, as it is: a game
+/// that has quit while its stream winds down behind it.
+pub fn bring_front(app: &AppHandle) {
     hide_overlay(app);
     // Nothing that was opening may stay held out of sight, or turn up later.
+    // After a reveal this only makes the homescreen the active window.
     // Off this thread, which may be the UI's: KWin must not be able to stall it.
     std::thread::spawn(|| crate::hold::invoke_logged(crate::hold::RELEASE));
-    crate::android::leave();
     if let Some(w) = main_window(app) {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
-        let _ = w.eval(&js_call(&InputEvent { dir: Dir::Home, source: Source::Key }));
     }
 }
 

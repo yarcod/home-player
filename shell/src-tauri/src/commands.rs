@@ -85,6 +85,13 @@ pub fn bridge_go_home(app: tauri::AppHandle) {
     crate::windows::go_home(&app);
 }
 
+/// Bring the homescreen forward as it is, over a stream still winding down
+/// after its game quit. Unlike `bridge_go_home` it is not sent home.
+#[tauri::command]
+pub fn bridge_bring_front(app: tauri::AppHandle) {
+    crate::windows::bring_front(&app);
+}
+
 /// Leave an Android app opened from the homescreen: stop holding what opens,
 /// and send the app to Android's home, which closes its window. Unlike
 /// `bridge_go_home`, the homescreen is not sent to its own home, so the

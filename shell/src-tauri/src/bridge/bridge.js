@@ -38,6 +38,10 @@
     goHome: function () {
       return getInvoke()("bridge_go_home");
     },
+    // Bring the homescreen forward as it is, over a stream winding down.
+    bringFront: function () {
+      return getInvoke()("bridge_bring_front");
+    },
     // true: keep the homescreen in front while an app or stream opens;
     // false: stop holding without showing it (the way back).
     holdFront: function (hold) {
