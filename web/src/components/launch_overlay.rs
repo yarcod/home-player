@@ -1,6 +1,7 @@
 use crate::components::pc_pill::{clock, now_s};
 use crate::launch_flow::{blur_for_phase, launch_target, step_states, waking_left, waking_since, STEPS};
 use crate::model::LaunchSession;
+use crate::pads::Pads;
 use leptos::*;
 
 /// A step's picture, drawn in the label's colour.
@@ -56,6 +57,33 @@ fn waking_view(spotlight: bool) -> View {
         })}
     }
     .into_view()
+}
+
+/// A slot per gamepad the TV sees, lit once someone presses a button on it:
+/// who's playing checks in while the PC gets ready. Nothing with no pads.
+fn check_in_view(pads: Signal<Pads>) -> impl IntoView {
+    // Keyed by slot, so a slot lighting up, or one joining, leaves the others
+    // be: only its own pop plays.
+    let connected = create_memo(move |_| pads.with(|p| p.connected.clone()));
+    let lit = move |slot: u8| pads.with(|p| p.ready.contains(&slot));
+    let waiting = move || pads.with(|p| p.connected.iter().any(|s| !p.ready.contains(s)));
+    let any = create_memo(move |_| connected.with(|c| !c.is_empty()));
+    move || {
+        any.get().then(|| view! {
+            <div class="pad-check-in" data-testid="pad-check-in">
+                <ul class="pad-slots">
+                    <For each=move || connected.get() key=|slot| *slot let:slot>
+                        <li class="pad-slot" data-slot=slot
+                            data-state=move || if lit(slot) { "ready" } else { "waiting" }>
+                            <span class="pad-slot-name">{format!("P{slot}")}</span>
+                            {move || lit(slot).then(|| view! { <span class="pad-slot-ready">"Ready"</span> })}
+                        </li>
+                    </For>
+                </ul>
+                {move || waiting().then(|| view! { <p class="pad-hint">"Press any button to join"</p> })}
+            </div>
+        })
+    }
 }
 
 /// What's said under the track, for the steps that take long enough to say so.
@@ -158,6 +186,9 @@ pub fn LaunchOverlay(
     /// The game's picture, for the spotlight layout.
     #[prop(optional)]
     poster: Option<String>,
+    /// The gamepads the TV sees, to check the players in while waiting.
+    #[prop(optional, into)]
+    pads: Option<Signal<Pads>>,
 ) -> impl IntoView {
     // Built once per launch, not per message, so the art can sharpen and drift
     // and the track tick off, rather than each step starting afresh.
@@ -196,6 +227,7 @@ pub fn LaunchOverlay(
                         {move || session.get().map(|s| prompt_view(s, on_confirm, on_cancel, on_replace, on_resume))}
                         {move || on_track.get().then(|| track_view(phase))}
                         {move || track_note(&phase.get(), spotlight)}
+                        {move || on_track.get().then(|| pads.map(check_in_view))}
                     </div>
                 </div>
             }

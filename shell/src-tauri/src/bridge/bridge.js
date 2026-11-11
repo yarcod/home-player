@@ -47,6 +47,10 @@
     openStore: function (source) {
       return getInvoke()("bridge_open_store", { source: source });
     },
+    // The player slots of the gamepads connected now ([1, 2]).
+    gamepads: function () {
+      return getInvoke()("bridge_gamepads");
+    },
     // true: keep the homescreen in front while an app or stream opens;
     // false: stop holding without showing it (the way back).
     holdFront: function (hold) {

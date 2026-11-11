@@ -20,6 +20,7 @@ pub mod live;
 pub mod motion;
 pub mod model;
 pub mod nav;
+pub mod pads;
 pub mod player;
 pub mod player_keys;
 pub mod reporter;
@@ -1105,6 +1106,22 @@ pub fn App() -> impl IntoView {
         spawn_local(async move {
             if let Ok(found) = api::fetch_stores(&base).await {
                 stores.set(found);
+            }
+        });
+    }
+    // The gamepads the TV sees, for the launch screen's check-in. Each launch
+    // screen checks the players in afresh: a game's page claims quietly, and
+    // presses that steered around it before Play don't count.
+    let pads = create_rw_signal(pads::Pads::default());
+    pads::register_pads(move |event| pads.update(|p| p.apply(event)));
+    {
+        let launching = create_memo(move |_| {
+            let shown = !ui.quiet.get() || launcher.spotlight.get().is_some();
+            launch.with(|s| s.as_ref().filter(|_| shown).map(|s| s.item_id.clone()))
+        });
+        create_effect(move |_| {
+            if launching.get().is_some() {
+                pads.update(pads::Pads::new_launch);
             }
         });
     }
@@ -2512,10 +2529,10 @@ pub fn App() -> impl IntoView {
                 });
                 move || match launcher.spotlight.get() {
                     Some(poster) => view! {
-                        <LaunchOverlay session poster on_confirm on_replace on_resume on_cancel />
+                        <LaunchOverlay session poster pads on_confirm on_replace on_resume on_cancel />
                     },
                     None => view! {
-                        <LaunchOverlay session on_confirm on_replace on_resume on_cancel />
+                        <LaunchOverlay session pads on_confirm on_replace on_resume on_cancel />
                     },
                 }
             }

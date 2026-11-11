@@ -100,6 +100,16 @@ pub fn bridge_open_store(app: tauri::AppHandle, source: String) {
     crate::windows::open_store(&app, source);
 }
 
+/// The player slots of the gamepads connected now, for a page that opens
+/// after they did. Changes after that come as `__HOMEPLAYER_PAD__` events.
+#[tauri::command]
+pub fn bridge_gamepads() -> Vec<u8> {
+    #[cfg(target_os = "linux")]
+    return crate::input::gamepad::connected_slots();
+    #[cfg(not(target_os = "linux"))]
+    Vec::new()
+}
+
 /// Leave an Android app opened from the homescreen: stop holding what opens,
 /// and send the app to Android's home, which closes its window. Unlike
 /// `bridge_go_home`, the homescreen is not sent to its own home, so the

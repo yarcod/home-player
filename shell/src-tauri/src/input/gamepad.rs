@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use home_player_shell_core::input::mapping::{map_gamepad, Dir, GamepadLayout};
+use home_player_shell_core::input::pads::{is_press, PadEvent, PadSlots};
 use home_player_shell_core::input::{InputEvent, Source};
 
 use crate::input::remote::{event_nodes, unseen, NodeId};
@@ -70,9 +71,41 @@ impl Nodes {
     }
 }
 
+/// Where the pads' comings, goings and presses go: the launch screen's
+/// check-in. It only watches; the same presses still navigate.
+pub trait PadSink: Send + Sync {
+    fn emit(&self, event: &PadEvent);
+}
+
+/// The pads connected, as player slots.
+static PADS: Mutex<Option<PadSlots>> = Mutex::new(None);
+
+fn with_pads<T>(f: impl FnOnce(&mut PadSlots) -> T) -> T {
+    f(PADS.lock().unwrap().get_or_insert_with(PadSlots::default))
+}
+
+/// The slots of the pads connected now, for a page that has just opened.
+pub fn connected_slots() -> Vec<u8> {
+    with_pads(|p| p.connected())
+}
+
+/// A name for a pad that stays the same when it reconnects on a new node: its
+/// Bluetooth address (uniq) if it has one, else where it is plugged in, else
+/// the node itself.
+pub fn pad_id(uniq: Option<&str>, phys: Option<&str>, node: &std::path::Path) -> String {
+    [uniq, phys]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| node.display().to_string())
+}
+
 /// Read every gamepad, now and as they connect, and forward directional
-/// events. Runs forever in background threads.
-pub fn spawn_gamepad_reader(sink: Arc<dyn InputSink>) {
+/// events, and to `pads` which pad pressed and which are connected. Runs
+/// forever in background threads.
+pub fn spawn_gamepad_reader(sink: Arc<dyn InputSink>, pads: Arc<dyn PadSink>) {
     let layout = layout_from_env();
     eprintln!("gamepad: {layout:?} layout");
     let nodes: Arc<Mutex<Nodes>> = Arc::default();
@@ -83,17 +116,26 @@ pub fn spawn_gamepad_reader(sink: Arc<dyn InputSink>) {
             if !is_gamepad(dev.supported_keys()) {
                 continue;
             }
-            eprintln!("gamepad: reading {} ({})", node.0.display(), dev.name().unwrap_or("?"));
-            let (sink, nodes) = (sink.clone(), nodes.clone());
+            let id = pad_id(dev.unique_name(), dev.physical_path(), &node.0);
+            let slot = with_pads(|p| p.connect(&id));
+            eprintln!("gamepad: reading {} ({}) as P{slot}", node.0.display(), dev.name().unwrap_or("?"));
+            pads.emit(&PadEvent::Connected(connected_slots()));
+            let (sink, pads, nodes) = (sink.clone(), pads.clone(), nodes.clone());
             std::thread::spawn(move || {
                 while let Ok(events) = dev.fetch_events() {
                     for ev in events {
-                        if let Some(dir) = classify_evdev(layout, ev.event_type().0, ev.code(), ev.value()) {
+                        let (kind, code, value) = (ev.event_type().0, ev.code(), ev.value());
+                        if is_press(kind, code, value) {
+                            pads.emit(&PadEvent::Pressed(slot));
+                        }
+                        if let Some(dir) = classify_evdev(layout, kind, code, value) {
                             sink.emit(&InputEvent { dir, source: Source::Gamepad });
                         }
                     }
                 }
                 eprintln!("gamepad: {} went away", node.0.display());
+                with_pads(|p| p.disconnect(&id));
+                pads.emit(&PadEvent::Connected(connected_slots()));
                 nodes.lock().unwrap().ended(&node);
             });
         }
@@ -166,6 +208,14 @@ mod tests {
 
     fn node(path: &str, ino: u64) -> NodeId {
         (PathBuf::from(path), ino, 0)
+    }
+
+    #[test]
+    fn a_pad_is_named_by_its_address_then_its_port_then_its_node() {
+        let at = std::path::Path::new("/dev/input/event9");
+        assert_eq!(pad_id(Some("e4:17:d8:00:11:22"), Some("usb-1/input0"), at), "e4:17:d8:00:11:22");
+        assert_eq!(pad_id(Some(""), Some("usb-1/input0"), at), "usb-1/input0");
+        assert_eq!(pad_id(None, None, at), "/dev/input/event9");
     }
 
     #[test]

@@ -527,6 +527,21 @@ body:not(.keys) .overlay-panel .hero-btn:hover, body:not(.keys) .overlay-panel .
 @keyframes step-breathe { 0%, 100% { box-shadow: 0 0 0 0 #fff9ec00; opacity: 1; }
                           50% { box-shadow: 0 0 0 1.2rem #fff9ec1a; opacity: .82; } }
 @keyframes tick-in { from { transform: scale(0); } to { transform: scale(1); } }
+// Who's playing checks in while the PC gets ready: a slot per pad, lit with a
+// small pop when its player presses a button.
+.pad-check-in { display: flex; align-items: center; gap: 2.4rem; margin-top: 3.2rem; }
+.pad-slots { display: flex; gap: 1.4rem; list-style: none; margin: 0; padding: 0; }
+.pad-slot { display: flex; align-items: center; gap: 1rem; height: 5.6rem; padding: 0 2.2rem; border-radius: 99rem;
+            border: .2rem dashed #fff9ec4d; color: #fff9ec80; font-weight: 600; font-size: 2.2rem;
+            transition: background .3s ease, color .3s ease, border-color .3s ease; }
+.pad-slot-name { font-variant-numeric: tabular-nums; letter-spacing: .04em; }
+.pad-slot[data-state="ready"] { border: .2rem solid var(--paper); background: var(--paper); color: var(--ink);
+                                animation: pad-pop .45s cubic-bezier(.2,1.6,.4,1); }
+.pad-slot-ready { display: flex; align-items: center; gap: .6rem; font-size: 1.9rem; }
+.pad-slot-ready::before { content: ""; width: 1.4rem; height: .75rem; margin-top: -.4rem;
+                          border-left: .3rem solid currentColor; border-bottom: .3rem solid currentColor; transform: rotate(-45deg); }
+.pad-hint { margin: 0; font-size: 2.1rem; color: #fff9ec80; }
+@keyframes pad-pop { 0% { transform: scale(1); } 40% { transform: scale(1.16); } 100% { transform: scale(1); } }
 .launch-eta { margin: 0; font-size: 2.4rem; color: #fff9ecb0; font-variant-numeric: tabular-nums; }
 .launch-hint { margin: 4rem 0 0; font-size: 2.3rem; color: #fff9ec99; }
 
@@ -648,7 +663,7 @@ body:not(.keys) .overlay-panel .hero-btn:hover, body:not(.keys) .overlay-panel .
   .launch-art { transition: none; }
   .launch-art, .launch-poster-img { animation: none; }
   .launch-track-step[data-state="active"] .launch-track-icon { animation: none; }
-  .launch-track-step[data-state="done"] .launch-track-icon::after { animation: none; }
+  .launch-track-step[data-state="done"] .launch-track-icon::after, .pad-slot[data-state="ready"] { animation: none; }
   .card.poster.celebrating { animation: arrival-collapse 200ms linear forwards; }
 }
 

@@ -56,6 +56,27 @@ impl InputSink for WebviewSink {
     }
 }
 
+/// Hands the pads' events to the homescreen, whose launch screen checks the
+/// players in. Not to the overlay, and no presses while a stream is up: the
+/// game has the pads then, and nothing here is waiting on them.
+#[cfg(target_os = "linux")]
+struct PadWebSink {
+    app: tauri::AppHandle,
+}
+
+#[cfg(target_os = "linux")]
+impl input::gamepad::PadSink for PadWebSink {
+    fn emit(&self, event: &home_player_shell_core::input::pads::PadEvent) {
+        use home_player_shell_core::input::pads::{pad_js_call, PadEvent};
+        if matches!(event, PadEvent::Pressed(_)) && stream::is_live() {
+            return;
+        }
+        if let Some(window) = windows::main_window(&self.app) {
+            let _ = window.eval(&pad_js_call(event));
+        }
+    }
+}
+
 /// A second press right after a wake is someone who cannot see a picture yet;
 /// the power key must not then put the box straight back to sleep, or open the
 /// power menu over the screen just woken.
@@ -298,6 +319,7 @@ pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>) {
             commands::bridge_go_home,
             commands::bridge_bring_front,
             commands::bridge_open_store,
+            commands::bridge_gamepads,
             commands::bridge_power,
             commands::bridge_hold_front,
             commands::bridge_reveal,
@@ -367,7 +389,7 @@ pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>) {
             let sink: Arc<dyn InputSink> = Arc::new(WebviewSink { app: handle.clone() });
             // evdev (gamepad) is Linux-only; Android uses its own input stack.
             #[cfg(target_os = "linux")]
-            input::gamepad::spawn_gamepad_reader(sink.clone());
+            input::gamepad::spawn_gamepad_reader(sink.clone(), Arc::new(PadWebSink { app: handle.clone() }));
             input::cec::spawn_cec_reader(sink);
 
             // A remote's Home, Menu, Power and volume keys, which must work
