@@ -266,3 +266,47 @@ async def test_prepare_unknown_or_unlaunchable_game(tmp_path):
     async with _client_for(app) as c:
         assert (await c.post("/games/gamesync:8/prepare")).status_code == 409
     assert manager.prepared == []
+
+
+async def test_a_stream_ending_keeps_its_claim_for_the_grace_period(tmp_path):
+    # Moonlight closed, by itself or from the in-game menu: the game's claim
+    # counts down as after Back, rather than being held for good.
+    manager = PreparingManager()
+    app = _app_with(manager, FakeHost(), tmp_path)
+    async with _client_for(app) as c:
+        await c.post("/games/gamesync:7/launch", json={})
+        await c.post("/system/stream-started")
+        assert (await c.post("/system/stream-ended")).status_code == 204
+    assert manager.left == ["gamesync:7"]
+    assert app.state.stream["live"] is False
+
+
+async def test_a_stream_that_never_started_leaves_the_claim_alone(tmp_path):
+    # Moonlight stopped before its stream was up (Back on a launch): the page
+    # it was started from says what becomes of the claim.
+    manager = PreparingManager()
+    async with _client_for(_app_with(manager, FakeHost(), tmp_path)) as c:
+        await c.post("/games/gamesync:7/launch", json={})
+        await c.post("/system/stream-ended")
+    assert manager.left == []
+
+
+async def test_quit_game_closes_what_runs_on_the_pc(tmp_path):
+    manager = PreparingManager()
+    host = FakeHost(busy=True)
+    app = _app_with(manager, host, tmp_path)
+    async with _client_for(app) as c:
+        await c.post("/games/gamesync:7/launch", json={"replace": True})
+        host.is_busy = True
+        assert (await c.post("/gaming/close")).status_code == 204
+    assert host.closed == 2
+    # Nothing is left there to resume.
+    assert app.state.stream["app"] is None
+
+
+async def test_quit_game_that_will_not_close_says_so(tmp_path):
+    host = FakeHost(busy=True, closes=False)
+    async with _client_for(_app_with(PreparingManager(), host, tmp_path)) as c:
+        resp = await c.post("/gaming/close")
+    assert resp.status_code == 502
+    assert resp.json()["detail"]["code"] == "close_failed"

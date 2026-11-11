@@ -478,8 +478,29 @@ def create_app(
 
     @app.post("/system/stream-ended", status_code=204)
     async def system_stream_ended() -> None:
-        """The shell's Moonlight exited: this box is no longer streaming."""
+        """The shell's Moonlight exited: this box is no longer streaming.
+
+        A stream that was up hands its claim to the grace countdown, as Back
+        on a game's page does, so the PC stays ready for a while and is then
+        let go. One that never came up (Back on its launch) is left to the
+        page it was started from, which already kept or cancelled it."""
+        was_live = bool(_stream["live"])
         _stream["live"] = False
+        if was_live and _stream["item_id"]:
+            await _launch_manager.leave(str(_stream["item_id"]))
+
+    @app.post("/gaming/close", status_code=204)
+    async def gaming_close() -> None:
+        """Quit what runs on the gaming PC, as "Quit game" in the in-game menu.
+        Ending the stream itself is the box's to do."""
+        vm_host = str(_stream["vm_host"] or "")
+        if not await _sunshine_host.close_app(vm_host):
+            raise HTTPException(
+                status_code=502,
+                detail={"code": "close_failed", "message": "Couldn't stop what's running."},
+            )
+        # Nothing is left there to resume; launching it again starts it afresh.
+        _stream["app"] = None
 
     @app.post("/system/playback-stats", status_code=204)
     async def system_playback_stats(stats: dict) -> None:
