@@ -286,3 +286,17 @@ pub fn launch_input_action(phase: &str, dir: Direction) -> LaunchInputAction {
         _ => LaunchInputAction::Swallow,
     }
 }
+
+/// The game to keep as a kept launch (see `kept_session`) once its stream has
+/// ended, whether by itself or from the in-game menu: the backend then counts
+/// its claim down as after Back, and following it shows the pill. Only a
+/// stream that was up (`started`), and only when nothing else is being
+/// followed (`launch`, `active`): `last` is what was launched last.
+pub fn kept_after_stream(
+    started: bool,
+    launch: Option<&LaunchSession>,
+    active: Option<&str>,
+    last: Option<&str>,
+) -> Option<String> {
+    (started && launch.is_none() && active.is_none()).then_some(last?).map(str::to_string)
+}

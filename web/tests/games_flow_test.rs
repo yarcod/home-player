@@ -233,3 +233,19 @@ fn play_on_a_kept_claim_claims_again() {
     assert_eq!(page_play(Some(&ready(None)), false), PagePlay::Start);
     assert_eq!(page_play(None, false), PagePlay::Start);
 }
+
+/// A game's stream ended (by itself or from the in-game menu): the backend
+/// keeps its claim counting down, as after Back, and home takes that up as a
+/// kept launch so the pill shows, unless something else is under way.
+#[wasm_bindgen_test]
+fn a_stream_ending_keeps_its_game_like_back_does() {
+    use home_player_web::launch_flow::kept_after_stream;
+    let last = Some("gamesync:7");
+    assert_eq!(kept_after_stream(true, None, None, last).as_deref(), Some("gamesync:7"));
+    // Never up: its launch says what went wrong instead.
+    assert_eq!(kept_after_stream(false, None, None, last), None);
+    // Another game's page or launch is already being followed.
+    assert_eq!(kept_after_stream(true, Some(&waking(None)), None, last), None);
+    assert_eq!(kept_after_stream(true, None, Some("gamesync:8"), last), None);
+    assert_eq!(kept_after_stream(true, None, None, None), None);
+}

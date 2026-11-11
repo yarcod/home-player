@@ -1096,6 +1096,7 @@ pub fn App() -> impl IntoView {
     }
     // Hold the loading screen until the stream is up, and say so if it never was.
     let base_for_stream_end = base.clone();
+    let active_for_stream_end = active_launch.clone();
     stream_events::register_stream_events(move |event| {
         let waiting = launch.get_untracked();
         match event {
@@ -1122,6 +1123,24 @@ pub fn App() -> impl IntoView {
                     }
                 }
                 launcher.stream_ended(started);
+                // The backend keeps the game's claim counting down now, as after
+                // Back: follow it as a kept launch, so the pill says the PC is
+                // still ready and Play on the game claims it again.
+                let last = launch_flow::launch_target().map(|t| t.item_id);
+                let kept = launch_flow::kept_after_stream(
+                    started,
+                    launch.get_untracked().as_ref(),
+                    active_for_stream_end.borrow().as_deref(),
+                    last.as_deref(),
+                );
+                if let Some(item_id) = kept {
+                    batch(|| {
+                        ui.quiet.set(true);
+                        ui.play_pressed.set(false);
+                        launch.set(Some(launch_flow::kept_session(&item_id)));
+                    });
+                    *active_for_stream_end.borrow_mut() = Some(item_id);
+                }
             }
         }
     });
