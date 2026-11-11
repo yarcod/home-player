@@ -378,3 +378,71 @@ async def test_preparing_the_pc_follows_nothing(tmp_path):
     async with _client_for(_app_following(PreparingManager(), FakeHost(), follower)) as c:
         await c.post("/games/gamesync:7/prepare")
     assert follower.calls == []
+
+
+class StoreRegistry:
+    """A gamesync provider that only knows its store apps and VM."""
+
+    def __init__(self, sources):
+        names = {"steam": "Steam Big Picture", "epic": "Heroic", "retro": "ES-DE"}
+        self._apps = [{"source": s, "sunshine_app_name": names[s]} for s in sources]
+        self.vm_host = "gaming"
+
+    def store_apps(self):
+        return list(self._apps)
+
+    def get(self, provider_id):
+        return self if provider_id == "gamesync" else None
+
+
+def _game_from(source):
+    cache = games_cache()
+    item = cache.get_all()[0].items[0]
+    item.metadata["source"] = source
+    return cache
+
+
+def _stream_client(source, stores=("steam", "epic", "retro")):
+    app = create_app(
+        cache=_game_from(source),
+        launch_manager=RecordingManager(),
+        sunshine_host=FakeHost(),
+        registry=StoreRegistry(stores),
+    )
+    return _client_for(app)
+
+
+async def test_nothing_streamed_names_nothing():
+    async with _stream_client("steam") as c:
+        assert (await c.get("/gaming/stream")).json() == {"item_id": None, "title": None, "store": None}
+
+
+@pytest.mark.parametrize(
+    ("source", "store"),
+    [
+        ("steam", {"source": "steam", "title": "Steam"}),
+        ("epic", {"source": "epic", "title": "Heroic"}),
+        ("retroarch", {"source": "retro", "title": "ES-DE"}),
+        ("port", {"source": "retro", "title": "ES-DE"}),
+        # A PC classic starts on its own, with no library to go back to.
+        ("local", None),
+    ],
+)
+async def test_the_streamed_game_names_the_library_it_came_from(source, store):
+    async with _stream_client(source) as c:
+        await c.post("/games/gamesync:7/launch", json={})
+        body = (await c.get("/gaming/stream")).json()
+    assert body == {"item_id": "gamesync:7", "title": "Elden Ring", "store": store}
+
+
+async def test_a_library_the_pc_does_not_have_is_not_offered():
+    async with _stream_client("epic", stores=("steam",)) as c:
+        await c.post("/games/gamesync:7/launch", json={})
+        assert (await c.get("/gaming/stream")).json()["store"] is None
+
+
+async def test_a_streamed_library_has_no_library_to_go_back_to():
+    async with _stream_client("steam") as c:
+        await c.post("/stores/steam/launch", json={})
+        body = (await c.get("/gaming/stream")).json()
+    assert body == {"item_id": "store:steam", "title": "Steam Big Picture", "store": None}

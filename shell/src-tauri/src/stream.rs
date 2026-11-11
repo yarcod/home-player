@@ -119,6 +119,21 @@ pub fn end() {
     }
 }
 
+/// Wait, at most `limit`, until no stream is watched: one ended has been
+/// reaped and its `Ended` told. False if one is still there after it.
+pub fn wait_gone(limit: Duration) -> bool {
+    let until = std::time::Instant::now() + limit;
+    loop {
+        if CURRENT.lock().unwrap().is_none() {
+            return true;
+        }
+        if std::time::Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(EXIT_POLL);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,6 +171,19 @@ mod tests {
         // Gone: not even a zombie, as the watcher reaped it.
         assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists(), "the stream was not killed");
         stop();
+        assert!(CURRENT.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn waits_until_an_ended_stream_is_gone() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(wait_gone(Duration::from_millis(10)), "no stream is gone at once");
+        let child = Command::new("sleep").arg("30").stdout(Stdio::piped()).spawn().unwrap();
+        watch(child);
+        assert!(!wait_gone(Duration::from_millis(150)), "a stream left running is not gone");
+        end();
+        assert!(wait_gone(Duration::from_secs(2)));
+        // By then its end has been told, so what follows comes after it.
         assert!(CURRENT.lock().unwrap().is_none());
     }
 

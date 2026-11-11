@@ -169,6 +169,36 @@ pub fn bring_front(app: &AppHandle) {
     }
 }
 
+/// The JS that has the homescreen open a store's library, as its own
+/// open-store does, so the stream after a game quits is the library's.
+pub fn open_store_js(source: &str) -> String {
+    format!(
+        "window.__HOMEPLAYER_OPEN_STORE__ && window.__HOMEPLAYER_OPEN_STORE__({});",
+        serde_json::to_string(source).expect("a str always serialises")
+    )
+}
+
+/// How long the game's stream gets to wind down before its library opens anyway.
+const STREAM_GONE_WITHIN: Duration = Duration::from_secs(5);
+
+/// From the in-game menu, once the game has been quit: end its stream, and
+/// when it has gone bring the homescreen forward and have it open `source`'s
+/// library. Waiting keeps the old stream's end from being taken for the
+/// library's. Off the caller's thread, as the wait may take seconds.
+pub fn open_store(app: &AppHandle, source: String) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        crate::stream::end();
+        if !crate::stream::wait_gone(STREAM_GONE_WITHIN) {
+            eprintln!("open store: the game's stream had not ended; opening {source} anyway");
+        }
+        bring_front(&app);
+        if let Some(w) = main_window(&app) {
+            let _ = w.eval(&open_store_js(&source));
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,6 +212,16 @@ mod tests {
         assert!(overlay_js(OverlayMode::Game).ends_with(r#"("game");"#));
         assert!(overlay_js(OverlayMode::Volume).ends_with(r#"("volume");"#));
         assert!(overlay_js(OverlayMode::Limit).ends_with(r#"("limit");"#));
+    }
+
+    #[test]
+    fn open_store_js_names_the_store_as_a_string() {
+        assert_eq!(
+            open_store_js("steam"),
+            r#"window.__HOMEPLAYER_OPEN_STORE__ && window.__HOMEPLAYER_OPEN_STORE__("steam");"#
+        );
+        // Whatever the page sends stays a string.
+        assert!(open_store_js("\");alert(1)//").contains(r#"("\");alert(1)//")"#));
     }
 
     #[test]

@@ -82,18 +82,45 @@ async fn end_stream_and_go_home() {
     }
 }
 
+/// Read what is streamed, for Quit game to name it and offer its library.
+/// Until it answers (or if it can't), the game is unnamed and only home is
+/// offered.
+fn read_streamed(base: String, streamed: RwSignal<api::Streamed>) {
+    streamed.set(api::Streamed::default());
+    spawn_local(async move {
+        match api::fetch_streamed(&base).await {
+            Ok(found) => streamed.set(found),
+            Err(e) => leptos::logging::warn!("what is streamed: {e}"),
+        }
+    });
+}
+
+/// Out of the quit dialog, back to the menu with Quit game in focus.
+fn back_to_menu(confirm_quit: RwSignal<bool>) {
+    confirm_quit.set(false);
+    dom_nav::after_render(|| dom_nav::enter_at(SYSTEM_SCOPE, "[data-nav=quit]"));
+}
+
 #[component]
 pub fn SystemOverlay() -> impl IntoView {
     let mode = create_rw_signal(None::<OverlayMode>);
     let busy = create_rw_signal(None::<&'static str>);
+    // Quit game asks where to go before anything is quit.
+    let confirm_quit = create_rw_signal(false);
+    let streamed = create_rw_signal(api::Streamed::default());
     let base = backend_base_url();
     let base_for_limit = base.clone();
 
     // window.__HOMEPLAYER_OVERLAY__(mode), called by the shell as it shows the window.
     {
+        let base = base.clone();
         let open = Closure::<dyn Fn(JsValue)>::new(move |m: JsValue| {
             let next = m.as_string().as_deref().and_then(OverlayMode::from_str);
             busy.set(None);
+            confirm_quit.set(false);
+            if next == Some(OverlayMode::Game) {
+                read_streamed(base.clone(), streamed);
+            }
             mode.set(next);
             dom_nav::after_render(|| dom_nav::enter_at(SYSTEM_SCOPE, "[data-primary]"));
         });
@@ -107,6 +134,9 @@ pub fn SystemOverlay() -> impl IntoView {
         .and_then(|w| w.location().hash().ok())
         .and_then(|h| h.strip_prefix("#overlay=").and_then(OverlayMode::from_str))
     {
+        if m == OverlayMode::Game {
+            read_streamed(base.clone(), streamed);
+        }
         mode.set(Some(m));
         dom_nav::after_render(|| dom_nav::enter_at(SYSTEM_SCOPE, "[data-primary]"));
     }
@@ -116,6 +146,8 @@ pub fn SystemOverlay() -> impl IntoView {
         Some(OverlayInput::Activate) => {
             dom_nav::activate(SYSTEM_SCOPE);
         }
+        // Back out of the quit dialog is back to the menu, as its Cancel.
+        Some(OverlayInput::Close) if confirm_quit.get_untracked() => back_to_menu(confirm_quit),
         Some(OverlayInput::Close) => close(),
         Some(OverlayInput::Home) => spawn_local(async {
             let _ = bridge::go_home().await;
@@ -145,17 +177,22 @@ pub fn SystemOverlay() -> impl IntoView {
     };
     // Quit what runs on the PC first: ending the stream alone would leave it
     // there to resume. Out is what was asked for, so home even if it won't quit
-    // (the next launch then offers to quit it).
+    // (the next launch then offers to quit it). To its library (`store`), only
+    // once it has quit: the library's stream would find the game in its way.
     let quit = {
         let base = base.clone();
-        move || {
+        move |store: Option<String>| {
             let base = base.clone();
             busy.set(Some("Quitting the game…"));
             spawn_local(async move {
-                if let Err(e) = api::close_game_app(&base).await {
+                let closed = api::close_game_app(&base).await;
+                if let Err(e) = &closed {
                     leptos::logging::warn!("quit game: {e}");
                 }
-                end_stream_and_go_home().await;
+                match store {
+                    Some(source) if closed.is_ok() => bridge::open_store(&source).await,
+                    _ => end_stream_and_go_home().await,
+                }
             });
         }
     };
@@ -172,6 +209,32 @@ pub fn SystemOverlay() -> impl IntoView {
         <div class="system-overlay" data-testid="system-overlay" class:shown=move || mode.get().is_some()>
             {move || match (mode.get(), busy.get()) {
                 (_, Some(label)) => view! { <p class="system-busy">{label}</p> }.into_view(),
+                (Some(OverlayMode::Game), None) if confirm_quit.get() => {
+                    let to_home = quit.clone();
+                    let to_library = quit.clone();
+                    let playing = streamed.get();
+                    let question = match &playing.title {
+                        Some(title) => format!("Quit {title}?"),
+                        None => "Quit the game?".to_string(),
+                    };
+                    view! {
+                        <div class="system-panel quit-confirm" data-testid="quit-confirm">
+                            <p class="quit-confirm-title">{question}</p>
+                            <div class="system-small">
+                                {playing.store.map(|store| view! {
+                                    <button class="hero-btn" data-nav="library" data-testid="quit-library"
+                                            on:click=move |_| to_library(Some(store.source.clone()))>
+                                        {format!("Quit to {}", store.title)}
+                                    </button>
+                                })}
+                                <button class="hero-btn primary" data-nav="home" data-primary data-testid="quit-home"
+                                        on:click=move |_| to_home(None)>"Quit to Home Player"</button>
+                                <button class="hero-btn" data-nav="cancel" data-testid="quit-cancel"
+                                        on:click=move |_| back_to_menu(confirm_quit)>"Cancel"</button>
+                            </div>
+                        </div>
+                    }.into_view()
+                }
                 (Some(OverlayMode::Power), None) => {
                     let power = power.clone();
                     let sleep = power.clone();
@@ -195,7 +258,6 @@ pub fn SystemOverlay() -> impl IntoView {
                     }.into_view()
                 }
                 (Some(OverlayMode::Game), None) => {
-                    let quit = quit.clone();
                     let down = volume.clone();
                     let up = volume.clone();
                     view! {
@@ -208,7 +270,10 @@ pub fn SystemOverlay() -> impl IntoView {
                             </button>
                             <div class="system-small">
                                 <button class="hero-btn" data-nav="quit" data-testid="game-quit"
-                                        on:click=move |_| quit()>"Quit game"</button>
+                                        on:click=move |_| {
+                                            confirm_quit.set(true);
+                                            dom_nav::after_render(|| dom_nav::enter_at(SYSTEM_SCOPE, "[data-primary]"));
+                                        }>"Quit game"</button>
                                 <button class="hero-btn" data-nav="vol-down" data-testid="game-volume-down"
                                         on:click=move |_| down("down")>"Volume −"</button>
                                 <button class="hero-btn" data-nav="vol-up" data-testid="game-volume-up"

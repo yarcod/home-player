@@ -277,6 +277,31 @@ pub async fn close_game_app(base: &str) -> Result<(), String> {
     send_ok(&url, Request::post(&url)).await
 }
 
+/// A store's library on the gaming PC, as `/stores` names it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct StoreRef {
+    pub source: String,
+    pub title: String,
+}
+
+/// What this box streams, from `GET /gaming/stream`: for the in-game menu to
+/// name, and the library its game came from, if quitting can go back there.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+pub struct Streamed {
+    pub item_id: Option<String>,
+    pub title: Option<String>,
+    pub store: Option<StoreRef>,
+}
+
+pub async fn fetch_streamed(base: &str) -> Result<Streamed, String> {
+    let url = format!("{}/gaming/stream", base.trim_end_matches('/'));
+    let resp = Request::get(&url).send().await.map_err(|e| format!("GET {url} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("{url} returned {}", resp.status()));
+    }
+    resp.json().await.map_err(|e| format!("decode {url}: {e}"))
+}
+
 /// Claim the GPU and wake the gaming PC for a game without streaming it.
 pub async fn prepare_game(base: &str, item_id: &str) -> Result<(), LaunchError> {
     let url = format!("{}/games/{}/prepare", base.trim_end_matches('/'), item_id);

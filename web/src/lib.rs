@@ -1108,6 +1108,23 @@ pub fn App() -> impl IntoView {
             }
         });
     }
+    // window.__HOMEPLAYER_OPEN_STORE__(source): the in-game menu quit its game
+    // to that store's library. The shell calls it once the game's stream has
+    // ended and the homescreen is in front; it opens as the library's own
+    // open-store would, so Moonlight comes back into the library.
+    {
+        let base = base.clone();
+        let active_launch = active_launch.clone();
+        let open = wasm_bindgen::closure::Closure::<dyn Fn(wasm_bindgen::JsValue)>::new(move |source: wasm_bindgen::JsValue| {
+            let Some(source) = source.as_string() else { return };
+            let title = stores
+                .with_untracked(|all| all.iter().find(|(s, _)| *s == source).map(|(_, t)| t.clone()))
+                .unwrap_or_default();
+            start_store_launch(&base, &source, &title, launch, ui, active_launch.clone());
+        });
+        let _ = js_sys::Reflect::set(&gloo_utils::window(), &"__HOMEPLAYER_OPEN_STORE__".into(), open.as_ref());
+        open.forget();
+    }
     // An Android app is revealed once it has drawn, or says it couldn't open.
     app_events::register_app_events(move |event, launch| launcher.app_event(event, launch.as_deref()));
     // An app that closes itself hands the kiosk the screen back without a word;

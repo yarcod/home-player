@@ -237,6 +237,12 @@ def _image_sizing(params) -> str:
 # whether it still has to pair.
 PAIR_DEVICE_NAME = f"home-player-{socket.gethostname()}"
 
+# The store app on the gaming PC (game-sync's `store_apps`) a game's source
+# goes back to when it quits. Retro systems and ports both live in ES-DE.
+_GAME_LIBRARIES = {"steam": "steam", "epic": "epic", "retroarch": "retro", "port": "retro"}
+# What a library is called on the TV, shorter than its Sunshine app name.
+_LIBRARY_NAMES = {"steam": "Steam", "epic": "Heroic", "retro": "ES-DE"}
+
 
 def _submit_pin_later(sunshine, pin: str, device_name: str) -> None:
     """Feed `pin` to Sunshine in the background while Moonlight opens its pair
@@ -513,6 +519,27 @@ def create_app(
             )
         # Nothing is left there to resume; launching it again starts it afresh.
         _stream["app"] = None
+
+    @app.get("/gaming/stream")
+    async def gaming_stream() -> dict:
+        """What this box last streamed, for the in-game menu to name, and the
+        library on the PC it came from, so quitting it can go back there.
+        The library is left out where the PC has no store app for it (a PC
+        classic), and for a library itself."""
+        item_id = _stream["item_id"]
+        store = None
+        item = _find_game(str(item_id)) if item_id else None
+        source = item.metadata.get("source") if item and isinstance(item.metadata, dict) else None
+        library = _GAME_LIBRARIES.get(str(source))
+        gamesync = registry.get("gamesync") if registry else None
+        if library and gamesync is not None and hasattr(gamesync, "store_apps"):
+            app_name = next(
+                (a["sunshine_app_name"] for a in gamesync.store_apps() if a["source"] == library),
+                None,
+            )
+            if app_name:
+                store = {"source": library, "title": _LIBRARY_NAMES.get(library, app_name)}
+        return {"item_id": item_id, "title": _stream["title"], "store": store}
 
     @app.post("/system/playback-stats", status_code=204)
     async def system_playback_stats(stats: dict) -> None:

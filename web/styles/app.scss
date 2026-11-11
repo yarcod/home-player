@@ -696,3 +696,6 @@ html:has(.system-overlay), body:has(.system-overlay) { background: transparent; 
 .volume-limit { max-width: 90rem; text-align: center; }
 .volume-limit-title { margin: 0; font-size: 5.2rem; font-weight: 600; }
 .volume-limit-detail { margin: 0; font-size: 3rem; color: var(--text-dim); }
+/* Quit game asks where to go: the game named large, its three ways out under it. */
+.quit-confirm { max-width: 110rem; text-align: center; }
+.quit-confirm-title { margin: 0; font-size: 5.2rem; font-weight: 600; }

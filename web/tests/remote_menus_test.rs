@@ -239,11 +239,17 @@ fn overlay_closes_on_back_and_menu_and_goes_home_on_home() {
 }
 
 /// A shell bridge, and a backend, that only record what they are asked.
+/// `/gaming/stream` answers with what is streamed (`stream`, JSON) and is not
+/// recorded: it is what the menu reads, not something it does.
 fn record_overlay_calls(close_status: u16) {
+    record_overlay_calls_streaming(close_status, r#"{"item_id":"gamesync:7","title":"Elden Ring","store":{"source":"steam","title":"Steam"}}"#);
+}
+
+fn record_overlay_calls_streaming(close_status: u16, stream: &str) {
     js_sys::eval(&format!(
         r#"
         window.__calls = [];
-        const said = (name) => () => {{ window.__calls.push(name); return Promise.resolve(); }};
+        const said = (name) => (arg) => {{ window.__calls.push(arg === undefined ? name : name + " " + arg); return Promise.resolve(); }};
         window.__HOMEPLAYER_BRIDGE__ = {{
             capabilities: () => ["moonlight"],
             launch: said("launch"),
@@ -251,12 +257,17 @@ fn record_overlay_calls(close_status: u16) {
             goHome: said("goHome"),
             stopStream: said("stopStream"),
             endStream: said("endStream"),
+            openStore: said("openStore"),
         }};
         window.__realFetch = window.__realFetch || window.fetch;
         window.fetch = function (input, init) {{
             const url = typeof input === "string" ? input : input.url;
             const method = (init && init.method) || (typeof input === "string" ? "GET" : input.method);
-            window.__calls.push(method + " " + new URL(url).pathname);
+            const path = new URL(url).pathname;
+            if (path === "/gaming/stream") {{
+                return Promise.resolve(new Response({stream:?}, {{ status: 200, headers: {{ "Content-Type": "application/json" }} }}));
+            }}
+            window.__calls.push(method + " " + path);
             return Promise.resolve(new Response(null, {{ status: {close_status} }}));
         }};
         "#
@@ -326,11 +337,43 @@ async fn home_player_ends_the_stream_and_goes_home() {
     forget_overlay_calls();
 }
 
+/// Quit game asks where to go first, with the remote on going home.
 #[wasm_bindgen_test]
-async fn quit_game_closes_it_on_the_pc_then_ends_the_stream() {
+async fn quit_game_asks_where_to_go() {
     record_overlay_calls(204);
     let menu = game_menu().await;
     click(&menu, "game-quit");
+    gloo_timers::future::TimeoutFuture::new(50).await;
+    assert!(overlay_calls().is_empty(), "nothing is quit before it is confirmed");
+    let dialog = menu.query_selector("[data-testid=quit-confirm]").unwrap().expect("the confirm");
+    assert!(dialog.text_content().unwrap().contains("Quit Elden Ring?"));
+    let buttons = dialog.query_selector_all("button").unwrap();
+    let choices: Vec<(String, String)> = (0..buttons.length())
+        .filter_map(|i| buttons.item(i))
+        .filter_map(|n| n.dyn_into::<web_sys::Element>().ok())
+        .map(|e| (e.get_attribute("data-nav").unwrap_or_default(), e.text_content().unwrap_or_default()))
+        .collect();
+    assert_eq!(
+        choices,
+        vec![
+            ("library".to_string(), "Quit to Steam".to_string()),
+            ("home".to_string(), "Quit to Home Player".to_string()),
+            ("cancel".to_string(), "Cancel".to_string()),
+        ]
+    );
+    let primary = dialog.query_selector("[data-primary]").unwrap().unwrap();
+    assert_eq!(primary.get_attribute("data-testid").as_deref(), Some("quit-home"));
+    assert!(menu.query_selector(".game-menu").unwrap().is_none(), "the dialog takes the menu's place");
+    menu.remove();
+    forget_overlay_calls();
+}
+
+#[wasm_bindgen_test]
+async fn quit_to_home_player_closes_it_on_the_pc_then_ends_the_stream() {
+    record_overlay_calls(204);
+    let menu = game_menu().await;
+    click(&menu, "game-quit");
+    click(&menu, "quit-home");
     gloo_timers::future::TimeoutFuture::new(50).await;
     assert_eq!(overlay_calls(), vec!["POST /gaming/close", "endStream", "goHome"]);
     menu.remove();
@@ -344,8 +387,66 @@ async fn quit_game_that_would_not_close_still_goes_home() {
     record_overlay_calls(502);
     let menu = game_menu().await;
     click(&menu, "game-quit");
+    click(&menu, "quit-home");
     gloo_timers::future::TimeoutFuture::new(50).await;
     assert_eq!(overlay_calls(), vec!["POST /gaming/close", "endStream", "goHome"]);
+    menu.remove();
+    forget_overlay_calls();
+}
+
+/// The shell ends the stream and has the homescreen open the library.
+#[wasm_bindgen_test]
+async fn quit_to_the_library_closes_the_game_then_opens_its_store() {
+    record_overlay_calls(204);
+    let menu = game_menu().await;
+    click(&menu, "game-quit");
+    click(&menu, "quit-library");
+    gloo_timers::future::TimeoutFuture::new(50).await;
+    assert_eq!(overlay_calls(), vec!["POST /gaming/close", "openStore steam"]);
+    menu.remove();
+    forget_overlay_calls();
+}
+
+/// A game still running would be in the library's way: home, as for a quit.
+#[wasm_bindgen_test]
+async fn quit_to_the_library_goes_home_if_the_game_would_not_close() {
+    record_overlay_calls(502);
+    let menu = game_menu().await;
+    click(&menu, "game-quit");
+    click(&menu, "quit-library");
+    gloo_timers::future::TimeoutFuture::new(50).await;
+    assert_eq!(overlay_calls(), vec!["POST /gaming/close", "endStream", "goHome"]);
+    menu.remove();
+    forget_overlay_calls();
+}
+
+#[wasm_bindgen_test]
+async fn cancel_and_back_return_to_the_menu() {
+    record_overlay_calls(204);
+    let menu = game_menu().await;
+    click(&menu, "game-quit");
+    click(&menu, "quit-cancel");
+    assert!(menu.query_selector("[data-testid=quit-confirm]").unwrap().is_none());
+    assert!(menu.query_selector(".game-menu").unwrap().is_some());
+    click(&menu, "game-quit");
+    js_sys::eval(r#"window.__HOMEPLAYER_INPUT__({dir: "back", source: "key"})"#).unwrap();
+    gloo_timers::future::TimeoutFuture::new(50).await;
+    assert!(menu.query_selector(".game-menu").unwrap().is_some(), "Back leaves the dialog, not the overlay");
+    assert!(overlay_calls().is_empty(), "{:?}", overlay_calls());
+    menu.remove();
+    forget_overlay_calls();
+}
+
+/// A PC classic has no library to go back to; a game not known is still named.
+#[wasm_bindgen_test]
+async fn no_library_where_the_game_has_none() {
+    record_overlay_calls_streaming(204, r#"{"item_id":null,"title":null,"store":null}"#);
+    let menu = game_menu().await;
+    click(&menu, "game-quit");
+    let dialog = menu.query_selector("[data-testid=quit-confirm]").unwrap().unwrap();
+    assert!(dialog.text_content().unwrap().contains("Quit the game?"));
+    assert!(dialog.query_selector("[data-testid=quit-library]").unwrap().is_none());
+    assert!(dialog.query_selector("[data-testid=quit-home]").unwrap().is_some());
     menu.remove();
     forget_overlay_calls();
 }

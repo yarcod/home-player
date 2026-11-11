@@ -92,6 +92,14 @@ pub fn bridge_bring_front(app: tauri::AppHandle) {
     crate::windows::bring_front(&app);
 }
 
+/// Quit to a store's library from the in-game menu: the game's stream ends,
+/// then the homescreen comes forward and opens the library (`source`, as
+/// `/stores` names it), as its own open-store does.
+#[tauri::command]
+pub fn bridge_open_store(app: tauri::AppHandle, source: String) {
+    crate::windows::open_store(&app, source);
+}
+
 /// Leave an Android app opened from the homescreen: stop holding what opens,
 /// and send the app to Android's home, which closes its window. Unlike
 /// `bridge_go_home`, the homescreen is not sent to its own home, so the

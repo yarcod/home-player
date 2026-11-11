@@ -42,6 +42,11 @@
     bringFront: function () {
       return getInvoke()("bridge_bring_front");
     },
+    // From the in-game menu, after quitting the game: end its stream, then
+    // have the homescreen open this store's library ("steam", "epic", "retro").
+    openStore: function (source) {
+      return getInvoke()("bridge_open_store", { source: source });
+    },
     // true: keep the homescreen in front while an app or stream opens;
     // false: stop holding without showing it (the way back).
     holdFront: function (hold) {

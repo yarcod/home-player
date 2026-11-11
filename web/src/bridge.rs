@@ -180,6 +180,19 @@ pub async fn end_stream() {
     }
 }
 
+/// From the in-game menu, once the game is quit: the shell ends its stream,
+/// then brings the homescreen forward to open `source`'s library. Without a
+/// shell there is nothing to stream it to, so it only goes home.
+pub async fn open_store(source: &str) {
+    if !has_fn("openStore") {
+        let _ = go_home().await;
+        return;
+    }
+    if let Err(e) = call_async("openStore", &js_sys::Array::of1(&source.into())).await {
+        web_sys::console::warn_1(&format!("home-player: openStore failed: {e}").into());
+    }
+}
+
 /// Send an Android app opened from here back to Android's home, and stop
 /// holding what opens. Unlike `go_home`, the homescreen keeps its place.
 /// Nothing happens on a host without a shell.
