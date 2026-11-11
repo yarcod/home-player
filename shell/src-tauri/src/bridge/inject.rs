@@ -45,7 +45,7 @@ mod tests {
     }
 
     #[test]
-    fn exposes_exactly_the_twelve_methods() {
+    fn exposes_exactly_the_thirteen_methods() {
         for name in [
             "capabilities",
             "launch",
@@ -57,13 +57,14 @@ mod tests {
             "holdFront",
             "reveal",
             "stopStream",
+            "endStream",
             "leaveApp",
             "setRefresh",
         ] {
             assert!(BRIDGE_JS.contains(&format!("{name}: function")), "{name}");
         }
         // No other method hangs off it.
-        assert_eq!(BRIDGE_JS.matches(": function").count(), 12);
+        assert_eq!(BRIDGE_JS.matches(": function").count(), 13);
     }
 
     #[test]
@@ -86,9 +87,10 @@ mod tests {
         assert!(BRIDGE_JS.contains("bridge_hold_front"));
         assert!(BRIDGE_JS.contains("bridge_reveal"));
         assert!(BRIDGE_JS.contains("bridge_stop_stream"));
+        assert!(BRIDGE_JS.contains("bridge_end_stream"));
         assert!(BRIDGE_JS.contains("bridge_leave_app"));
         assert!(BRIDGE_JS.contains("bridge_set_refresh"));
         // Those are the ONLY invoke targets in the script.
-        assert_eq!(BRIDGE_JS.matches("getInvoke()(").count(), 11);
+        assert_eq!(BRIDGE_JS.matches("getInvoke()(").count(), 12);
     }
 }

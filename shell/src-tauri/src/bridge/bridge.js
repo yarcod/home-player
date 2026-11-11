@@ -51,6 +51,11 @@
     stopStream: function () {
       return getInvoke()("bridge_stop_stream");
     },
+    // End the stream on screen the way any stream ends, so the homescreen
+    // hears it ended (the in-game menu's way home).
+    endStream: function () {
+      return getInvoke()("bridge_end_stream");
+    },
     // Send an Android app back to Android's home and stop holding, without
     // sending the homescreen to its own home (where focus was stays).
     leaveApp: function () {

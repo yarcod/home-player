@@ -104,6 +104,21 @@ pub fn stop() {
     // Reaped by the watcher's next look.
 }
 
+/// End the stream on screen, as "Home Player" in the in-game menu does. Unlike
+/// `stop`, it ends the way any stream ends: the watcher sees the process go
+/// and says `Ended`, so the homescreen and the backend do what they always do
+/// then (the claim's grace countdown among it). Nothing happens when there is
+/// no stream.
+pub fn end() {
+    let Some(child) = CURRENT.lock().unwrap().as_ref().map(|(_, child)| child.clone()) else {
+        return;
+    };
+    let killed = child.lock().unwrap().kill();
+    if let Err(e) = killed {
+        eprintln!("stream: kill: {e}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,6 +157,24 @@ mod tests {
         assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists(), "the stream was not killed");
         stop();
         assert!(CURRENT.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn end_kills_the_stream_and_says_it_ended() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        static HEARD: Mutex<Vec<StreamEvent>> = Mutex::new(Vec::new());
+        set_listener(|event| HEARD.lock().unwrap().push(event));
+        HEARD.lock().unwrap().clear();
+        let child = Command::new("sleep").arg("30").stdout(Stdio::piped()).spawn().unwrap();
+        let pid = child.id();
+        watch(child);
+        end();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists(), "the stream was not killed");
+        // Unlike `stop`, the way any other stream's end is told.
+        assert_eq!(*HEARD.lock().unwrap(), vec![StreamEvent::Ended { code: None, started: false }]);
+        assert!(CURRENT.lock().unwrap().is_none());
+        end();
     }
 
     #[test]

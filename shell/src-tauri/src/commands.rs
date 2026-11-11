@@ -57,6 +57,13 @@ pub fn bridge_stop_stream() {
     crate::stream::stop();
 }
 
+/// End the stream on screen, as the in-game menu's "Home Player" does. Unlike
+/// `bridge_stop_stream` it ends as any stream does, so the homescreen hears.
+#[tauri::command]
+pub fn bridge_end_stream() {
+    crate::stream::end();
+}
+
 /// Close the overlay, back to whatever was in front of it.
 #[tauri::command]
 pub fn bridge_hide_overlay(app: tauri::AppHandle) {

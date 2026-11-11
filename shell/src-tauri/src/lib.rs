@@ -300,6 +300,7 @@ pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>) {
             commands::bridge_hold_front,
             commands::bridge_reveal,
             commands::bridge_stop_stream,
+            commands::bridge_end_stream,
             commands::bridge_set_refresh,
             commands::bridge_leave_app,
         ])
