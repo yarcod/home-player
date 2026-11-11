@@ -156,6 +156,19 @@ pub async fn stop_stream() {
     }
 }
 
+/// End the game stream on screen the way any stream ends, so the homescreen
+/// hears it ended and does what it always does then. Unlike `stop_stream`,
+/// which is for a launch backed out of before it showed. Nothing happens on a
+/// host without a shell, or with no stream.
+pub async fn end_stream() {
+    if !has_fn("endStream") {
+        return;
+    }
+    if let Err(e) = call_async("endStream", &js_sys::Array::new()).await {
+        web_sys::console::warn_1(&format!("home-player: endStream failed: {e}").into());
+    }
+}
+
 /// Send an Android app opened from here back to Android's home, and stop
 /// holding what opens. Unlike `go_home`, the homescreen keeps its place.
 /// Nothing happens on a host without a shell.

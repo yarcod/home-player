@@ -208,3 +208,115 @@ fn overlay_closes_on_back_and_menu_and_goes_home_on_home() {
     assert_eq!(overlay_input(Direction::Left), Some(OverlayInput::Step));
     assert_eq!(overlay_input(Direction::PlayPause), None);
 }
+
+/// A shell bridge, and a backend, that only record what they are asked.
+fn record_overlay_calls(close_status: u16) {
+    js_sys::eval(&format!(
+        r#"
+        window.__calls = [];
+        const said = (name) => () => {{ window.__calls.push(name); return Promise.resolve(); }};
+        window.__HOMEPLAYER_BRIDGE__ = {{
+            capabilities: () => ["moonlight"],
+            launch: said("launch"),
+            hideOverlay: said("hideOverlay"),
+            goHome: said("goHome"),
+            stopStream: said("stopStream"),
+            endStream: said("endStream"),
+        }};
+        window.__realFetch = window.__realFetch || window.fetch;
+        window.fetch = function (input, init) {{
+            const url = typeof input === "string" ? input : input.url;
+            const method = (init && init.method) || (typeof input === "string" ? "GET" : input.method);
+            window.__calls.push(method + " " + new URL(url).pathname);
+            return Promise.resolve(new Response(null, {{ status: {close_status} }}));
+        }};
+        "#
+    ))
+    .unwrap();
+}
+
+fn overlay_calls() -> Vec<String> {
+    js_sys::Array::from(&js_sys::eval("window.__calls").unwrap()).iter().filter_map(|v| v.as_string()).collect()
+}
+
+fn forget_overlay_calls() {
+    js_sys::eval("window.fetch = window.__realFetch; delete window.__HOMEPLAYER_BRIDGE__;").unwrap();
+}
+
+/// The overlay's page, opened on the in-game menu as the shell opens it.
+async fn game_menu() -> web_sys::HtmlElement {
+    use home_player_web::components::system_overlay::SystemOverlay;
+    let doc = web_sys::window().unwrap().document().unwrap();
+    let container = doc.create_element("div").unwrap().dyn_into::<web_sys::HtmlElement>().unwrap();
+    doc.body().unwrap().append_child(&container).unwrap();
+    mount_to(container.clone(), || view! { <SystemOverlay /> });
+    js_sys::eval(r#"window.__HOMEPLAYER_OVERLAY__("game")"#).unwrap();
+    gloo_timers::future::TimeoutFuture::new(50).await;
+    container
+}
+
+fn click(container: &web_sys::HtmlElement, testid: &str) {
+    container
+        .query_selector(&format!("[data-testid={testid}]"))
+        .unwrap()
+        .unwrap_or_else(|| panic!("no {testid}"))
+        .dyn_into::<web_sys::HtmlElement>()
+        .unwrap()
+        .click();
+}
+
+#[wasm_bindgen_test]
+async fn the_game_menu_offers_quitting_and_steers_by_remote() {
+    record_overlay_calls(204);
+    let menu = game_menu().await;
+    let buttons = menu.query_selector_all(".game-menu button").unwrap();
+    let navs: Vec<String> = (0..buttons.length())
+        .filter_map(|i| buttons.item(i))
+        .filter_map(|n| n.dyn_into::<web_sys::Element>().ok())
+        .map(|e| e.get_attribute("data-nav").unwrap_or_default())
+        .collect();
+    assert_eq!(navs, vec!["resume", "home", "quit", "vol-down", "vol-up", "power"]);
+    let quit = menu.query_selector("[data-testid=game-quit]").unwrap().unwrap();
+    assert_eq!(quit.text_content().as_deref(), Some("Quit game"));
+    // Back to the game stays the one the remote lands on.
+    let primary = menu.query_selector(".game-menu [data-primary]").unwrap().unwrap();
+    assert_eq!(primary.get_attribute("data-testid").as_deref(), Some("game-resume"));
+    menu.remove();
+    forget_overlay_calls();
+}
+
+#[wasm_bindgen_test]
+async fn home_player_ends_the_stream_and_goes_home() {
+    record_overlay_calls(204);
+    let menu = game_menu().await;
+    click(&menu, "game-home");
+    gloo_timers::future::TimeoutFuture::new(50).await;
+    // The game keeps running on the PC; only the stream ends.
+    assert_eq!(overlay_calls(), vec!["endStream", "goHome"]);
+    menu.remove();
+    forget_overlay_calls();
+}
+
+#[wasm_bindgen_test]
+async fn quit_game_closes_it_on_the_pc_then_ends_the_stream() {
+    record_overlay_calls(204);
+    let menu = game_menu().await;
+    click(&menu, "game-quit");
+    gloo_timers::future::TimeoutFuture::new(50).await;
+    assert_eq!(overlay_calls(), vec!["POST /gaming/close", "endStream", "goHome"]);
+    menu.remove();
+    forget_overlay_calls();
+}
+
+#[wasm_bindgen_test]
+async fn quit_game_that_would_not_close_still_goes_home() {
+    // Out is what was asked for; the game left running is what the next
+    // launch's "Quit it and play" is for.
+    record_overlay_calls(502);
+    let menu = game_menu().await;
+    click(&menu, "game-quit");
+    gloo_timers::future::TimeoutFuture::new(50).await;
+    assert_eq!(overlay_calls(), vec!["POST /gaming/close", "endStream", "goHome"]);
+    menu.remove();
+    forget_overlay_calls();
+}

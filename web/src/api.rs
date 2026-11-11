@@ -271,6 +271,12 @@ pub async fn launch_leave(base: &str, item_id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Quit what runs on the gaming PC, as the in-game menu's "Quit game".
+pub async fn close_game_app(base: &str) -> Result<(), String> {
+    let url = format!("{}/gaming/close", base.trim_end_matches('/'));
+    send_ok(&url, Request::post(&url)).await
+}
+
 /// Tell the backend this box's Moonlight is streaming, so the TV counts as in
 /// use. Not on launch: a game's page starts one only to wake the PC.
 pub async fn report_stream_started(base: &str) -> Result<(), String> {

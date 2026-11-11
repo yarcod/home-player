@@ -71,6 +71,17 @@ fn close() {
     });
 }
 
+/// Out of the game to the homescreen. Moonlight is ended the way any stream
+/// ends, so the homescreen and the backend do what they always do then: the
+/// claim counts down its grace period, and the game left running on the PC
+/// resumes if it is started again.
+async fn end_stream_and_go_home() {
+    bridge::end_stream().await;
+    if let Err(e) = bridge::go_home().await {
+        leptos::logging::error!("go home: {e}");
+    }
+}
+
 #[component]
 pub fn SystemOverlay() -> impl IntoView {
     let mode = create_rw_signal(None::<OverlayMode>);
@@ -132,6 +143,22 @@ pub fn SystemOverlay() -> impl IntoView {
             });
         }
     };
+    // Quit what runs on the PC first: ending the stream alone would leave it
+    // there to resume. Out is what was asked for, so home even if it won't quit
+    // (the next launch then offers to quit it).
+    let quit = {
+        let base = base.clone();
+        move || {
+            let base = base.clone();
+            busy.set(Some("Quitting the game…"));
+            spawn_local(async move {
+                if let Err(e) = api::close_game_app(&base).await {
+                    leptos::logging::warn!("quit game: {e}");
+                }
+                end_stream_and_go_home().await;
+            });
+        }
+    };
     let volume = move |step: &'static str| {
         let base = base.clone();
         spawn_local(async move {
@@ -168,6 +195,7 @@ pub fn SystemOverlay() -> impl IntoView {
                     }.into_view()
                 }
                 (Some(OverlayMode::Game), None) => {
+                    let quit = quit.clone();
                     let down = volume.clone();
                     let up = volume.clone();
                     view! {
@@ -175,10 +203,12 @@ pub fn SystemOverlay() -> impl IntoView {
                             <button class="hero-btn primary" data-nav="resume" data-primary data-testid="game-resume"
                                     on:click=move |_| close()>"Back to game"</button>
                             <button class="hero-btn" data-nav="home" data-testid="game-home"
-                                    on:click=move |_| spawn_local(async { let _ = bridge::go_home().await; })>
+                                    on:click=move |_| spawn_local(end_stream_and_go_home())>
                                 "Home Player"
                             </button>
                             <div class="system-small">
+                                <button class="hero-btn" data-nav="quit" data-testid="game-quit"
+                                        on:click=move |_| quit()>"Quit game"</button>
                                 <button class="hero-btn" data-nav="vol-down" data-testid="game-volume-down"
                                         on:click=move |_| down("down")>"Volume −"</button>
                                 <button class="hero-btn" data-nav="vol-up" data-testid="game-volume-up"
