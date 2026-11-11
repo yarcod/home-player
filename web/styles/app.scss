@@ -512,9 +512,6 @@ body:not(.keys) .overlay-panel .hero-btn:hover, body:not(.keys) .overlay-panel .
 .browse-title { font-size: 5.2rem; font-weight: 600; letter-spacing: -.02em; line-height: 1.1; }
 .browse-count { color: var(--text-dim); }
 .browse-open-store { margin-left: auto; }
-// The chip takes the free space, and the heading its breathing room from the grid.
-.browse-header.filtered { margin-bottom: 2rem; }
-.browse-header.filtered .browse-open-store { margin-left: 0; }
 .browse-chips { display: flex; gap: 1.2rem; margin: 2rem -4rem 1rem -1rem; padding: 1rem 4rem 1rem 1rem; overflow-x: auto; scrollbar-width: none;
                 @include glow-room(true);
                 // Chips stay put: 3rem above, 2rem below, and flush with the screen's inset at both ends.
@@ -528,6 +525,8 @@ body:not(.keys) .overlay-panel .hero-btn:hover, body:not(.keys) .overlay-panel .
 // Above the grid and rail, so the scrim catches every click off the menu. Nothing
 // around it scrolls, so the menu can't be clipped; its own overflow is for a long list.
 .filter-anchor { position: relative; z-index: 20; flex: none; margin-left: auto; }
+// Right-aligned on its own, and beside the store's Open button when there is one.
+.browse-open-store + .filter-anchor { margin-left: 0; }
 .filter-chip { display: inline-flex; align-items: center; gap: 1.2rem; height: 5.6rem; padding: 0 2rem 0 2.6rem; border-radius: 99rem; font-weight: 600;
                outline: none; background: var(--glass); border: .15rem solid var(--hair);
                transition: transform .18s ease, background .18s ease, box-shadow .18s ease; }

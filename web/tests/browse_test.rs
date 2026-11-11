@@ -525,20 +525,36 @@ fn focused_is(selector: &str) -> bool {
     focused().matches(selector).unwrap()
 }
 
-/// From a mounted list up onto the chip and into its menu, as the remote goes.
+/// From a mounted list up over the store row onto the filter chip and into its
+/// menu, as the remote goes. Only for a list with no Open button in the way.
 async fn open_menu() {
     assert!(browse::enter_bar(), "the bar must take focus");
+    assert!(focused_is(".browse-chip"), "the store row comes first");
+    browse::bar_press(Direction::Up);
+    assert!(focused_is(".filter-chip"));
     assert_eq!(browse::bar_press(Direction::Select), BarPress::Stayed);
     settle().await;
     assert!(filter_menu::is_open(), "Select on the chip opens the menu");
 }
 
+fn press_chip(container: &web_sys::HtmlElement, label: &str) {
+    find(container, &format!("[data-nav=chip-{label}]"))
+        .unwrap()
+        .dyn_into::<web_sys::HtmlElement>()
+        .unwrap()
+        .click();
+}
+
 #[wasm_bindgen_test]
-async fn games_get_a_right_hand_chip_instead_of_the_row() {
+async fn games_keep_their_store_row_and_add_a_right_hand_filter_chip() {
     stub_catalogue(0);
     let container = mount_games("");
     settle().await;
-    assert!(find(&container, "[data-testid=browse-chips]").is_none());
+    let chips = find(&container, "[data-testid=browse-chips]").expect("the store row stays");
+    let labels: Vec<String> = (0..chips.children().length())
+        .map(|i| chips.children().item(i).unwrap().text_content().unwrap().trim().to_string())
+        .collect();
+    assert_eq!(labels, SOURCES.iter().map(|(_, l)| l.to_string()).collect::<Vec<_>>());
     assert!(find(&container, ".browse-header .filter-chip").is_some());
     assert_eq!(chip_text(&container), "Filters");
     let chip = find(&container, ".filter-chip").unwrap();
@@ -568,9 +584,6 @@ async fn choosing_installed_filters_the_list_and_leaves_the_menu_open() {
     assert!(!fetched()[0].contains("installed"));
 
     open_menu().await;
-    // All is what's in force, so that's where the menu opens.
-    assert_eq!(focused_text(), "All");
-    filter_menu::press(Direction::Up);
     assert_eq!(focused_text(), "Installed");
     filter_menu::press(Direction::Select);
     settle().await;
@@ -594,23 +607,26 @@ async fn the_store_and_installed_filters_combine() {
     stub_catalogue(3);
     let container = mount_games("");
     settle().await;
-    open_menu().await;
-    filter_menu::press(Direction::Down); // All -> Steam
-    assert_eq!(focused_text(), "Steam");
-    filter_menu::press(Direction::Select);
+    press_chip(&container, "Steam");
     settle().await;
-    filter_menu::press(Direction::Up);
-    filter_menu::press(Direction::Up);
+    find(&container, ".filter-chip").unwrap().dyn_into::<web_sys::HtmlElement>().unwrap().click();
+    settle().await;
     assert_eq!(focused_text(), "Installed");
     filter_menu::press(Direction::Select);
     settle().await;
 
-    assert_eq!(chip_text(&container), "Installed · Steam");
+    assert_eq!(chip_text(&container), "Installed");
     let last = fetched().pop().unwrap();
     assert!(last.contains("source=steam") && last.contains("installed=true"), "{last}");
     assert_eq!(find(&container, ".browse-title").unwrap().text_content().unwrap(), "Steam library");
 
+    // And the other way round: a store chosen after Installed keeps it.
     filter_menu::close();
+    press_chip(&container, "Epic");
+    settle().await;
+    let last = fetched().pop().unwrap();
+    assert!(last.contains("source=epic") && last.contains("installed=true"), "{last}");
+
     container.remove();
     unstub_fetch();
 }
@@ -620,10 +636,42 @@ async fn arriving_from_a_store_flare_starts_filtered_with_a_single_load() {
     stub_catalogue(3);
     let container = mount_games("steam");
     settle().await;
-    assert_eq!(chip_text(&container), "Steam");
+    assert!(find(&container, "[data-nav=chip-Steam]").unwrap().matches(".active").unwrap());
+    assert_eq!(chip_text(&container), "Filters");
     let asked = fetched();
     assert_eq!(asked.len(), 1, "the seeded filter is not a change: {asked:?}");
     assert!(asked[0].contains("source=steam"));
+    container.remove();
+    unstub_fetch();
+}
+
+#[wasm_bindgen_test]
+async fn a_store_shows_its_open_button() {
+    stub_catalogue(3);
+    let container = mount_games("");
+    settle().await;
+    assert!(find(&container, "[data-testid=browse-open-store]").is_none());
+    press_chip(&container, "Steam");
+    settle().await;
+    let open = find(&container, "[data-testid=browse-open-store]").expect("Open Steam is back");
+    assert_eq!(open.text_content().unwrap().trim(), "Open Steam");
+    container.remove();
+    unstub_fetch();
+}
+
+#[wasm_bindgen_test]
+async fn up_from_the_store_row_reaches_the_header_and_down_returns() {
+    stub_catalogue(3);
+    let container = mount_games("steam");
+    settle().await;
+    assert!(browse::enter_bar());
+    assert!(focused_is("[data-nav=chip-Steam]"), "Up from the list lands on the store in use");
+    browse::bar_press(Direction::Up);
+    assert!(focused_is("[data-testid=browse-open-store]"));
+    browse::bar_press(Direction::Right);
+    assert!(focused_is(".filter-chip"));
+    browse::bar_press(Direction::Down);
+    assert!(focused_is("[data-nav=chip-Steam]"));
     container.remove();
     unstub_fetch();
 }
@@ -653,15 +701,23 @@ async fn a_filter_matching_nothing_can_still_be_undone() {
     let container = mount_games("steam");
     settle().await;
     assert!(browse::enter_bar(), "an empty list must not strand the remote");
-    assert!(focused_is(".filter-chip"));
+    assert!(focused_is("[data-nav=chip-Steam]"));
+    browse::bar_press(Direction::Left);
     browse::bar_press(Direction::Select);
     settle().await;
-    assert_eq!(focused_text(), "Steam");
-    filter_menu::press(Direction::Up);
+    assert!(!fetched().pop().unwrap().contains("source="));
+
+    // Installed, too, can be taken back off an empty list.
+    browse::bar_press(Direction::Up);
+    browse::bar_press(Direction::Select);
+    settle().await;
+    filter_menu::press(Direction::Select);
+    settle().await;
+    assert!(fetched().pop().unwrap().contains("installed=true"));
     filter_menu::press(Direction::Select);
     settle().await;
     assert_eq!(chip_text(&container), "Filters");
-    assert!(!fetched().pop().unwrap().contains("source="));
+    assert!(!fetched().pop().unwrap().contains("installed"));
     filter_menu::close();
     container.remove();
     unstub_fetch();
