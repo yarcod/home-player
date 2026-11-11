@@ -11,6 +11,7 @@ use crate::app_events::AppEvent;
 use crate::bridge;
 use crate::components::app_launch::{self, AppLaunch};
 use crate::components::details_page::{self, Opening, PlayFrom};
+use crate::game_state::{self, Follow, Heard};
 use crate::model::Item;
 use crate::motion::{self, Level, Rect};
 use crate::transition::{timeout_ms, Effect, Event, Kind, Phase, Transition};
@@ -33,6 +34,11 @@ const RADIUS_REM: f64 = 1.8;
 const SPOT_MS: u32 = 520;
 /// The spotlight's words fade in and out this long.
 const SPOT_FADE_MS: u32 = 200;
+/// A stream held for its game is checked on this often.
+const HOLD_STEP_MS: u32 = 1_000;
+/// The window hold reveals by itself if not renewed (35 s, see the KWin
+/// script): a stream held for its game renews it this often.
+const HOLD_RENEW_MS: u32 = 20_000;
 
 /// Where a game's poster waits for its stream, on a screen `width` wide: the
 /// same spot whichever game it is, so the wait always looks the same.
@@ -161,6 +167,8 @@ pub struct Launcher {
     settling: StoredValue<bool>,
     /// The film is on its way out under the black.
     leaving: StoredValue<bool>,
+    /// What the gaming PC says of the game being launched or played.
+    follow: StoredValue<Option<Follow>>,
 }
 
 impl Launcher {
@@ -188,6 +196,7 @@ impl Launcher {
             matched: store_value(false),
             settling: store_value(false),
             leaving: store_value(false),
+            follow: store_value(None),
         };
         // The film was closed: the launch is over. A game's ends with its stream.
         create_effect(move |_| {
@@ -265,6 +274,8 @@ impl Launcher {
         }));
         self.abandon.set_value(Some(abandon));
         self.spawned.set_value(false);
+        // Until `follow_game` says which game it is, nothing is heard of it.
+        self.follow.set_value(None);
         self.run.update_value(|r| *r = r.wrapping_add(1));
         self.send(Event::Pressed(Kind::Game));
     }
@@ -342,11 +353,82 @@ impl Launcher {
         self.run.get_value() == token && self.game_holding()
     }
 
+    /// Follow what the gaming PC says of `item_id`, the game just launched
+    /// with `play_game`, starting from what was last heard of it.
+    pub fn follow_game(&self, item_id: &str) {
+        let last = game_state::last_heard(item_id);
+        self.follow.set_value(Some(Follow::new(item_id, last.as_deref())));
+    }
+
     /// Moonlight says its stream started. Only one started for this launch
-    /// takes it in.
-    pub fn stream_started(&self) {
-        if self.game_holding() && self.spawned.get_value() {
+    /// takes it in: at once, or once the game is on screen if the gaming PC
+    /// says it is starting it (see `game_state`). True while it is held for that.
+    pub fn stream_started(&self) -> bool {
+        if !(self.game_holding() && self.spawned.get_value()) {
+            return false;
+        }
+        let limit = self.follow.try_update_value(|f| f.as_mut().and_then(Follow::stream_started)).flatten();
+        if limit.is_none() {
             self.send(Event::Ready);
+            return false;
+        }
+        self.hold_for_game();
+        true
+    }
+
+    /// Keep the started stream held until its game is on screen or it has
+    /// waited long enough, renewing the window hold meanwhile.
+    fn hold_for_game(&self) {
+        let this = *self;
+        let run = self.run.get_value();
+        spawn_local(async move {
+            // Renewed now: the hold was set up when Moonlight was spawned.
+            bridge::hold_front(true).await;
+            let mut waited = 0;
+            loop {
+                gloo_timers::future::TimeoutFuture::new(HOLD_STEP_MS).await;
+                waited += HOLD_STEP_MS;
+                let waiting = this.follow.with_value(|f| f.as_ref().is_some_and(Follow::waiting));
+                if this.run.get_value() != run || !this.game_holding() || !waiting {
+                    return;
+                }
+                if this.follow.with_value(|f| f.as_ref().is_some_and(|f| f.due(waited))) {
+                    web_sys::console::warn_1(&"home-player: the game never said it was on screen; showing the stream".into());
+                    this.send(Event::Ready);
+                    return;
+                }
+                if waited % HOLD_RENEW_MS == 0 {
+                    bridge::hold_front(true).await;
+                }
+            }
+        });
+    }
+
+    /// What the gaming PC says `item_id` is doing (see `game_state`). Only the
+    /// game followed counts.
+    pub fn game_state(&self, item_id: &str, phase: &str) {
+        let heard = self
+            .follow
+            .try_update_value(|f| match f {
+                Some(f) if f.item_id == item_id => f.hear(phase),
+                _ => Heard::Nothing,
+            })
+            .unwrap_or(Heard::Nothing);
+        match heard {
+            Heard::Nothing => {}
+            Heard::Reveal => {
+                if self.game_holding() && self.spawned.get_value() {
+                    self.send(Event::Ready);
+                }
+            }
+            // The game quit: home comes back now, over the stream winding down.
+            Heard::Return => {
+                if self.kind() == Kind::Game && self.phase.get_untracked() == Phase::Content {
+                    spawn_local(bridge::bring_front());
+                    self.lights_up();
+                }
+            }
+            Heard::EndStream => spawn_local(bridge::end_stream()),
         }
     }
 
@@ -401,6 +483,8 @@ impl Launcher {
     /// it could be revealed goes home as Back does. One that never started is a
     /// failure, and says so (see `Event::Failed`).
     pub fn stream_ended(&self, started: bool) {
+        // Whatever the PC says of its game from now on is about no stream.
+        self.follow.set_value(None);
         if self.kind() != Kind::Game {
             return;
         }
@@ -628,6 +712,11 @@ impl Launcher {
             Effect::RevealContent if self.kind() == Kind::Game => {
                 // The stream comes forward over the black; the kiosk stays on it
                 // underneath, with home put back behind it for when the game ends.
+                self.follow.update_value(|f| {
+                    if let Some(f) = f {
+                        f.revealed();
+                    }
+                });
                 self.abandon.set_value(None);
                 self.spawned.set_value(false);
                 self.details.set(None);

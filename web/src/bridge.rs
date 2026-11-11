@@ -123,6 +123,17 @@ pub async fn go_home() -> Result<(), String> {
     call_async("goHome", &js_sys::Array::new()).await
 }
 
+/// Bring the homescreen forward as it is, over a stream still winding down
+/// after its game quit. Nothing happens on a host without a shell.
+pub async fn bring_front() {
+    if !has_fn("bringFront") {
+        return;
+    }
+    if let Err(e) = call_async("bringFront", &js_sys::Array::new()).await {
+        web_sys::console::warn_1(&format!("home-player: bringFront failed: {e}").into());
+    }
+}
+
 /// Keep the homescreen in front while an app or stream opens behind it, so the
 /// transition plays out over it (`true`), or stop holding without showing what
 /// opened (`false`, the way back). Nothing happens on a host without a shell.

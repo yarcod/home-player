@@ -10,6 +10,7 @@ pub mod config;
 pub mod dispatch;
 pub mod dom_nav;
 pub mod freshness;
+pub mod game_state;
 pub mod hero;
 pub mod history;
 pub mod input;
