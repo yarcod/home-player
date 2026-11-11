@@ -75,6 +75,15 @@ Setup on the box:
 
 Gamepad Guide is Home too.
 
+Gamepads are picked up whenever they connect (the shell looks at
+`/dev/input` every two seconds), so a Bluetooth pad that pairs after start, or
+wakes from sleep, works without a restart. Which face button confirms follows
+the letters on the pad, set by `HOMEPLAYER_GAMEPAD_LAYOUT`:
+
+- `nintendo` (the default): A, on the right, confirms; B, at the bottom, goes
+  back. For the 8BitDo SN30 Pro+ in X-input mode, which reports by position.
+- `xbox`: A, at the bottom, confirms; B, on the right, goes back.
+
 ## CEC support
 
 Build with `--features cec` (requires libcec dev headers) to enable HDMI-CEC

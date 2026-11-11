@@ -84,7 +84,7 @@ fn node_id(path: &Path) -> Option<NodeId> {
     Some((path.to_path_buf(), meta.ino(), meta.ctime_nsec() + meta.ctime() * 1_000_000_000))
 }
 
-fn event_nodes() -> Vec<NodeId> {
+pub(crate) fn event_nodes() -> Vec<NodeId> {
     let Ok(dir) = std::fs::read_dir("/dev/input") else { return Vec::new() };
     dir.filter_map(|e| e.ok())
         .filter(|e| e.file_name().to_string_lossy().starts_with("event"))

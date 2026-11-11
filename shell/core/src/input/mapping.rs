@@ -63,9 +63,10 @@ impl InputEvent {
 }
 
 // --- evdev codes (linux/input-event-codes.h) ---
-pub const BTN_SOUTH: u16 = 0x130; // A / cross -> select
-pub const BTN_EAST: u16 = 0x131; // B / circle -> back
-pub const BTN_NORTH: u16 = 0x133; // Y / triangle -> info (open detail overlay)
+// The kernel names face buttons by position, not by label.
+pub const BTN_SOUTH: u16 = 0x130; // bottom face button
+pub const BTN_EAST: u16 = 0x131; // right face button
+pub const BTN_NORTH: u16 = 0x133; // top face button -> info (open detail overlay)
 pub const BTN_MODE: u16 = 0x13c; // Guide / PS / Home -> home
 pub const KEY_UP: u16 = 103;
 pub const KEY_DOWN: u16 = 108;
@@ -74,10 +75,47 @@ pub const KEY_RIGHT: u16 = 106;
 pub const KEY_ENTER: u16 = 28;
 pub const KEY_ESC: u16 = 1;
 
+/// Which face button confirms and which goes back, so the meaning on screen
+/// matches the letter printed on the pad.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GamepadLayout {
+    /// A on the right confirms, B at the bottom goes back: the household's
+    /// 8BitDo SN30 Pro+ pads, which report positionally in X-input mode.
+    Nintendo,
+    /// A at the bottom confirms, B on the right goes back.
+    Xbox,
+}
+
+impl GamepadLayout {
+    /// `HOMEPLAYER_GAMEPAD_LAYOUT`: "xbox" or "nintendo". Unset, empty or
+    /// anything else is Nintendo, the pads this box is used with.
+    pub fn from_setting(value: Option<&str>) -> Self {
+        match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            Some("xbox") => GamepadLayout::Xbox,
+            _ => GamepadLayout::Nintendo,
+        }
+    }
+
+    fn confirm(self) -> u16 {
+        match self {
+            GamepadLayout::Nintendo => BTN_EAST,
+            GamepadLayout::Xbox => BTN_SOUTH,
+        }
+    }
+
+    fn back(self) -> u16 {
+        match self {
+            GamepadLayout::Nintendo => BTN_SOUTH,
+            GamepadLayout::Xbox => BTN_EAST,
+        }
+    }
+}
+
 /// Map a gamepad key code plus current D-pad hat axis values to a Dir.
 /// `dpad_x`/`dpad_y` are ABS_HAT0X / ABS_HAT0Y (-1, 0, +1); when nonzero
-/// they take precedence (hat motion). Otherwise `code` is a key press.
-pub fn map_gamepad(code: u16, dpad_x: i32, dpad_y: i32) -> Option<Dir> {
+/// they take precedence (hat motion). Otherwise `code` is a key press, and
+/// `layout` decides which face button confirms and which goes back.
+pub fn map_gamepad(layout: GamepadLayout, code: u16, dpad_x: i32, dpad_y: i32) -> Option<Dir> {
     if dpad_y < 0 {
         return Some(Dir::Up);
     }
@@ -91,8 +129,10 @@ pub fn map_gamepad(code: u16, dpad_x: i32, dpad_y: i32) -> Option<Dir> {
         return Some(Dir::Right);
     }
     match code {
-        BTN_SOUTH | KEY_ENTER => Some(Dir::Select),
-        BTN_EAST | KEY_ESC => Some(Dir::Back),
+        c if c == layout.confirm() => Some(Dir::Select),
+        c if c == layout.back() => Some(Dir::Back),
+        KEY_ENTER => Some(Dir::Select),
+        KEY_ESC => Some(Dir::Back),
         BTN_NORTH => Some(Dir::Info),
         BTN_MODE => Some(Dir::Home),
         KEY_UP => Some(Dir::Up),
@@ -217,32 +257,57 @@ mod tests {
 
     #[test]
     fn gamepad_dpad_hat_takes_precedence() {
-        assert_eq!(map_gamepad(0, 0, -1), Some(Dir::Up));
-        assert_eq!(map_gamepad(0, 0, 1), Some(Dir::Down));
-        assert_eq!(map_gamepad(0, -1, 0), Some(Dir::Left));
-        assert_eq!(map_gamepad(0, 1, 0), Some(Dir::Right));
+        assert_eq!(map_gamepad(GamepadLayout::Xbox, 0, 0, -1), Some(Dir::Up));
+        assert_eq!(map_gamepad(GamepadLayout::Xbox, 0, 0, 1), Some(Dir::Down));
+        assert_eq!(map_gamepad(GamepadLayout::Xbox, 0, -1, 0), Some(Dir::Left));
+        assert_eq!(map_gamepad(GamepadLayout::Xbox, 0, 1, 0), Some(Dir::Right));
     }
 
     #[test]
-    fn gamepad_face_buttons() {
-        assert_eq!(map_gamepad(BTN_SOUTH, 0, 0), Some(Dir::Select));
-        assert_eq!(map_gamepad(BTN_EAST, 0, 0), Some(Dir::Back));
-        assert_eq!(map_gamepad(BTN_NORTH, 0, 0), Some(Dir::Info));
+    fn xbox_layout_confirms_with_the_bottom_button() {
+        let x = GamepadLayout::Xbox;
+        assert_eq!(map_gamepad(x, BTN_SOUTH, 0, 0), Some(Dir::Select));
+        assert_eq!(map_gamepad(x, BTN_EAST, 0, 0), Some(Dir::Back));
+        assert_eq!(map_gamepad(x, BTN_NORTH, 0, 0), Some(Dir::Info));
+    }
+
+    #[test]
+    fn nintendo_layout_confirms_with_a_on_the_right() {
+        // An 8BitDo SN30 Pro+ in X-input mode: A (right) is BTN_EAST,
+        // B (bottom) is BTN_SOUTH. The labels decide, not the position.
+        let n = GamepadLayout::Nintendo;
+        assert_eq!(map_gamepad(n, BTN_EAST, 0, 0), Some(Dir::Select));
+        assert_eq!(map_gamepad(n, BTN_SOUTH, 0, 0), Some(Dir::Back));
+        assert_eq!(map_gamepad(n, BTN_NORTH, 0, 0), Some(Dir::Info));
+        assert_eq!(map_gamepad(n, BTN_MODE, 0, 0), Some(Dir::Home));
+        // A keyboard's Enter and Esc mean the same whatever the pads are.
+        assert_eq!(map_gamepad(n, KEY_ENTER, 0, 0), Some(Dir::Select));
+        assert_eq!(map_gamepad(n, KEY_ESC, 0, 0), Some(Dir::Back));
+    }
+
+    #[test]
+    fn layout_setting() {
+        assert_eq!(GamepadLayout::from_setting(None), GamepadLayout::Nintendo);
+        assert_eq!(GamepadLayout::from_setting(Some("nintendo")), GamepadLayout::Nintendo);
+        assert_eq!(GamepadLayout::from_setting(Some("xbox")), GamepadLayout::Xbox);
+        assert_eq!(GamepadLayout::from_setting(Some(" XBOX ")), GamepadLayout::Xbox);
+        assert_eq!(GamepadLayout::from_setting(Some("")), GamepadLayout::Nintendo);
+        assert_eq!(GamepadLayout::from_setting(Some("sega")), GamepadLayout::Nintendo);
     }
 
     #[test]
     fn gamepad_arrow_keys() {
-        assert_eq!(map_gamepad(KEY_UP, 0, 0), Some(Dir::Up));
-        assert_eq!(map_gamepad(KEY_DOWN, 0, 0), Some(Dir::Down));
-        assert_eq!(map_gamepad(KEY_LEFT, 0, 0), Some(Dir::Left));
-        assert_eq!(map_gamepad(KEY_RIGHT, 0, 0), Some(Dir::Right));
-        assert_eq!(map_gamepad(KEY_ENTER, 0, 0), Some(Dir::Select));
-        assert_eq!(map_gamepad(KEY_ESC, 0, 0), Some(Dir::Back));
+        assert_eq!(map_gamepad(GamepadLayout::Xbox, KEY_UP, 0, 0), Some(Dir::Up));
+        assert_eq!(map_gamepad(GamepadLayout::Xbox, KEY_DOWN, 0, 0), Some(Dir::Down));
+        assert_eq!(map_gamepad(GamepadLayout::Xbox, KEY_LEFT, 0, 0), Some(Dir::Left));
+        assert_eq!(map_gamepad(GamepadLayout::Xbox, KEY_RIGHT, 0, 0), Some(Dir::Right));
+        assert_eq!(map_gamepad(GamepadLayout::Xbox, KEY_ENTER, 0, 0), Some(Dir::Select));
+        assert_eq!(map_gamepad(GamepadLayout::Xbox, KEY_ESC, 0, 0), Some(Dir::Back));
     }
 
     #[test]
     fn gamepad_unknown_code_is_none() {
-        assert_eq!(map_gamepad(9999, 0, 0), None);
+        assert_eq!(map_gamepad(GamepadLayout::Xbox, 9999, 0, 0), None);
     }
 
     #[test]
@@ -263,7 +328,7 @@ mod tests {
 
     #[test]
     fn gamepad_guide_button_is_home() {
-        assert_eq!(map_gamepad(BTN_MODE, 0, 0), Some(Dir::Home));
+        assert_eq!(map_gamepad(GamepadLayout::Xbox, BTN_MODE, 0, 0), Some(Dir::Home));
     }
 
     #[test]
