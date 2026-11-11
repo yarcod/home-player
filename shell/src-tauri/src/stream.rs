@@ -43,6 +43,10 @@ fn is_current(id: u64) -> bool {
 fn scan_output(pipe: impl Read + Send + 'static, id: u64, started: Arc<AtomicBool>) {
     std::thread::spawn(move || {
         for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+            // Moonlight keeps no log of its own on Linux. The shell's stderr is
+            // its unit's journal, so this is the only record of what a stream
+            // saw (gamepads found, decoder chosen, why it quit).
+            eprintln!("moonlight: {line}");
             if line_means_started(&line) && is_current(id) && !started.swap(true, Ordering::SeqCst) {
                 LIVE.store(true, Ordering::SeqCst);
                 emit(StreamEvent::Started);
