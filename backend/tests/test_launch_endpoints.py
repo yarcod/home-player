@@ -210,3 +210,59 @@ async def test_unknown_store_is_404(manager):
     async with _client_with(manager, FakeHost()) as client:
         assert (await client.post("/stores/steam/launch", json={})).status_code == 404
         assert (await client.get("/stores")).json() == []
+
+
+class PreparingManager(RecordingManager):
+    def __init__(self):
+        super().__init__()
+        self.prepared: list[tuple] = []
+        self.left: list[str] = []
+
+    async def prepare(self, item_id, vm_host, sunshine_app, profile):
+        self.prepared.append((item_id, vm_host, sunshine_app, profile))
+        await super().prepare(item_id, vm_host, sunshine_app, profile)
+
+    async def leave(self, item_id):
+        self.left.append(item_id)
+        return await super().leave(item_id)
+
+
+def _app_with(manager, host, tmp_path):
+    from home_player.gpu_profiles import GpuProfileStore
+
+    return create_app(
+        cache=games_cache(),
+        launch_manager=manager,
+        sunshine_host=host,
+        gpu_profile_store=GpuProfileStore(tmp_path / "profiles.json"),
+    )
+
+
+def _client_for(app):
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+
+
+async def test_prepare_claims_with_the_profile_a_launch_would_use(tmp_path):
+    manager = PreparingManager()
+    app = _app_with(manager, FakeHost(), tmp_path)
+    async with _client_for(app) as c:
+        assert (await c.post("/games/gamesync:7/prepare")).status_code == 202
+        assert manager.prepared == [("gamesync:7", "gaming", "Elden Ring", "Q-8C")]
+        # A saved share wins, as it does for a launch.
+        await c.put("/games/gamesync:7/gpu-profile", json={"profile": "Q-12C"})
+        await c.post("/games/gamesync:7/prepare")
+        assert manager.prepared[-1][3] == "Q-12C"
+        assert (await c.get("/games/gamesync:7/launch")).status_code == 200
+    # Nothing is streamed: what was last streamed, to resume, is left alone.
+    assert manager.started[0][0] == "gamesync:7"
+    assert app.state.stream["app"] is None
+
+
+async def test_prepare_unknown_or_unlaunchable_game(tmp_path):
+    manager = PreparingManager()
+    async with _client_for(_app_with(manager, FakeHost(), tmp_path)) as c:
+        assert (await c.post("/games/gamesync:999/prepare")).status_code == 404
+    app = create_app(cache=games_cache_without_moonlight_candidate(), launch_manager=manager)
+    async with _client_for(app) as c:
+        assert (await c.post("/games/gamesync:8/prepare")).status_code == 409
+    assert manager.prepared == []

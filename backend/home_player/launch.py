@@ -201,11 +201,27 @@ class LaunchManager:
             await self.cancel(item_id)
             return False
         if self._client is not None and self._owner.get(s.vm) == item_id:
-            self._cancel_release(s.vm)
-            self._release_at[s.vm] = time.time() + self._grace
-            self._releases[s.vm] = asyncio.create_task(self._release_later(s.vm))
+            self._keep(s.vm)
             await self._emit(s, phase, s.last["reason"], s.last["blocked_by"])
         return True
+
+    def _keep(self, vm: str) -> None:
+        """Hold the vm's claim for the grace period from now, then let it go."""
+        self._cancel_release(vm)
+        self._release_at[vm] = time.time() + self._grace
+        self._releases[vm] = asyncio.create_task(self._release_later(vm))
+
+    async def prepare(
+        self, item_id: str, vm_host: str, sunshine_app: str, profile: str | None
+    ) -> None:
+        """Claim the GPU and wake the PC with no game to stream yet, so it is
+        ready by the time someone picks one. Kept from the start, as after Back
+        on a game's page: every message says when the claim lets go, and a game
+        started meanwhile takes the claim over (see `start`)."""
+        await self.start(item_id, vm_host, sunshine_app, profile)
+        # Before the session's task first runs, so its first message has it.
+        if self._client is not None:
+            self._keep(self._sessions[item_id].vm)
 
     async def cancel(self, item_id: str) -> bool:
         s = self._sessions.get(item_id)

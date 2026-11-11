@@ -419,3 +419,52 @@ async def test_pairing_is_checked_once_the_pc_is_ready_not_before():
     await poll_until(lambda: sent and sent[-1]["phase"] == "ready")
     assert asked == ["gaming-1"]
     assert sent[-1]["action"]["value"] == "gaming-1\tElden Ring\t0421"
+
+
+async def test_prepare_keeps_the_claim_counting_down_from_the_start():
+    # "Prepare the gaming PC": claimed and waking with no game to stream, kept
+    # as after Back, so every message already says when it lets go.
+    sent, broadcast = collector()
+    client = FakeClient()
+    mgr = LaunchManager(client, broadcast, vm_map={}, default_profile="Q-8C", grace=0.2)
+    await mgr.prepare("gamesync:7", "gaming-1", "Elden Ring", "Q-12C")
+    await asyncio.sleep(0)
+    assert client.claims == [("gaming-1", "Q-12C", False)]
+    assert sent[-1]["release_at"] is not None
+    client.push(DOC_READY)
+    await poll_until(lambda: sent[-1]["phase"] == "ready")
+    assert sent[-1]["release_at"] is not None
+    await poll_until(lambda: client.deleted == ["gaming-1"])
+
+
+async def test_prepare_blocked_by_something_outranking_a_game_names_it():
+    sent, broadcast = collector()
+    client = FakeClient()
+    mgr = LaunchManager(client, broadcast, vm_map={}, default_profile="Q-8C", grace=60)
+    await mgr.prepare("gamesync:7", "gaming-1", "Elden Ring", None)
+    await asyncio.sleep(0)
+    assert sent[-1]["phase"] == "pending_confirmation"
+    assert sent[-1]["blocked_by"] == ["gaming-2"]
+    assert sent[-1]["release_at"] is not None
+    await mgr.aclose()
+
+
+async def test_a_game_started_after_prepare_takes_over_the_warm_claim():
+    sent, broadcast = collector()
+    client = FakeClient()
+    mgr = LaunchManager(client, broadcast, vm_map={}, default_profile="Q-8C", grace=0.05)
+    await mgr.prepare("gamesync:7", "gaming-1", "Elden Ring", None)
+    await asyncio.sleep(0)
+    await mgr.start("gamesync:8", "gaming-1", "Other", None)
+    await asyncio.sleep(0.15)
+    assert client.deleted == []
+    assert mgr._releases == {}
+    await mgr.aclose()
+
+
+async def test_prepare_without_a_gpu_manager_is_ready_at_once():
+    sent, broadcast = collector()
+    mgr = LaunchManager(None, broadcast, vm_map={}, default_profile="Q-8C")
+    await mgr.prepare("gamesync:7", "gaming", "Elden Ring", None)
+    assert sent[-1]["phase"] == "ready"
+    assert mgr._releases == {}

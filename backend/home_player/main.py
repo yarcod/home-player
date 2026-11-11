@@ -664,6 +664,23 @@ def create_app(
 
     @app.post("/games/{item_id}/launch", status_code=202)
     async def launch_game(item_id: str, body: LaunchBody | None = None) -> dict:
+        item, vm_host, sunshine_app, profile = await _game_to_claim(item_id, body)
+        await _start_stream(
+            item_id, item.title, vm_host, sunshine_app, profile, bool(body and body.replace)
+        )
+        return {"status": "started"}
+
+    @app.post("/games/{item_id}/prepare", status_code=202)
+    async def prepare_game(item_id: str) -> dict:
+        """Claim the GPU and wake the gaming PC for this game, without streaming
+        it, so the PC is ready by the time someone picks what to play. Nothing
+        runs on the PC yet, so what was last streamed is left as it was."""
+        _item, vm_host, sunshine_app, profile = await _game_to_claim(item_id, None)
+        await _launch_manager.prepare(item_id, vm_host, sunshine_app, profile)
+        return {"status": "started"}
+
+    async def _game_to_claim(item_id: str, body: LaunchBody | None):
+        """The game, where it streams from, and the GPU share to claim for it."""
         item = _find_game(item_id)
         if item is None:
             raise HTTPException(status_code=404, detail="unknown game")
@@ -687,10 +704,7 @@ def create_app(
         profile = chosen or (
             item.metadata.get("gpu_profile") if isinstance(item.metadata, dict) else None
         )
-        await _start_stream(
-            item_id, item.title, vm_host, sunshine_app, profile, bool(body and body.replace)
-        )
-        return {"status": "started"}
+        return item, vm_host, sunshine_app, profile
 
     async def _installing() -> bool:
         gamesync = registry.get("gamesync") if registry else None
