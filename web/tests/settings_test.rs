@@ -82,10 +82,26 @@ async fn settings_lists_every_language_by_its_own_name() {
         let checked = el.get_attribute("aria-checked").unwrap();
         assert_eq!(checked == "true", el.text_content().unwrap().trim() == "Svenska");
     }
-    // Choosing English changes the screen at once.
+    // Choosing English changes the screen at once, and is saved to the backend.
+    js_sys::eval(r#"
+        window.__puts = [];
+        window.__realFetch = window.__realFetch || window.fetch;
+        window.fetch = function (input, init) {
+            const url = typeof input === "string" ? input : input.url;
+            const method = (init && init.method) || (typeof input === "string" ? "GET" : input.method);
+            if (new URL(url).pathname === "/settings" && method === "PUT") {
+                const body = init && init.body !== undefined ? Promise.resolve(init.body) : input.clone().text();
+                body.then((b) => window.__puts.push(b));
+            }
+            return Promise.resolve(new Response(null, { status: 204 }));
+        };
+    "#).unwrap();
     items.item(names.iter().position(|n| n == "English").unwrap() as u32).unwrap()
         .unchecked_into::<web_sys::HtmlElement>().click();
     tick().await;
     assert_eq!(i18n::language(), "en");
     assert_eq!(text_of("language-button").trim(), "English");
+    let puts = js_sys::eval("JSON.stringify(window.__puts)").unwrap().as_string().unwrap();
+    js_sys::eval("window.fetch = window.__realFetch").unwrap();
+    assert_eq!(puts, r#"["{\"language\":\"en\"}"]"#);
 }
