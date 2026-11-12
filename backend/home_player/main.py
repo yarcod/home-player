@@ -17,7 +17,7 @@ import httpx
 from fastapi import FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from home_player.activity import PlaybackActivity
 from home_player.arrivals import ArrivalStore
@@ -47,6 +47,7 @@ from home_player.letters import letter_starts, sort_key
 from home_player.models import ActionType, Item
 from home_player.providers.waydroid import DEFAULT_ICON_DIR as DEFAULT_WAYDROID_ICON_DIR
 from home_player.providers.waydroid import icon_path
+from home_player.settings_store import SettingsStore
 from home_player.resolve import resolve_item, resolve_rows
 from home_player.sunshine import (
     PinRejected,
@@ -81,6 +82,10 @@ _JELLYFIN_ID = re.compile(
 
 def is_jellyfin_id(item_id: str) -> bool:
     return _JELLYFIN_ID.fullmatch(item_id) is not None
+
+
+class SettingsBody(BaseModel):
+    language: str = Field(pattern=r"^[a-z]{2,3}(-[A-Z]{2})?$")
 
 
 class GpuProfileBody(BaseModel):
@@ -270,6 +275,7 @@ def create_app(
     proxy_client: httpx.AsyncClient | None = None,
     icon_dirs: list[Path] | None = None,
     gpu_profile_store: GpuProfileStore | None = None,
+    settings_store: SettingsStore | None = None,
     arrival_store: ArrivalStore | None = None,
     gpu_client: GpuManagerClient | None = None,
     launch_manager: LaunchManager | None = None,
@@ -283,6 +289,9 @@ def create_app(
     _config = config or AppConfig()
     _gpu_profiles = gpu_profile_store or GpuProfileStore(
         Path.home() / ".config" / "home-player" / "gpu-profiles.json"
+    )
+    _settings = settings_store or SettingsStore(
+        Path.home() / ".config" / "home-player" / "settings.json"
     )
     _arrivals = arrival_store or ArrivalStore(
         Path.home() / ".config" / "home-player" / "arrivals.json"
@@ -703,6 +712,15 @@ def create_app(
         except HomeAssistantError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         return {"ok": True, "via": "home_assistant"}
+
+    @app.get("/settings")
+    async def get_settings() -> dict:
+        return {"language": _settings.language()}
+
+    @app.put("/settings", status_code=204)
+    async def put_settings(body: SettingsBody) -> None:
+        _settings.set_language(body.language)
+        await _ws_manager.broadcast({"type": "settings_updated", "language": body.language})
 
     @app.get("/games/{item_id}/gpu-profile")
     async def get_gpu_profile(item_id: str) -> dict:
