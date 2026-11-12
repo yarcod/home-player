@@ -2,7 +2,7 @@
 //! `t::*` functions (generated) look up the current language, then English.
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
 use leptos::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 include!(concat!(env!("OUT_DIR"), "/i18n_generated.rs"));
@@ -11,14 +11,41 @@ pub const DEFAULT: &str = "sv";
 const FALLBACK: &str = "en";
 
 thread_local! {
-    static LANGUAGE: RwSignal<String> = create_rw_signal(DEFAULT.to_string());
+    // The language itself lives here, so it survives its signal being disposed.
+    static CURRENT: RefCell<String> = RefCell::new(DEFAULT.to_string());
+    static SIGNAL: Cell<Option<RwSignal<String>>> = Cell::new(None);
     static BUNDLES: RefCell<HashMap<String, FluentBundle<FluentResource>>> =
         RefCell::new(HashMap::new());
 }
 
+/// The signal that makes reads reactive. Leptos ties a signal to the owner
+/// current at creation, so one first touched inside a component or effect is
+/// disposed with it; when that has happened, make a fresh one from `CURRENT`.
+/// `init` (called at startup, under no owner) avoids that in the app.
+fn signal() -> RwSignal<String> {
+    if let Some(s) = SIGNAL.with(|s| s.get()) {
+        if s.try_get_untracked().is_some() {
+            return s;
+        }
+    }
+    let s = create_rw_signal(CURRENT.with(|c| c.borrow().clone()));
+    SIGNAL.with(|c| c.set(Some(s)));
+    s
+}
+
+/// Create the language signal now, before any component can own it.
+pub fn init() {
+    signal();
+}
+
+#[doc(hidden)]
+pub fn forget_signal_for_test() {
+    SIGNAL.with(|s| s.set(None));
+}
+
 /// The current language tag. Tracked when read inside a reactive closure.
 pub fn language() -> String {
-    LANGUAGE.with(|l| l.get())
+    signal().get()
 }
 
 /// Switch language. False, and no change, for a tag we have no files for.
@@ -26,7 +53,8 @@ pub fn set_language(tag: &str) -> bool {
     if !LANGUAGES.iter().any(|(t, _)| *t == tag) {
         return false;
     }
-    LANGUAGE.with(|l| l.set(tag.to_string()));
+    CURRENT.with(|c| *c.borrow_mut() = tag.to_string());
+    signal().set(tag.to_string());
     true
 }
 

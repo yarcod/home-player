@@ -53,3 +53,17 @@ fn languages_name_themselves() {
     assert!(i18n::LANGUAGES.contains(&("sv", "Svenska")));
     assert!(i18n::LANGUAGES.contains(&("en", "English")));
 }
+
+#[wasm_bindgen_test]
+fn language_survives_the_owner_that_first_touched_it() {
+    i18n::forget_signal_for_test();
+    // First touch happens inside an owner, which is then disposed.
+    let (first, owner) = leptos::as_child_of_current_owner(|_: ()| t::settings_title())(());
+    assert!(!first.is_empty());
+    drop(owner);
+    assert!(i18n::set_language("en"));
+    assert_eq!(t::settings_title(), "Settings");
+    assert_eq!(i18n::language(), "en");
+    assert!(i18n::set_language("sv"));
+    assert_eq!(t::settings_title(), "Inställningar");
+}
