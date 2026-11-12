@@ -1370,6 +1370,9 @@ pub fn App() -> impl IntoView {
             } else if context_item.get_untracked().is_some() {
                 context_item.set(None);
                 true
+            } else if crate::components::settings::list_is_open() {
+                crate::components::settings::close_list();
+                true
             } else if settings_open.get_untracked() {
                 settings_open.set(false);
                 true
@@ -1803,10 +1806,23 @@ pub fn App() -> impl IntoView {
                 return;
             }
 
-            // Nothing on Settings takes focus yet, so the rail is the only way on.
+            // Settings: its rows take focus; Left, with the language list shut, is the rail.
             if settings_open.get_untracked() {
-                if matches!(dir, Direction::Left) {
-                    open_rail();
+                use crate::components::settings as st;
+                match dir {
+                    Direction::Up | Direction::Down => dom_nav::step(st::SCOPE, dir),
+                    Direction::Select => {
+                        dom_nav::activate(st::SCOPE);
+                    }
+                    Direction::Left => {
+                        if st::list_is_open() {
+                            st::close_list();
+                        } else {
+                            dom_nav::release(st::SCOPE);
+                            open_rail();
+                        }
+                    }
+                    _ => {}
                 }
                 return;
             }

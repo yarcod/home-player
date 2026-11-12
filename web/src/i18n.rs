@@ -33,9 +33,38 @@ fn signal() -> RwSignal<String> {
     s
 }
 
-/// Create the language signal now, before any component can own it.
-pub fn init() {
+const STORAGE_KEY: &str = "homeplayer.language";
+
+fn remembered() -> Option<String> {
+    gloo_utils::window().local_storage().ok()??.get_item(STORAGE_KEY).ok()?
+}
+
+fn remember(tag: &str) {
+    if let Ok(Some(storage)) = gloo_utils::window().local_storage() {
+        let _ = storage.set_item(STORAGE_KEY, tag);
+    }
+}
+
+/// Start up: create the language signal before any component can own it, take
+/// the remembered language at once (so the first frame is already right, with
+/// no backend), then follow the backend's setting, now and as it changes.
+pub fn init(base: &str) {
     signal();
+    if let Some(tag) = remembered() {
+        set_language(&tag);
+    }
+    let base = base.to_string();
+    leptos::spawn_local({
+        let base = base.clone();
+        async move {
+            if let Ok(tag) = crate::api::fetch_settings(&base).await {
+                set_language(&tag);
+            }
+        }
+    });
+    crate::live::spawn_settings_listener(base, |tag| {
+        set_language(&tag);
+    });
 }
 
 #[doc(hidden)]
@@ -55,6 +84,10 @@ pub fn set_language(tag: &str) -> bool {
     }
     CURRENT.with(|c| *c.borrow_mut() = tag.to_string());
     signal().set(tag.to_string());
+    remember(tag);
+    if let Some(root) = gloo_utils::document().document_element() {
+        let _ = root.set_attribute("lang", tag);
+    }
     true
 }
 

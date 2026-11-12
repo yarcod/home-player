@@ -185,6 +185,32 @@ pub async fn fetch_stores(base: &str) -> Result<Vec<(String, String)>, String> {
     Ok(stores.into_iter().map(|s| (s.source, s.title)).collect())
 }
 
+/// The language the backend is set to.
+pub async fn fetch_settings(base: &str) -> Result<String, String> {
+    #[derive(serde::Deserialize)]
+    struct Settings {
+        language: String,
+    }
+    let url = format!("{}/settings", base.trim_end_matches('/'));
+    let resp = Request::get(&url).send().await.map_err(|e| e.to_string())?;
+    if !resp.ok() {
+        return Err(format!("{url} returned {}", resp.status()));
+    }
+    let settings: Settings = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(settings.language)
+}
+
+/// Set the language for every client; the backend tells them all.
+pub async fn put_language(base: &str, tag: &str) -> Result<(), String> {
+    let url = format!("{}/settings", base.trim_end_matches('/'));
+    let req = Request::put(&url).json(&json!({ "language": tag })).map_err(|e| e.to_string())?;
+    let resp = req.send().await.map_err(|e| format!("PUT {url} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("{url} returned {}", resp.status()));
+    }
+    Ok(())
+}
+
 /// Where a played arrival send-off gets reported.
 pub fn celebrated_url(base: &str) -> String {
     format!("{}/upcoming/celebrated", base.trim_end_matches('/'))

@@ -5,7 +5,7 @@ use leptos::*;
 
 fn main() {
     console_error_panic_hook::set_once();
-    home_player_web::i18n::init();
+    home_player_web::i18n::init(&home_player_web::config::backend_base_url());
     // The shell's overlay window loads this same page to be its menus.
     if is_overlay_view() {
         mount_to_body(SystemOverlay);

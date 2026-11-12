@@ -57,6 +57,40 @@ pub fn parse_receiver_volume(text: &str) -> Option<ReceiverVolume> {
     (msg.msg_type == "receiver_volume").then_some(msg.volume)
 }
 
+/// Parses a `/ws` message as a language change; `None` for anything else.
+pub fn parse_settings_updated(text: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Msg {
+        #[serde(rename = "type")]
+        msg_type: String,
+        language: Option<String>,
+    }
+    let msg: Msg = serde_json::from_str(text).ok()?;
+    if msg.msg_type == "settings_updated" { msg.language } else { None }
+}
+
+/// A connection of its own for language changes, so every window (the
+/// homescreen and the overlay) follows the setting without sharing a socket.
+pub fn spawn_settings_listener<F>(base: String, on_language: F)
+where
+    F: Fn(String) + 'static,
+{
+    spawn_local(async move {
+        loop {
+            if let Ok(mut ws) = WebSocket::open(&ws_url(&base)) {
+                while let Some(Ok(msg)) = ws.next().await {
+                    if let Message::Text(text) = msg {
+                        if let Some(tag) = parse_settings_updated(&text) {
+                            on_language(tag);
+                        }
+                    }
+                }
+            }
+            TimeoutFuture::new(RECONNECT_MS).await;
+        }
+    });
+}
+
 /// A connection of its own for the receiver's volume, so both the homescreen
 /// and the overlay window can draw the bar without sharing the rows' socket.
 pub fn spawn_receiver_volume<F>(base: String, on_volume: F)

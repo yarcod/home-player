@@ -552,6 +552,10 @@ body:not(.keys) .overlay-panel .hero-btn:hover, body:not(.keys) .overlay-panel .
 .settings-row { display: flex; gap: 4rem; padding: 2.8rem 0; border-top: .15rem solid var(--hair); font-size: 3rem; }
 .settings-row dt { flex: 0 0 26rem; color: var(--text-dim); }
 .settings-row dd { margin: 0; }
+.settings-choice { display: block; padding: .6rem 2rem; margin-left: -2rem; border-radius: 1rem; font: inherit; color: inherit; text-align: left; background: none; border: 0; cursor: pointer; }
+.settings-choice:focus, body:not(.keys) .settings-choice:hover { background: var(--text); color: var(--ink); outline: none; }
+.settings-choice.active::after { content: " \2713"; }
+.settings-languages { margin-top: 1rem; }
 .settings-row small { display: block; margin-top: .8rem; font-size: 2.4rem; color: var(--text-dim); }
 .browse-screen, .series-screen { position: fixed; inset: 0; z-index: 15; display: flex; flex-direction: column;
                                  padding: 4rem 4rem 0 var(--inset); @include room-fill; }

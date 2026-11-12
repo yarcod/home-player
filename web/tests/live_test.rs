@@ -76,3 +76,11 @@ fn a_refetch_signal_is_not_an_install_job() {
 fn malformed_input_is_not_an_install_job() {
     assert!(parse_install_job("not json").is_none());
 }
+
+#[wasm_bindgen_test]
+fn parse_settings_updated_reads_language() {
+    use home_player_web::live::parse_settings_updated;
+    assert_eq!(parse_settings_updated(r#"{"type":"settings_updated","language":"en"}"#), Some("en".to_string()));
+    assert_eq!(parse_settings_updated(r#"{"type":"rows_updated"}"#), None);
+    assert_eq!(parse_settings_updated("nope"), None);
+}
