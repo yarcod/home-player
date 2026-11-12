@@ -36,5 +36,15 @@ genre-reality = Reality
 genre-soap = Såpopera
 genre-talk = Pratshow
 genre-politics = Politik
+
+# Errors from the backend, by the code it sends (error-<code with _ as ->).
 error-close-failed = Det gick inte att stoppa det som körs.
 error-install-running = Ett spel laddas ner. Om grafikprofilen byts avbryts nedladdningen.
+error-unknown-game = Spelet finns inte.
+error-game-not-launchable = Spelet går inte att starta härifrån.
+error-no-such-store = Spelbutiken finns inte.
+error-no-launch-session = Inget håller på att startas.
+error-gamesync-not-configured = Installation av spel är inte inställd.
+error-not-installable = Det går inte att installera härifrån.
+error-gaming-vm-off = Spel-datorn är avstängd. Starta ett spel eller öppna Steam för att väcka den och försök igen.
+error-server-status = Servern svarade { $status }.

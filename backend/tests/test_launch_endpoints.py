@@ -103,11 +103,17 @@ async def test_launch_profile_override_from_body(client, manager):
 async def test_launch_unknown_item_404(client):
     resp = await client.post("/games/gamesync:999/launch", json={})
     assert resp.status_code == 404
+    assert resp.json()["detail"]["code"] == "unknown_game"
 
 
 async def test_confirm_and_cancel_without_session_404(client):
-    assert (await client.post("/games/gamesync:7/launch/confirm-preempt")).status_code == 404
-    assert (await client.post("/games/gamesync:7/launch/cancel")).status_code == 404
+    for path in ("launch/confirm-preempt", "launch/cancel", "launch/leave"):
+        resp = await client.post(f"/games/gamesync:7/{path}")
+        assert resp.status_code == 404
+        assert resp.json()["detail"]["code"] == "no_launch_session", path
+    resp = await client.get("/games/gamesync:7/launch")
+    assert resp.status_code == 404
+    assert resp.json()["detail"]["code"] == "no_launch_session"
 
 
 async def test_leave_route(client):
@@ -136,6 +142,7 @@ async def test_launch_no_moonlight_candidate_409():
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as no_moonlight:
         resp = await no_moonlight.post("/games/gamesync:8/launch", json={})
     assert resp.status_code == 409
+    assert resp.json()["detail"]["code"] == "game_not_launchable"
     assert manager.started == []
 
 
@@ -208,7 +215,9 @@ async def test_conflict_names_what_this_backend_started(manager):
 
 async def test_unknown_store_is_404(manager):
     async with _client_with(manager, FakeHost()) as client:
-        assert (await client.post("/stores/steam/launch", json={})).status_code == 404
+        resp = await client.post("/stores/steam/launch", json={})
+        assert resp.status_code == 404
+        assert resp.json()["detail"]["code"] == "no_such_store"
         assert (await client.get("/stores")).json() == []
 
 

@@ -170,7 +170,7 @@ pub fn parse_launch_error(status: u16, body: &str) -> LaunchError {
         };
     }
     let text = field("message").or_else(|| detail.as_ref().and_then(|d| d.as_str()).map(str::to_string));
-    let text = text.unwrap_or_else(|| format!("the server answered {status}"));
+    let text = text.unwrap_or_else(|| crate::i18n::t::error_server_status(status));
     LaunchError::Other(crate::i18n::error(code.as_deref(), &text))
 }
 
@@ -606,8 +606,11 @@ pub async fn start_install(base: &str, item_id: &str) -> Result<String, String> 
         .map_err(|e| format!("POST {url} failed: {e}"))?;
     if !resp.ok() {
         let status = resp.status();
-        let detail = resp.text().await.unwrap_or_default();
-        return Err(format!("install failed ({status}): {detail}"));
+        let body = resp.text().await.unwrap_or_default();
+        return Err(match parse_launch_error(status, &body) {
+            LaunchError::Other(text) => text,
+            LaunchError::AppRunning { .. } => crate::i18n::t::error_server_status(status),
+        });
     }
     #[derive(Deserialize)]
     struct Started {

@@ -39,7 +39,17 @@ fn other_errors_keep_their_message() {
     let message = r#"{"detail":{"code":"some_new_code","message":"A game is downloading."}}"#;
     assert_eq!(parse_launch_error(409, message), LaunchError::Other("A game is downloading.".into()));
     assert_eq!(parse_launch_error(404, r#"{"detail":"unknown game"}"#), LaunchError::Other("unknown game".into()));
-    assert_eq!(parse_launch_error(500, "nope"), LaunchError::Other("the server answered 500".into()));
+    home_player_web::i18n::set_language("en");
+    assert_eq!(parse_launch_error(500, "nope"), LaunchError::Other("The server answered 500.".into()));
+}
+
+#[wasm_bindgen_test]
+fn coded_errors_show_swedish_and_uncoded_keep_their_message() {
+    home_player_web::i18n::set_language("sv");
+    let coded = r#"{"detail":{"code":"no_launch_session","message":"no launch session"}}"#;
+    assert_eq!(parse_launch_error(404, coded), LaunchError::Other("Inget håller på att startas.".into()));
+    assert_eq!(parse_launch_error(404, r#"{"detail":"unknown thing"}"#), LaunchError::Other("unknown thing".into()));
+    assert_eq!(parse_launch_error(500, "nope"), LaunchError::Other("Servern svarade 500.".into()));
 }
 
 #[wasm_bindgen_test]

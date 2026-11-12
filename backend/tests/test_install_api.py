@@ -90,18 +90,27 @@ def test_installs_disabled_upstream_forwards_503():
     assert client.post("/games/gamesync:steam-400/install").status_code == 503
 
 
+def test_a_non_gamesync_game_cannot_be_installed():
+    resp = _client(StubProvider()).post("/games/jellyfin:1/install")
+    assert resp.status_code == 404
+    assert resp.json()["detail"]["code"] == "not_installable"
+
+
 def test_unreachable_worker_is_503_not_500():
     # The install worker being asleep is an expected condition, not a bug.
     err = httpx.ConnectError("no route", request=httpx.Request("POST", "http://gs/x"))
     client = _client(StubProvider(start=lambda gid: err))
     resp = client.post("/games/gamesync:steam-400/install")
     assert resp.status_code == 503
-    assert "gaming vm is off" in resp.json()["detail"].lower()
+    assert resp.json()["detail"]["code"] == "gaming_vm_off"
+    assert "gaming vm is off" in resp.json()["detail"]["message"].lower()
 
 
 def test_no_gamesync_provider_is_503():
     client = TestClient(create_app(registry=StubRegistry(None)))
-    assert client.post("/games/gamesync:steam-400/install").status_code == 503
+    resp = client.post("/games/gamesync:steam-400/install")
+    assert resp.status_code == 503
+    assert resp.json()["detail"]["code"] == "gamesync_not_configured"
 
 
 def test_non_gamesync_item_is_404():

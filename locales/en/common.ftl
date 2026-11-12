@@ -38,5 +38,15 @@ genre-reality = Reality
 genre-soap = Soap
 genre-talk = Talk
 genre-politics = Politics
+
+# Errors from the backend, by the code it sends (error-<code with _ as ->).
 error-close-failed = Couldn't stop what's running.
 error-install-running = A game is downloading. Changing the GPU profile would stop it.
+error-unknown-game = That game isn't available.
+error-game-not-launchable = That game can't be started from here.
+error-no-such-store = That game store isn't available.
+error-no-launch-session = Nothing is starting right now.
+error-gamesync-not-configured = Game installs aren't set up.
+error-not-installable = That can't be installed from here.
+error-gaming-vm-off = The gaming PC is off. Start a game or open Steam to wake it, then try again.
+error-server-status = The server answered { $status }.

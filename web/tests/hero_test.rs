@@ -272,3 +272,10 @@ fn wall_art_is_none_for_box_art_only() {
     let backdrop = parse(r#","type":"game","poster_url":"/p.jpg","metadata":{"has_backdrop":true}"#);
     assert_eq!(wall_art(&backdrop, "http://b"), Some("http://b/art/g.jpg".to_string()));
 }
+
+#[wasm_bindgen_test]
+fn hero_genres_are_said_in_the_current_language() {
+    home_player_web::i18n::set_language("sv");
+    let facts = hero_facts(&with_metadata(r#"{"genres":["Animation","Anime"]}"#, None));
+    assert_eq!(facts, [Fact::Plain("Animerat".into()), Fact::Plain("Anime".into())]);
+}

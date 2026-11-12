@@ -427,3 +427,10 @@ fn the_overlay_has_nothing_of_a_game_s() {
     }
     remove_container(&container);
 }
+
+#[wasm_bindgen_test]
+fn overlay_genres_are_said_in_the_current_language() {
+    home_player_web::i18n::set_language("sv");
+    let lines = metadata_lines(&item_with(serde_json::json!({"genres": ["Animation", "Anime"]})));
+    assert!(lines.contains(&"Animerat · Anime".to_string()), "{lines:?}");
+}

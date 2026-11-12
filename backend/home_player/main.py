@@ -761,13 +761,13 @@ def create_app(
         """The game, where it streams from, and the GPU share to claim for it."""
         item = _find_game(item_id)
         if item is None:
-            raise HTTPException(status_code=404, detail="unknown game")
+            raise HTTPException(status_code=404, detail={"code": "unknown_game", "message": "unknown game"})
         moonlight = next(
             (a for a in item.actions if a.type == ActionType.MOONLIGHT and "\t" in a.value),
             None,
         )
         if moonlight is None:
-            raise HTTPException(status_code=409, detail="game is not launchable")
+            raise HTTPException(status_code=409, detail={"code": "game_not_launchable", "message": "game is not launchable"})
         vm_host, sunshine_app = moonlight.value.split("\t", 1)
         chosen = (body.profile if body else None) or _gpu_profiles.get(item_id)
         if chosen and await _installing():
@@ -842,7 +842,7 @@ def create_app(
         apps = gamesync.store_apps() if gamesync is not None and hasattr(gamesync, "store_apps") else []
         app_name = next((a["sunshine_app_name"] for a in apps if a["source"] == source), None)
         if app_name is None:
-            raise HTTPException(status_code=404, detail="no such store")
+            raise HTTPException(status_code=404, detail={"code": "no_such_store", "message": "no such store"})
         await _start_stream(
             f"store:{source}", app_name, gamesync.vm_host, app_name, None, bool(body and body.replace)
         )
@@ -857,19 +857,19 @@ def create_app(
     @app.post("/games/{item_id}/launch/confirm-preempt", status_code=204)
     async def launch_confirm(item_id: str) -> None:
         if not await _launch_manager.confirm(item_id):
-            raise HTTPException(status_code=404, detail="no launch session")
+            raise HTTPException(status_code=404, detail={"code": "no_launch_session", "message": "no launch session"})
 
     @app.post("/games/{item_id}/launch/cancel", status_code=204)
     async def launch_cancel(item_id: str) -> None:
         _stop_following_unless_live(item_id)
         if not await _launch_manager.cancel(item_id):
-            raise HTTPException(status_code=404, detail="no launch session")
+            raise HTTPException(status_code=404, detail={"code": "no_launch_session", "message": "no launch session"})
 
     @app.post("/games/{item_id}/launch/leave", status_code=204)
     async def launch_leave(item_id: str) -> Response:
         _stop_following_unless_live(item_id)
         if _launch_manager.status(item_id) is None:
-            raise HTTPException(status_code=404, detail="no launch session")
+            raise HTTPException(status_code=404, detail={"code": "no_launch_session", "message": "no launch session"})
         if await _launch_manager.leave(item_id):
             return Response(status_code=204)
         return JSONResponse({"released": True})
@@ -878,7 +878,7 @@ def create_app(
     async def launch_status(item_id: str) -> dict:
         payload = _launch_manager.status(item_id)
         if payload is None:
-            raise HTTPException(status_code=404, detail="no launch session")
+            raise HTTPException(status_code=404, detail={"code": "no_launch_session", "message": "no launch session"})
         return payload
 
     _ITEM_EXCLUDE = {"items": {"__all__": {"actions"}}}
@@ -895,7 +895,7 @@ def create_app(
     def _gamesync_or_503():
         provider = registry.get("gamesync") if registry else None
         if provider is None or not hasattr(provider, "start_install"):
-            raise HTTPException(status_code=503, detail="game-sync is not configured")
+            raise HTTPException(status_code=503, detail={"code": "gamesync_not_configured", "message": "game-sync is not configured"})
         return provider
 
     async def _forward(coro):
@@ -916,13 +916,13 @@ def create_app(
         except httpx.HTTPError as exc:
             raise HTTPException(
                 status_code=503,
-                detail="The gaming VM is off. Start a game or open Steam to wake it, then try again.",
+                detail={"code": "gaming_vm_off", "message": "The gaming VM is off. Start a game or open Steam to wake it, then try again."},
             ) from exc
 
     @app.post("/games/{item_id}/install", status_code=202)
     async def start_install(item_id: str):
         if not item_id.startswith("gamesync:"):
-            raise HTTPException(status_code=404, detail="not an installable game")
+            raise HTTPException(status_code=404, detail={"code": "not_installable", "message": "not an installable game"})
         provider = _gamesync_or_503()
         # game-sync knows nothing about the `gamesync:` prefix; strip it here,
         # at the one boundary that owns the item-id concept.
