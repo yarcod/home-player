@@ -20,6 +20,8 @@ cec-rs = { version = "12", optional = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 evdev = "0.12"
 libc = "0.2"
+# Same version Tauri builds with; used to reach WebKit settings (webkit_features.rs).
+webkit2gtk = "2.0"
 
 [features]
 cec = ["dep:cec-rs"]

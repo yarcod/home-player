@@ -10,6 +10,7 @@ pub mod power;
 pub mod refresh;
 pub mod resume;
 pub mod stream;
+pub mod webkit_features;
 pub mod windows;
 
 use std::sync::{Arc, Mutex};
@@ -363,7 +364,12 @@ pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>) {
             .focused(true)
             .initialization_script(bridge::inject::bridge_init_script())
             .build()?;
-            windows::build_overlay(app, &bridge::inject::bridge_init_script())?;
+            let overlay = windows::build_overlay(app, &bridge::inject::bridge_init_script())?;
+            #[cfg(target_os = "linux")]
+            if let Some(main) = app.get_webview_window("main") {
+                webkit_features::apply(&main);
+                webkit_features::apply(&overlay);
+            }
 
             let stream_handle = handle.clone();
             stream::set_listener(move |event| {
