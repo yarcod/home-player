@@ -12,6 +12,7 @@ pub mod dom_nav;
 pub mod freshness;
 pub mod game_state;
 pub mod hero;
+pub mod i18n;
 pub mod history;
 pub mod input;
 pub mod launch_flow;
