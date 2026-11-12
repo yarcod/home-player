@@ -25,7 +25,7 @@ pub fn ContentRow(
     });
     view! {
         <section class="content-row" data-testid="content-row">
-            <h2 class="row-title" class:active=move || active.get()>{row.title.clone()}</h2>
+            <h2 class="row-title" class:active=move || active.get()>{move || crate::i18n::row_title(&row)}</h2>
             <div class="row-track">
                 {items.into_iter().enumerate().map(|(idx, item)| {
                     let focused = Signal::derive(move || {

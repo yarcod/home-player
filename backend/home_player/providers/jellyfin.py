@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 import httpx
 
-from home_player.genres import canonical_genres
+from home_player.genres import canonical_genres, genre_key
 from home_player.models import Action, ActionCandidate, ActionType, Capability, CardStyle, Item, ItemType, Row
 from home_player.providers import Provider
 
@@ -563,6 +563,7 @@ class JellyfinProvider(Provider):
         return [Row(
             id="continue-watching",
             title="Continue Watching",
+            title_key="row-continue-watching",
             card_style=CardStyle.LANDSCAPE_INSET,
             priority=10,
             items=items,
@@ -581,6 +582,7 @@ class JellyfinProvider(Provider):
         return [Row(
             id="up-next",
             title="Up Next",
+            title_key="row-up-next",
             card_style=CardStyle.LANDSCAPE_INSET,
             priority=20,
             items=items,
@@ -598,6 +600,7 @@ class JellyfinProvider(Provider):
             rows.append(Row(
                 id="recently-added-movies",
                 title="Recently Added Movies",
+                title_key="row-recently-added-movies",
                 card_style=CardStyle.POSTER,
                 priority=30,
                 items=[self._map_item(m) for m in movies],
@@ -612,6 +615,7 @@ class JellyfinProvider(Provider):
             rows.append(Row(
                 id="recently-added-episodes",
                 title="Recently Added Episodes",
+                title_key="row-recently-added-episodes",
                 card_style=CardStyle.LANDSCAPE,
                 priority=31,
                 items=[self._map_item(e) for e in episodes],
@@ -635,6 +639,7 @@ class JellyfinProvider(Provider):
         return [Row(
             id=f"genre:{genre.lower()}",
             title=genre,
+            title_key=genre_key(genre),
             card_style=CardStyle.POSTER,
             priority=100,
             items=items,

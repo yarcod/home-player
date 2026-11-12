@@ -1,0 +1,9 @@
+row-continue-watching = Continue Watching
+row-up-next = Up Next
+row-recently-added-movies = Recently Added Movies
+row-recently-added-episodes = Recently Added Episodes
+row-games = Games
+row-apps = Apps
+row-favorites = Favorites
+row-upcoming-movies = Upcoming Movies
+row-upcoming-episodes = Upcoming Episodes

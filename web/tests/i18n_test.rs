@@ -67,3 +67,48 @@ fn language_survives_the_owner_that_first_touched_it() {
     assert!(i18n::set_language("sv"));
     assert_eq!(t::settings_title(), "Inställningar");
 }
+
+fn row_with(title: &str, key: Option<&str>) -> home_player_web::model::Row {
+    serde_json::from_value(serde_json::json!({
+        "id": "r", "title": title, "title_key": key, "card_style": "poster", "priority": 1,
+    }))
+    .unwrap()
+}
+
+#[wasm_bindgen_test]
+fn row_title_translates_known_key() {
+    i18n::set_language("sv");
+    assert_eq!(i18n::row_title(&row_with("Continue Watching", Some("row-continue-watching"))), "Fortsätt titta");
+    i18n::set_language("en");
+    assert_eq!(i18n::row_title(&row_with("Continue Watching", Some("row-continue-watching"))), "Continue Watching");
+}
+
+#[wasm_bindgen_test]
+fn row_title_keeps_title_without_key() {
+    i18n::set_language("sv");
+    assert_eq!(i18n::row_title(&row_with("Mina val", None)), "Mina val");
+}
+
+#[wasm_bindgen_test]
+fn row_title_keeps_title_for_unknown_key() {
+    i18n::set_language("sv");
+    assert_eq!(i18n::row_title(&row_with("Anime", Some("genre-anime"))), "Anime");
+}
+
+#[wasm_bindgen_test]
+fn genre_translates_and_passes_unknown_through() {
+    i18n::set_language("sv");
+    assert_eq!(i18n::genre("Animation"), "Animerat");
+    assert_eq!(i18n::genre("Science Fiction"), "Sci-fi");
+    assert_eq!(i18n::genre("Anime"), "Anime");
+    i18n::set_language("en");
+    assert_eq!(i18n::genre("Animation"), "Animation");
+}
+
+#[wasm_bindgen_test]
+fn error_uses_code_then_message() {
+    i18n::set_language("sv");
+    assert_eq!(i18n::error(Some("close_failed"), "Couldn't stop what's running."), "Det gick inte att stoppa det som körs.");
+    assert_eq!(i18n::error(Some("brand_new"), "Fallback text"), "Fallback text");
+    assert_eq!(i18n::error(None, "Plain message"), "Plain message");
+}

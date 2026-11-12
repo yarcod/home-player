@@ -523,13 +523,14 @@ pub fn BrowseScreen(
                     };
                     let select_source = select_source.clone();
                     chips.into_iter().map(|(value, label)| {
+                        let shown = if is_library && !value.is_empty() { crate::i18n::genre(&label) } else { label.clone() };
                         let for_class = value.clone();
                         let select = select_source.clone();
                         view! {
                             <button class="browse-chip" data-nav=format!("chip-{label}")
                                     class:active=move || source.get() == for_class
                                     on:click=move |_| select(value.clone())>
-                                {label.clone()}
+                                {shown}
                             </button>
                         }
                     }).collect_view()

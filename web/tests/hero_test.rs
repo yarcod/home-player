@@ -151,6 +151,7 @@ fn ratings_show_out_of_ten_whatever_the_source() {
 
 #[wasm_bindgen_test]
 fn an_unstarted_title_says_what_it_is() {
+    home_player_web::i18n::set_language("en");
     let facts = hero_facts(&with_metadata(
         r#"{"year":2024,"runtime_minutes":120,"certificate":"PG-13","rating":84,"genres":["Drama","War"]}"#,
         None,

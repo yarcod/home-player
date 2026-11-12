@@ -162,14 +162,16 @@ pub fn parse_launch_error(status: u16, body: &str) -> LaunchError {
     let field = |key: &str| {
         detail.as_ref().and_then(|d| d.get(key)).and_then(|v| v.as_str()).map(str::to_string)
     };
-    if field("code").as_deref() == Some("app_running") {
+    let code = field("code");
+    if code.as_deref() == Some("app_running") {
         return LaunchError::AppRunning {
             item_id: field("running_item_id"),
             title: field("running_title"),
         };
     }
     let text = field("message").or_else(|| detail.as_ref().and_then(|d| d.as_str()).map(str::to_string));
-    LaunchError::Other(text.unwrap_or_else(|| format!("the server answered {status}")))
+    let text = text.unwrap_or_else(|| format!("the server answered {status}"));
+    LaunchError::Other(crate::i18n::error(code.as_deref(), &text))
 }
 
 /// Store clients the gaming VM has, as `(source, title)`.

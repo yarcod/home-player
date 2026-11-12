@@ -75,6 +75,9 @@ pub struct Item {
 pub struct Row {
     pub id: String,
     pub title: String,
+    /// Names `title` in the translations; absent for rows the user named.
+    #[serde(default)]
+    pub title_key: Option<String>,
     pub card_style: CardStyle,
     pub priority: i32,
     #[serde(default)]

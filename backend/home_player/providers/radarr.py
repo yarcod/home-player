@@ -119,6 +119,7 @@ class RadarrProvider(Provider):
         return [Row(
             id="upcoming-movies",
             title="Upcoming Movies",
+            title_key="row-upcoming-movies",
             card_style=CardStyle.POSTER,
             priority=70,
             items=items,

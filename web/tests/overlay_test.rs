@@ -38,6 +38,7 @@ fn empty_metadata_yields_no_lines() {
 
 #[wasm_bindgen_test]
 fn formats_rating_genres_and_install_state() {
+    home_player_web::i18n::set_language("en");
     let it = item_with(serde_json::json!({
         "rating": 89.0, "genres": ["RPG", "Adventure"], "state": "installed"
     }));

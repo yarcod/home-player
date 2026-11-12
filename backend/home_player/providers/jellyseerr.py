@@ -170,10 +170,10 @@ class JellyseerrProvider(Provider):
 
         rows: list[Row] = []
         if movies:
-            rows.append(Row(id="upcoming-movies", title="Upcoming Movies",
+            rows.append(Row(id="upcoming-movies", title="Upcoming Movies", title_key="row-upcoming-movies",
                             card_style=CardStyle.POSTER, priority=70, items=movies))
         if series:
             # A request is for a series, never for episode 4 — one card each.
-            rows.append(Row(id="upcoming-episodes", title="Upcoming Episodes",
+            rows.append(Row(id="upcoming-episodes", title="Upcoming Episodes", title_key="row-upcoming-episodes",
                             card_style=CardStyle.LANDSCAPE, priority=75, items=series))
         return rows

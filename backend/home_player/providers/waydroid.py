@@ -42,6 +42,7 @@ class WaydroidProvider(Provider):
         return [Row(
             id="apps",
             title="Apps",
+            title_key="row-apps",
             card_style=CardStyle.POSTER,
             priority=80,
             items=items,

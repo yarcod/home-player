@@ -36,10 +36,19 @@ fn something_running_is_told_apart_from_other_errors() {
 
 #[wasm_bindgen_test]
 fn other_errors_keep_their_message() {
-    let message = r#"{"detail":{"code":"install_running","message":"A game is downloading."}}"#;
+    let message = r#"{"detail":{"code":"some_new_code","message":"A game is downloading."}}"#;
     assert_eq!(parse_launch_error(409, message), LaunchError::Other("A game is downloading.".into()));
     assert_eq!(parse_launch_error(404, r#"{"detail":"unknown game"}"#), LaunchError::Other("unknown game".into()));
     assert_eq!(parse_launch_error(500, "nope"), LaunchError::Other("the server answered 500".into()));
+}
+
+#[wasm_bindgen_test]
+fn coded_errors_follow_the_language() {
+    let body = r#"{"detail":{"code":"close_failed","message":"Couldn't stop what's running."}}"#;
+    home_player_web::i18n::set_language("sv");
+    assert_eq!(parse_launch_error(502, body), LaunchError::Other("Det gick inte att stoppa det som körs.".into()));
+    home_player_web::i18n::set_language("en");
+    assert_eq!(parse_launch_error(502, body), LaunchError::Other("Couldn't stop what's running.".into()));
 }
 
 fn event(json: &str) -> JsValue {

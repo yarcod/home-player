@@ -35,6 +35,7 @@ fn row(id: &str, n: usize) -> Row {
     Row {
         id: id.into(),
         title: id.into(),
+        title_key: None,
         card_style: CardStyle::LandscapeInset,
         priority: 1,
         items: (0..n).map(|i| game(&format!("g{i}"))).collect(),

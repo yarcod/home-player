@@ -34,6 +34,7 @@ class RowCache:
                 merged[row.id] = Row(
                     id=row.id,
                     title=existing.title,
+                    title_key=existing.title_key,
                     card_style=existing.card_style,
                     priority=min(existing.priority, row.priority),
                     items=existing.items + row.items,
@@ -82,6 +83,7 @@ class RowCache:
             result = Row(
                 id=result.id,
                 title=result.title,
+                title_key=result.title_key,
                 card_style=result.card_style,
                 priority=min(result.priority, extra.priority),
                 items=result.items + extra.items,

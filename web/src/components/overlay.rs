@@ -39,7 +39,7 @@ pub fn metadata_lines(item: &Item) -> Vec<String> {
         lines.push(format!("★ {}", rating_label(r)));
     }
     if let Some(g) = m.get("genres").and_then(|v| v.as_array()) {
-        let names: Vec<&str> = g.iter().filter_map(|v| v.as_str()).collect();
+        let names: Vec<String> = g.iter().filter_map(|v| v.as_str()).map(crate::i18n::genre).collect();
         if !names.is_empty() {
             lines.push(names.join(" · "));
         }

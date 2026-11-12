@@ -39,6 +39,7 @@ async fn settle() {
 }
 
 async fn mount_movies() -> web_sys::HtmlElement {
+    home_player_web::i18n::set_language("en");
     stub_library();
     let doc = web_sys::window().unwrap().document().unwrap();
     let container = doc.create_element("div").unwrap().dyn_into::<web_sys::HtmlElement>().unwrap();

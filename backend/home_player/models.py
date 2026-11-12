@@ -69,6 +69,8 @@ class Item(BaseModel):
 class Row(BaseModel):
     id: str
     title: str
+    # Names the title in the UI's translations; `title` stays as the fallback.
+    title_key: str | None = None
     card_style: CardStyle
     priority: int
     items: list[Item] = Field(default_factory=list)

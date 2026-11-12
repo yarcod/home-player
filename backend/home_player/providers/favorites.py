@@ -40,6 +40,7 @@ class FavoritesProvider(Provider):
         return [Row(
             id="favorites",
             title="Favorites",
+            title_key="row-favorites",
             card_style=CardStyle.LANDSCAPE_INSET,
             priority=5,
             items=resolved,

@@ -1,0 +1,9 @@
+row-continue-watching = Fortsätt titta
+row-up-next = Nästa avsnitt
+row-recently-added-movies = Nyligen tillagda filmer
+row-recently-added-episodes = Nyligen tillagda avsnitt
+row-games = Spel
+row-apps = Appar
+row-favorites = Favoriter
+row-upcoming-movies = Kommande filmer
+row-upcoming-episodes = Kommande avsnitt

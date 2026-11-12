@@ -6,6 +6,8 @@ TMDB's TV genres also bundle two together, which here count as both. Nothing on
 the server merges these, so it's done on the way out.
 """
 
+import re
+
 # Each genre's English name, and what else it goes by. A bundled name is listed
 # under every genre it covers.
 _VARIANTS: dict[str, tuple[str, ...]] = {
@@ -43,3 +45,10 @@ def canonical_genres(names: list[str]) -> list[str]:
         for genre in _ENGLISH.get(name.strip().lower(), [name]):
             merged[genre] = None
     return list(merged)
+
+
+def genre_key(name: str) -> str:
+    """The translation key for a genre: its lowercased name, with each run of
+    spaces and ampersands as one hyphen ("Science Fiction" is
+    "genre-science-fiction")."""
+    return "genre-" + re.sub(r"[\s&]+", "-", name.strip().lower()).strip("-")

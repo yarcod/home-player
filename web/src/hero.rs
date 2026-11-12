@@ -230,7 +230,7 @@ pub fn hero_facts(item: &Item) -> Vec<Fact> {
     if left.is_none() {
         let genres = m.get("genres").and_then(|v| v.as_array());
         for genre in genres.into_iter().flatten().filter_map(|v| v.as_str()).take(3) {
-            facts.push(Fact::Plain(genre.to_string()));
+            facts.push(Fact::Plain(crate::i18n::genre(genre)));
         }
     }
     facts

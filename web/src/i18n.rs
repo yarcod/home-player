@@ -147,3 +147,23 @@ pub fn stale_keys(tag: &str) -> Vec<String> {
     let en = keys_of(FALLBACK);
     keys_of(tag).iter().filter(|k| !en.contains(k)).map(|k| k.to_string()).collect()
 }
+
+/// A row's title in the current language: the backend's key when we have it,
+/// else the English title it sent.
+pub fn row_title(row: &crate::model::Row) -> String {
+    row.title_key.as_deref().and_then(tr_opt).unwrap_or_else(|| row.title.clone())
+}
+
+/// A genre's name in the current language, else as given. Only for display:
+/// a genre used to filter stays the English name Jellyfin knows.
+pub fn genre(name: &str) -> String {
+    let slug = name.split(|c: char| c.is_whitespace() || c == '&').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-");
+    tr_opt(&format!("genre-{}", slug.to_lowercase())).unwrap_or_else(|| name.to_string())
+}
+
+/// A backend error in the current language: by its code (`close_failed` is
+/// `error-close-failed`) when we have one, else the message it sent.
+pub fn error(code: Option<&str>, message: &str) -> String {
+    code.and_then(|c| tr_opt(&format!("error-{}", c.replace('_', "-"))))
+        .unwrap_or_else(|| message.to_string())
+}

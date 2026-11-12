@@ -173,6 +173,7 @@ class GameSyncProvider(Provider):
         return [Row(
             id="games",
             title="Games",
+            title_key="row-games",
             card_style=CardStyle.LANDSCAPE_INSET,
             priority=50,
             items=items,

@@ -51,6 +51,7 @@ fn make_row(n_items: usize) -> Row {
     Row {
         id: "row-1".into(),
         title: "Test Row".into(),
+        title_key: None,
         card_style: CardStyle::Landscape,
         priority: 10,
         items,

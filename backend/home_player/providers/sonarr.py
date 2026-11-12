@@ -155,6 +155,7 @@ class SonarrProvider(Provider):
         return [Row(
             id="upcoming-episodes",
             title="Upcoming Episodes",
+            title_key="row-upcoming-episodes",
             card_style=CardStyle.LANDSCAPE,
             priority=60,
             items=items,
