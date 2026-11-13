@@ -59,6 +59,17 @@ fn context_menu_leads_with_what_select_would_do() {
 }
 
 #[wasm_bindgen_test]
+fn context_menu_speaks_swedish() {
+    home_player_web::i18n::set_language("sv");
+    assert_eq!(primary_label(&item(ItemType::Movie)), "Spela upp");
+    assert_eq!(primary_label(&item(ItemType::Series)), "Öppna");
+    assert_eq!(watched_label(true), "Markera som sedd");
+    let all = menu_labels(true, true, true);
+    assert_eq!(all.last().map(String::as_str), Some("Stäng"));
+    home_player_web::i18n::set_language("en");
+}
+
+#[wasm_bindgen_test]
 fn more_info_only_where_it_adds_something() {
     home_player_web::i18n::set_language("en");
     assert!(offers_info(&item(ItemType::Movie)));

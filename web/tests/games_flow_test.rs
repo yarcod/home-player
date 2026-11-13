@@ -91,10 +91,14 @@ fn jobs_are_cancellable_unless_they_say_otherwise() {
 #[wasm_bindgen_test]
 fn a_store_page_is_named_for_the_store() {
     use home_player_web::components::browse::heading;
+    home_player_web::i18n::set_language("en");
     assert_eq!(heading(false, "steam"), "Steam library");
     assert_eq!(heading(false, "epic"), "Epic library");
     assert_eq!(heading(false, ""), "Your library");
     assert_eq!(heading(true, "steam"), "Requests");
+    home_player_web::i18n::set_language("sv");
+    assert_eq!(heading(true, "steam"), "Förfrågningar");
+    assert_eq!(heading(false, "local"), "PC-klassiker");
 }
 
 /// Swap `window.fetch` for one that records `METHOD url` and answers 204, so

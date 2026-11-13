@@ -2,6 +2,7 @@
 //! nothing about what they filter: a screen learns of a choice from `state`.
 
 use crate::dom_nav;
+use crate::i18n::t;
 use crate::nav::Direction;
 use crate::scroll;
 use leptos::*;
@@ -70,7 +71,7 @@ pub fn chip_label(groups: &[FilterGroup], state: &FilterState) -> String {
         })
         .collect();
     if active.is_empty() {
-        "Filters".to_string()
+        t::browse_filters()
     } else {
         active.join(" · ")
     }

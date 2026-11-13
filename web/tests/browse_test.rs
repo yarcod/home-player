@@ -413,6 +413,7 @@ fn all_counts_as_chosen_while_its_group_is_unset() {
 
 #[wasm_bindgen_test]
 fn the_chip_says_what_is_active_in_the_menus_order() {
+    home_player_web::i18n::set_language("en");
     let groups = filter_groups();
     assert_eq!(chip_label(&groups, &FilterState::new()), "Filters");
     let installed_steam = choose(&choose(&FilterState::new(), &groups[1], "steam"), &groups[0], "true");
@@ -466,7 +467,9 @@ async fn settle() {
     TimeoutFuture::new(40).await;
 }
 
+/// English unless a test says otherwise: the language is global to the binary.
 fn new_container() -> web_sys::HtmlElement {
+    home_player_web::i18n::set_language("en");
     let doc = web_sys::window().unwrap().document().unwrap();
     let container = doc.create_element("div").unwrap().dyn_into::<web_sys::HtmlElement>().unwrap();
     doc.body().unwrap().append_child(&container).unwrap();
@@ -832,4 +835,32 @@ fn the_menu_keeps_room_for_a_focused_options_glow() {
     const SCSS: &str = include_str!("../styles/app.scss");
     assert!(SCSS.contains(".filter-menu .filter-option:focus"), "the glow is tightened to fit the panel");
     assert!(SCSS.contains(".filter-chip:focus"), "the chip glows like a chip");
+}
+
+fn text_of(container: &web_sys::HtmlElement, selector: &str) -> String {
+    find(container, selector).unwrap().text_content().unwrap_or_default().trim().to_string()
+}
+
+#[wasm_bindgen_test]
+async fn the_browse_screen_follows_the_language() {
+    use home_player_web::i18n;
+    i18n::init("http://127.0.0.1:1");
+    stub_catalogue(0);
+    let container = mount_games("steam");
+    i18n::set_language("sv");
+    settle().await;
+    assert_eq!(text_of(&container, ".browse-title"), "Steam-bibliotek");
+    assert_eq!(text_of(&container, ".browse-count"), "0 av 0");
+    assert_eq!(text_of(&container, ".browse-open-store"), "Öppna Steam");
+    assert_eq!(text_of(&container, ".filter-chip"), "Filter");
+    assert_eq!(text_of(&container, "[data-nav=chip-All]"), "Alla");
+    i18n::set_language("en");
+    settle().await;
+    assert_eq!(text_of(&container, ".browse-title"), "Steam library");
+    assert_eq!(text_of(&container, ".browse-count"), "0 of 0");
+    assert_eq!(text_of(&container, ".browse-open-store"), "Open Steam");
+    assert_eq!(text_of(&container, ".filter-chip"), "Filters");
+    assert_eq!(text_of(&container, "[data-nav=chip-All]"), "All");
+    container.remove();
+    unstub_fetch();
 }

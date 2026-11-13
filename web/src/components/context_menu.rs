@@ -2,6 +2,7 @@
 //! it, as a right click would give on a desktop.
 
 use crate::dom_nav;
+use crate::i18n::t;
 use crate::model::{ActionType, Item, ItemType};
 use crate::nav::Direction;
 use leptos::*;
@@ -10,14 +11,14 @@ use leptos::*;
 pub const CONTEXT_SCOPE: &str = ".context-menu";
 
 /// The first entry's label: what Select on the card would do.
-pub fn primary_label(item: &Item) -> &'static str {
+pub fn primary_label(item: &Item) -> String {
     if item.is_browse_entry() || item.is_requests_overflow() {
-        return "Open";
+        return t::browse_context_open();
     }
     match item.item_type {
-        ItemType::Series | ItemType::App => "Open",
-        ItemType::Upcoming => "Details",
-        _ => "Play",
+        ItemType::Series | ItemType::App => t::browse_context_open(),
+        ItemType::Upcoming => t::browse_context_details(),
+        _ => t::browse_context_play(),
     }
 }
 
@@ -44,11 +45,11 @@ pub fn watched_target(item: &Item) -> Option<bool> {
 }
 
 /// "Mark as watched" or "Mark as unwatched": the opposite of how it stands.
-pub fn watched_label(mark_played: bool) -> &'static str {
+pub fn watched_label(mark_played: bool) -> String {
     if mark_played {
-        "Mark as watched"
+        t::browse_context_mark_watched()
     } else {
-        "Mark as unwatched"
+        t::browse_context_mark_unwatched()
     }
 }
 
@@ -80,7 +81,7 @@ pub fn ContextMenu(
     #[prop(default = None)] on_cancel_waking: Option<Callback<()>>,
 ) -> impl IntoView {
     dom_nav::after_render(|| dom_nav::enter(CONTEXT_SCOPE, "context-menu"));
-    let primary = primary_label(&item);
+    let for_label = item.clone();
     let info = offers_info(&item);
     let mark_played = watched_target(&item).unwrap_or(true);
     view! {
@@ -89,30 +90,30 @@ pub fn ContextMenu(
                 <h1 class="context-title">{item.title.clone()}</h1>
                 <button class="hero-btn context-option" data-nav="primary" data-primary
                         data-testid="context-primary" on:click=move |_| on_primary.call(())>
-                    {primary}
+                    {move || primary_label(&for_label)}
                 </button>
                 {info.then(|| view! {
                     <button class="hero-btn context-option" data-nav="info" data-testid="context-info"
-                            on:click=move |_| on_info.call(())>"More info"</button>
+                            on:click=move |_| on_info.call(())>{move || t::browse_context_more_info()}</button>
                 })}
                 {on_watched.map(|cb| view! {
                     <button class="hero-btn context-option" data-nav="watched" data-testid="context-watched"
-                            on:click=move |_| cb.call(mark_played)>{watched_label(mark_played)}</button>
+                            on:click=move |_| cb.call(mark_played)>{move || watched_label(mark_played)}</button>
                 })}
                 {on_remove_resume.map(|cb| view! {
                     <button class="hero-btn context-option" data-nav="resume" data-testid="context-remove-resume"
-                            on:click=move |_| cb.call(())>"Remove from Continue Watching"</button>
+                            on:click=move |_| cb.call(())>{move || t::browse_context_remove_resume()}</button>
                 })}
                 {on_prepare.map(|cb| view! {
                     <button class="hero-btn context-option" data-nav="prepare" data-testid="context-prepare"
-                            on:click=move |_| cb.call(())>"Prepare the gaming PC"</button>
+                            on:click=move |_| cb.call(())>{move || t::browse_context_prepare()}</button>
                 })}
                 {on_cancel_waking.map(|cb| view! {
                     <button class="hero-btn context-option" data-nav="cancel-waking" data-testid="context-cancel-waking"
-                            on:click=move |_| cb.call(())>"Cancel waking the gaming PC"</button>
+                            on:click=move |_| cb.call(())>{move || t::browse_context_cancel_waking()}</button>
                 })}
                 <button class="hero-btn context-option" data-nav="close" data-testid="context-close"
-                        on:click=move |_| on_close.call(())>"Close"</button>
+                        on:click=move |_| on_close.call(())>{move || t::browse_context_close()}</button>
             </div>
         </div>
     }

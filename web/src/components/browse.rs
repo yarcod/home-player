@@ -10,6 +10,7 @@ use crate::components::cards::PosterCard;
 use crate::components::filter_menu::{FilterGroup, FilterKind, FilterMenu, FilterOption, FilterState};
 use crate::config::Capability;
 use crate::dom_nav;
+use crate::i18n::t;
 use crate::model::Item;
 use crate::nav::{move_focus, Direction, Focus, Grid};
 use crate::scroll;
@@ -27,7 +28,8 @@ pub const COLUMNS: usize = 6;
 /// grid rows, small enough that the first paint is not waiting on hundreds.
 pub const PAGE: usize = 60;
 
-/// Sources offered as filter chips. `None` is "All".
+/// Sources offered as filter chips: the value, and its English name, which
+/// keys the chip for remote navigation. `source_label` is what's shown.
 pub const SOURCES: [(&str, &str); 5] = [
     ("", "All"),
     ("steam", "Steam"),
@@ -36,13 +38,24 @@ pub const SOURCES: [(&str, &str); 5] = [
     ("retro", "Retro"),
 ];
 
+/// What a source chip says.
+pub fn source_label(value: &str) -> String {
+    match value {
+        "steam" => t::browse_source_steam(),
+        "epic" => t::browse_source_epic(),
+        "local" => t::browse_source_local(),
+        "retro" => t::browse_source_retro(),
+        _ => t::browse_source_all(),
+    }
+}
+
 /// The games list's menu filters. The store is chosen on the row of chips, like
 /// every other list; the menu holds what goes beyond that (and later, sorting).
 pub fn game_filters() -> Vec<FilterGroup> {
     vec![FilterGroup {
         key: "installed".into(),
         kind: FilterKind::Toggle,
-        options: vec![FilterOption { value: "true".into(), label: "Installed".into() }],
+        options: vec![FilterOption { value: "true".into(), label: t::browse_filter_installed() }],
     }]
 }
 
@@ -219,20 +232,20 @@ fn measure_visible(grid: &web_sys::Element, loaded: usize) -> Option<(usize, usi
 }
 
 /// A store's page is named for the store, as that's how you got there.
-pub fn heading(is_requests: bool, source: &str) -> &'static str {
+pub fn heading(is_requests: bool, source: &str) -> String {
     match (is_requests, source) {
-        (true, _) => "Requests",
-        (_, "steam") => "Steam library",
-        (_, "epic") => "Epic library",
-        (_, "local") => "PC classics",
-        (_, "retro") => "Retro",
-        _ => "Your library",
+        (true, _) => t::browse_heading_requests(),
+        (_, "steam") => t::browse_heading_steam(),
+        (_, "epic") => t::browse_heading_epic(),
+        (_, "local") => t::browse_heading_local(),
+        (_, "retro") => t::browse_heading_retro(),
+        _ => t::browse_heading_library(),
     }
 }
 
 /// A media list is named for what it lists.
-pub fn library_heading(kind: &str) -> &'static str {
-    if kind == "series" { "All series" } else { "All movies" }
+pub fn library_heading(kind: &str) -> String {
+    if kind == "series" { t::browse_heading_all_series() } else { t::browse_heading_all_movies() }
 }
 
 /// "Steam Big Picture" is what Sunshine calls it; the button only needs "Steam".
@@ -272,7 +285,7 @@ pub fn BrowseScreen(
     on_open_store: Option<Callback<String>>,
 ) -> impl IntoView {
     let is_requests = requests_media.is_some();
-    let library_label = library_kind.as_deref().map(library_heading);
+    let library_kind_for_title = library_kind.clone();
     let is_library = library_kind.is_some();
     let is_games = !is_requests && !is_library;
     // From the backend: unlike stores, a library's genres aren't known in advance.
@@ -492,21 +505,24 @@ pub fn BrowseScreen(
         <div class="browse-screen" data-testid="browse-screen">
             <div class="browse-header browse-nav">
                 <h1 class="browse-title">{move || {
-                    library_label.unwrap_or_else(|| heading(is_requests, &source.get()))
+                    library_kind_for_title.as_deref().map(library_heading)
+                        .unwrap_or_else(|| heading(is_requests, &source.get()))
                 }}</h1>
                 <span class="browse-count">
-                    {move || format!("{} of {}", items.get().len(), total.get())}
+                    {move || t::browse_count(items.get().len() as i64, total.get() as i64)}
                 </span>
                 {move || {
                     let selected = source.get();
                     let store = stores.iter().find(|(s, _)| *s == selected).cloned();
-                    store.zip(on_open_store).map(|((source, title), open)| view! {
+                    store.zip(on_open_store).map(|((source, title), open)| {
+                        let client = store_client_name(&title).to_string();
+                        view! {
                         <button class="hero-btn browse-open-store" data-testid="browse-open-store"
                                 data-nav="open-store"
                                 on:click=move |_| open.call(source.clone())>
-                            {format!("Open {}", store_client_name(&title))}
+                            {move || t::browse_open_store(client.clone())}
                         </button>
-                    })
+                    }})
                 }}
                 {is_games.then(|| view! { <FilterMenu groups=Signal::derive(game_filters) state=filters /> })}
             </div>
@@ -514,6 +530,8 @@ pub fn BrowseScreen(
             <div class="browse-chips browse-nav" data-testid="browse-chips"
                  style=move || if is_requests { "display:none" } else { "" }>
                 {move || {
+                    // Each chip is its filter value and its English name, which keys
+                    // it for navigation whatever language it's shown in.
                     let chips: Vec<(String, String)> = if is_library {
                         std::iter::once((String::new(), "All".to_string()))
                             .chain(genres.get().into_iter().map(|g| (g.clone(), g)))
@@ -523,7 +541,14 @@ pub fn BrowseScreen(
                     };
                     let select_source = select_source.clone();
                     chips.into_iter().map(|(value, label)| {
-                        let shown = if is_library && !value.is_empty() { crate::i18n::genre(&label) } else { label.clone() };
+                        let shown = {
+                            let (value, label) = (value.clone(), label.clone());
+                            move || match (is_library, value.is_empty()) {
+                                (true, true) => t::browse_source_all(),
+                                (true, false) => crate::i18n::genre(&label),
+                                (false, _) => source_label(&value),
+                            }
+                        };
                         let for_class = value.clone();
                         let select = select_source.clone();
                         view! {
