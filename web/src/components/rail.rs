@@ -3,6 +3,7 @@
 //! Owned by `App`, as the one input handler drives it like everything else. The
 //! rail only draws what it's told and reports what the pointer does.
 
+use crate::i18n::t;
 use crate::sections::{Section, SECTIONS};
 use leptos::*;
 
@@ -43,14 +44,14 @@ pub fn Rail(
         // screen's edge, beside the rail rather than on it.
         <div class="rail-rim" data-no-edge-scroll on:mouseenter=move |_| on_pointer.call(true)></div>
         <nav class="rail" class:open=move || open.get() data-testid="rail" data-no-edge-scroll
-             aria-label="Sections"
+             aria-label=move || t::home_rail_label()
              on:mouseenter=move |_| on_pointer.call(true)
              on:mouseleave=move |_| on_pointer.call(false)>
             {SECTIONS.iter().copied().enumerate().map(|(index, section)| {
                 let unavailable = section == Section::Desktop && !desktop_available;
                 view! {
-                <button class="rail-item" data-testid=format!("rail-{}", section.label().to_lowercase().replace(' ', "-"))
-                        tabindex="-1" aria-label=section.label()
+                <button class="rail-item" data-testid=format!("rail-{}", section.slug())
+                        tabindex="-1" aria-label=move || section.label()
                         class:current=move || current.get() == section
                         class:system=section == Section::Settings
                         class:unavailable=unavailable
@@ -61,7 +62,7 @@ pub fn Rail(
                         <svg viewBox="0 0 24 24" fill="currentColor" inner_html=icon(section)></svg>
                     </span>
                     <span class="rail-label">
-                        {if unavailable { "Desktop (TV box only)" } else { section.label() }}
+                        {move || if unavailable { t::home_desktop_unavailable() } else { section.label() }}
                     </span>
                 </button>
             }}).collect_view()}

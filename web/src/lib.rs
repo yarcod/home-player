@@ -40,6 +40,7 @@ use crate::components::details_page::{self, DetailsPage, GameExtras, Opening, Pi
 use crate::components::home_assistant::{HomeAssistantScreen, HA_COLUMNS, HA_SCOPE};
 use crate::components::settings::SettingsScreen;
 use crate::components::update_notice::UpdateNotice;
+use crate::i18n::t;
 use crate::components::hero::{EdgeTurn, HeroBanner, Wall};
 use crate::components::launch_overlay::LaunchOverlay;
 use crate::components::overlay::{DetailOverlay, OVERLAY_SCOPE};
@@ -2052,16 +2053,16 @@ pub fn App() -> impl IntoView {
             {move || rows.get().is_empty().then(|| match load_error.get() {
                 Some(err) => view! {
                     <div class="boot boot-error" data-testid="boot-error">
-                        <h1>"Can’t reach the backend"</h1>
+                        <h1>{move || t::home_boot_error_title()}</h1>
                         <p class="boot-detail">{err}</p>
                         <p class="boot-hint">
-                            "Start it with " <code>"just run"</code>
-                            ", then this page recovers on its own."
+                            {move || t::home_boot_hint_start()} " " <code>"just run"</code>
+                            {move || t::home_boot_hint_end()}
                         </p>
                     </div>
                 }.into_view(),
                 None => view! {
-                    <div class="boot" data-testid="boot-loading">"Loading…"</div>
+                    <div class="boot" data-testid="boot-loading">{move || t::home_loading()}</div>
                 }.into_view(),
             })}
             <div class="room"><div class="room-layer in"></div><div class="room-layer"></div></div>
@@ -2191,8 +2192,8 @@ pub fn App() -> impl IntoView {
                     && !rows.with_untracked(|r| r.is_empty());
                 empty.then(|| view! {
                     <div class="section-empty" data-testid="section-empty">
-                        <h1>{section.get_untracked().label()}</h1>
-                        <p>{section.get_untracked().empty_message()}</p>
+                        <h1>{move || section.get_untracked().label()}</h1>
+                        <p>{move || section.get_untracked().empty_message()}</p>
                     </div>
                 })
             }}

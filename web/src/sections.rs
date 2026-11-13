@@ -5,6 +5,7 @@
 //! and Games open their whole list, Settings has its own screen, and Desktop leaves
 //! the app altogether.
 
+use crate::i18n::t;
 use crate::model::Row;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,16 +32,31 @@ pub const SECTIONS: [Section; 8] = [
 ];
 
 impl Section {
-    pub fn label(self) -> &'static str {
+    /// The name in the current language. Read it inside a closure to follow a change.
+    pub fn label(self) -> String {
         match self {
-            Section::Home => "Home",
-            Section::Movies => "Movies",
-            Section::Tv => "TV",
-            Section::Games => "Games",
-            Section::Apps => "Apps",
-            Section::HomeAssistant => "Home Assistant",
-            Section::Settings => "Settings",
-            Section::Desktop => "Desktop",
+            Section::Home => t::home_section_home(),
+            Section::Movies => t::home_section_movies(),
+            Section::Tv => t::home_section_tv(),
+            Section::Games => t::home_section_games(),
+            Section::Apps => t::home_section_apps(),
+            Section::HomeAssistant => t::home_section_home_assistant(),
+            Section::Settings => t::home_section_settings(),
+            Section::Desktop => t::home_section_desktop(),
+        }
+    }
+
+    /// A name that is the same in every language, for test ids.
+    pub fn slug(self) -> &'static str {
+        match self {
+            Section::Home => "home",
+            Section::Movies => "movies",
+            Section::Tv => "tv",
+            Section::Games => "games",
+            Section::Apps => "apps",
+            Section::HomeAssistant => "home-assistant",
+            Section::Settings => "settings",
+            Section::Desktop => "desktop",
         }
     }
 
@@ -65,10 +81,10 @@ impl Section {
     }
 
     /// What an empty section says, rather than showing a blank page.
-    pub fn empty_message(self) -> &'static str {
+    pub fn empty_message(self) -> String {
         match self {
-            Section::Apps => "No apps yet. Add the ones you want under apps in the config.",
-            _ => "Nothing to show yet. Check that Jellyfin is reachable.",
+            Section::Apps => t::home_empty_apps(),
+            _ => t::home_empty_default(),
         }
     }
 }

@@ -10,6 +10,7 @@ wasm_bindgen_test_configure!(run_in_browser);
 /// The Marantz front panel's 0-98 scale, in its half steps.
 #[wasm_bindgen_test]
 fn shows_the_receivers_own_number() {
+    home_player_web::i18n::set_language("en");
     assert_eq!(marantz_display(0.45), "45");
     assert_eq!(marantz_display(0.455), "45.5");
     assert_eq!(marantz_display(0.0), "0");
@@ -21,6 +22,7 @@ fn shows_the_receivers_own_number() {
 /// Full bar at the receiver's top, 98.
 #[wasm_bindgen_test]
 fn bar_fills_to_the_receivers_maximum() {
+    home_player_web::i18n::set_language("en");
     assert_eq!(bar_fraction(0.0), 0.0);
     assert!((bar_fraction(0.49) - 0.5).abs() < 1e-9);
     assert_eq!(bar_fraction(0.98), 1.0);
@@ -29,6 +31,7 @@ fn bar_fills_to_the_receivers_maximum() {
 
 #[wasm_bindgen_test]
 fn reads_the_ws_message() {
+    home_player_web::i18n::set_language("en");
     let v = parse_receiver_volume(r#"{"type":"receiver_volume","level":0.455,"muted":false}"#)
         .expect("a receiver_volume message");
     assert_eq!(v, ReceiverVolume { level: 0.455, muted: false, ..Default::default() });
@@ -45,6 +48,7 @@ fn mount_container() -> web_sys::HtmlElement {
 
 #[wasm_bindgen_test]
 async fn appears_with_the_level_and_number() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     let volume = leptos::create_rw_signal(None::<ReceiverVolume>);
     leptos::mount_to(container.clone(), move || leptos::view! { <VolumeBar volume=volume /> });
@@ -66,6 +70,7 @@ async fn appears_with_the_level_and_number() {
 
 #[wasm_bindgen_test]
 fn reads_the_limit() {
+    home_player_web::i18n::set_language("en");
     let v = parse_receiver_volume(
         r#"{"type":"receiver_volume","level":0.6,"muted":false,"limit":0.6,"at_limit":true}"#,
     )
@@ -77,6 +82,7 @@ fn reads_the_limit() {
 /// At the limit the bar says so, and marks where the limit is.
 #[wasm_bindgen_test]
 async fn at_the_limit_says_so() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     let volume = leptos::create_rw_signal(None::<ReceiverVolume>);
     leptos::mount_to(container.clone(), move || leptos::view! { <VolumeBar volume=volume /> });

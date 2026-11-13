@@ -7,6 +7,7 @@
 use crate::bridge;
 use crate::components::system_overlay::is_overlay_view;
 use crate::config::backend_base_url;
+use crate::i18n::t;
 use crate::live::spawn_receiver_volume;
 use crate::model::ReceiverVolume;
 use leptos::leptos_dom::helpers::{set_timeout_with_handle, TimeoutHandle};
@@ -79,7 +80,7 @@ pub fn VolumeBar(volume: RwSignal<Option<ReceiverVolume>>) -> impl IntoView {
                 })}
             </div>
             <span class="volume-number" data-testid="volume-number">
-                {move || if muted() { "Muted".to_string() } else { marantz_display(level()) }}
+                {move || if muted() { t::home_muted() } else { marantz_display(level()) }}
             </span>
         </div>
     }

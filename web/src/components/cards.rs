@@ -1,4 +1,5 @@
 use crate::config::resolve_image_url;
+use crate::i18n::{self, t};
 use crate::model::{CardStyle, InstallJob, Item, ItemType};
 use leptos::*;
 use std::collections::HashMap;
@@ -26,17 +27,19 @@ pub fn install_progress(item: &Item) -> Option<(String, Option<f64>)> {
     let pct = job.percent;
     // Floor, not round: a progress readout must never claim more progress
     // than has actually happened, and 99.6% displayed as 100% reads as done.
-    let with_pct = |verb: &str| match pct {
-        Some(p) => format!("{verb} {}%", p.floor() as i64),
-        None => verb.to_string(),
-    };
     let label = match job.state.as_str() {
-        "queued" => "Queued".to_string(),
-        "downloading" => with_pct("Installing"),
-        "verifying" => with_pct("Verifying"),
-        "failed" => "Install failed".to_string(),
-        "cancelled" => "Install cancelled".to_string(),
-        "interrupted" => "Install interrupted".to_string(),
+        "queued" => t::home_install_queued(),
+        "downloading" => match pct {
+            Some(p) => t::home_install_installing_pct(p.floor() as i64),
+            None => t::home_install_installing(),
+        },
+        "verifying" => match pct {
+            Some(p) => t::home_install_verifying_pct(p.floor() as i64),
+            None => t::home_install_verifying(),
+        },
+        "failed" => t::home_install_failed(),
+        "cancelled" => t::home_install_cancelled(),
+        "interrupted" => t::home_install_interrupted(),
         // done, or anything we do not recognize: not running, so say nothing.
         _ => return None,
     };
@@ -153,6 +156,17 @@ fn install_view(item: &Item) -> impl IntoView {
     view! { {badge} {ring} }
 }
 
+/// An ISO date as the current language writes dates; anything that isn't one, as given.
+fn date_label(iso: &str) -> String {
+    let mut parts = iso.splitn(3, '-').map(|p| p.parse::<u32>().ok());
+    match (parts.next().flatten(), parts.next().flatten(), parts.next().flatten()) {
+        (Some(y), Some(m), Some(d)) if (1..=12).contains(&m) => {
+            i18n::format_date(&js_sys::Date::new_with_year_month_day(y, m as i32 - 1, d as i32))
+        }
+        _ => iso.to_string(),
+    }
+}
+
 /// Today, as an ISO date, for comparing against release dates.
 fn today() -> String {
     let d = js_sys::Date::new_0();
@@ -170,25 +184,25 @@ pub fn request_badge_at(item: &Item, today: &str) -> Option<String> {
 
     // Actually here: nothing outranks that.
     if state == Some("available") {
-        return Some("Now available".to_string());
+        return Some(t::home_badge_available());
     }
 
     // Not out yet: say when, rather than implying work is underway.
     let expected = item.metadata.get("expected_at").and_then(|v| v.as_str());
     if let Some(date) = expected {
         if date > today {
-            return Some(date.to_string());
+            return Some(date_label(date));
         }
     }
 
     match state {
-        Some("downloading") => Some("Downloading".to_string()),
+        Some("downloading") => Some(t::home_badge_downloading()),
         // Due, wanted, and nothing found — the interesting case, because it
         // is the only one where something might actually be wrong.
-        Some("searching") => Some("Searching…".to_string()),
-        Some("approved") => Some("Approved".to_string()),
-        Some("requested") => Some("Requested".to_string()),
-        _ => expected.map(str::to_string),
+        Some("searching") => Some(t::home_badge_searching()),
+        Some("approved") => Some(t::home_badge_approved()),
+        Some("requested") => Some(t::home_badge_requested()),
+        _ => expected.map(date_label),
     }
 }
 
@@ -207,7 +221,7 @@ fn badge_text(item: &Item) -> Option<String> {
     item.metadata
         .get("air_date")
         .and_then(|v| v.as_str())
-        .map(str::to_string)
+        .map(date_label)
 }
 
 /// A card's art, or a plain tile where there is none to show. The card's title
@@ -293,7 +307,10 @@ pub fn LandscapeCard(
 ) -> impl IntoView {
     let src = card_image_src(&item, &CardStyle::Landscape, &base);
     let contain = crate::hero::is_box_art_only(&item);
-    let badge = badge_text(&item);
+    let badge = {
+        let item = item.clone();
+        move || badge_text(&item)
+    };
     view! {
         <div class="card landscape" class:focused=move || focused.get()
              data-testid="card-landscape"
@@ -304,7 +321,7 @@ pub fn LandscapeCard(
              }
              on:click=move |_| on_click.call(())>
             <CardArt src contain />
-            {badge.map(|b| view! { <span class="badge">{b}</span> })}
+            {move || badge().map(|b| view! { <span class="badge">{b}</span> })}
             <div class="card-caption">
                 <span class="card-title">{item.title.clone()}</span>
                 {item.subtitle.clone().map(|s| view! { <span class="card-subtitle">{s}</span> })}
@@ -402,7 +419,10 @@ pub fn PosterCard(
     // Poster cards carry badges too. The upcoming rows are poster-styled, so
     // without this the request state — the whole point of those rows — was
     // computed and then never shown.
-    let badge = badge_text(&item);
+    let badge = {
+        let item = item.clone();
+        move || badge_text(&item)
+    };
     // A title that has just landed leaves the row, but not before the row
     // gets to say so once. The class carries the whole send-off.
     let send_off = item.arrival_key().map(|k| (base.clone(), k.to_string()));
@@ -428,7 +448,7 @@ pub fn PosterCard(
                 Some(src) if android => view! { <AppIcon src /> }.into_view(),
                 src => view! { <CardArt src /> }.into_view(),
             }}
-            {badge.map(|b| view! { <span class="badge">{b}</span> })}
+            {move || badge().map(|b| view! { <span class="badge">{b}</span> })}
             <span class="card-title poster-title">{item.title.clone()}</span>
             {install}
         </div>
@@ -488,7 +508,7 @@ pub fn Card(
                  }
                  on:click=move |_| on_click.call(())>
                 <div class="card-caption">
-                    <span class="card-title">"Requests"</span>
+                    <span class="card-title">{move || t::home_requests()}</span>
                     <span class="card-subtitle">{subtitle}</span>
                 </div>
             </div>

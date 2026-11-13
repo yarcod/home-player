@@ -112,3 +112,12 @@ fn error_uses_code_then_message() {
     assert_eq!(i18n::error(Some("brand_new"), "Fallback text"), "Fallback text");
     assert_eq!(i18n::error(None, "Plain message"), "Plain message");
 }
+
+#[wasm_bindgen_test]
+fn format_date_follows_language() {
+    let d = js_sys::Date::new_with_year_month_day(2026, 10, 12);
+    i18n::set_language("sv");
+    assert!(i18n::format_date(&d).contains("nov"), "{}", i18n::format_date(&d));
+    i18n::set_language("en");
+    assert!(i18n::format_date(&d).contains("Nov"), "{}", i18n::format_date(&d));
+}

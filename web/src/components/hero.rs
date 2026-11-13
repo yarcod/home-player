@@ -1,6 +1,7 @@
 use crate::art;
 use crate::config::resolve_image_url;
 use crate::hero::{hero_facts, Fact};
+use crate::i18n::t;
 use crate::model::{ActionType, Item, ItemType};
 use leptos::*;
 use wasm_bindgen_futures::spawn_local;
@@ -52,7 +53,7 @@ pub fn HeroBanner(
 ) -> impl IntoView {
     let logo = item.logo_url.as_ref().map(|u| resolve_image_url(&base, u));
     let progress = item.progress;
-    let resume_label = if matches!(progress, Some(p) if p > 0.0) { "Resume" } else { "Play" };
+    let resuming = matches!(progress, Some(p) if p > 0.0);
     // A details-only hero (e.g. a game in a browser) has nothing to "play" —
     // mirror the overlay's gate (see overlay.rs) and hide the button entirely.
     let show_play = item.action.action_type != ActionType::Details;
@@ -79,7 +80,8 @@ pub fn HeroBanner(
     let long_title = title.chars().count() > 22;
     // For a game, the subtitle only names the store again, which the facts cover.
     let subtitle = item.subtitle.clone().filter(|_| item.item_type != ItemType::Game);
-    let facts = hero_facts(&item);
+    // Rebuilt in the view: the genres follow a change of language.
+    let facts_item = item.clone();
     let description = item.metadata.get("description").and_then(|v| v.as_str()).map(str::to_string);
     let is_held = move || paused.map(|p| p.get()).unwrap_or(false);
     view! {
@@ -95,9 +97,12 @@ pub fn HeroBanner(
                     }.into_view(),
                 }}
                 {subtitle.map(|s| view! { <p class="hero-subtitle">{s}</p> })}
-                {(!facts.is_empty()).then(|| view! {
-                    <div class="hero-facts">{facts.into_iter().map(fact_view).collect_view()}</div>
-                })}
+                {move || {
+                    let facts = hero_facts(&facts_item);
+                    (!facts.is_empty()).then(|| view! {
+                        <div class="hero-facts">{facts.into_iter().map(fact_view).collect_view()}</div>
+                    })
+                }}
                 {description.map(|d| view! { <p class="hero-description">{d}</p> })}
                 {progress.filter(|p| *p > 0.0).map(|p| {
                     let pct = format!("{}%", (p * 100.0).round());
@@ -114,7 +119,7 @@ pub fn HeroBanner(
                         on_details.call(())
                     }>
                     <svg viewBox="0 0 24 24" fill="currentColor" inner_html=ICON_INFO></svg>
-                    "More info"
+                    {move || t::home_more_info()}
                 </button>
             </div>
             <div class="hero-actions">
@@ -130,7 +135,7 @@ pub fn HeroBanner(
                             on_play.call(())
                         }>
                         <svg viewBox="0 0 24 24" fill="currentColor" inner_html=ICON_PLAY></svg>
-                        {resume_label}
+                        {move || if resuming { t::home_resume() } else { t::home_play() }}
                     </button>
                 })}
                 {(slide_count > 1).then(|| view! {
@@ -140,7 +145,7 @@ pub fn HeroBanner(
                                     class:current=index == slide_index
                                     class:held=is_held
                                     tabindex="-1"
-                                    aria-label=format!("Slide {} of {}", index + 1, slide_count)
+                                    aria-label=move || t::home_slide_of(index + 1, slide_count)
                                     on:click=move |ev: web_sys::MouseEvent| {
                                         ev.stop_propagation();
                                         if let Some(pick) = on_slide_pick { pick.call(index) }

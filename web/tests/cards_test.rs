@@ -50,18 +50,21 @@ fn remove_container(container: &web_sys::HtmlElement) {
 
 #[wasm_bindgen_test]
 fn poster_style_uses_poster_url() {
+    home_player_web::i18n::set_language("en");
     let src = card_image_src(&item(), &CardStyle::Poster, "http://b").unwrap();
     assert_eq!(src, "http://b/proxy/j/Primary");
 }
 
 #[wasm_bindgen_test]
 fn landscape_style_uses_image_url() {
+    home_player_web::i18n::set_language("en");
     let src = card_image_src(&item(), &CardStyle::Landscape, "http://b").unwrap();
     assert_eq!(src, "http://b/proxy/j/Backdrop");
 }
 
 #[wasm_bindgen_test]
 fn landscape_inset_uses_image_url() {
+    home_player_web::i18n::set_language("en");
     let src = card_image_src(&item(), &CardStyle::LandscapeInset, "http://b").unwrap();
     assert_eq!(src, "http://b/proxy/j/Backdrop");
 }
@@ -71,6 +74,7 @@ fn landscape_inset_uses_image_url() {
 /// Test 1: img src attribute matches the resolved URL.
 #[wasm_bindgen_test]
 fn dom_landscape_card_img_src() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     let base = "http://base";
     leptos::mount_to(container.clone(), move || {
@@ -93,6 +97,7 @@ fn dom_landscape_card_img_src() {
 /// Test 2: .progress-fill style width equals 50% when progress=0.5.
 #[wasm_bindgen_test]
 fn dom_landscape_inset_progress_width() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
@@ -116,6 +121,7 @@ fn dom_landscape_inset_progress_width() {
 /// Test 3a: focused=Signal::derive(|| true) adds the "focused" class to the card root.
 #[wasm_bindgen_test]
 fn dom_landscape_card_focused_class_present() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
@@ -140,6 +146,7 @@ fn dom_landscape_card_focused_class_present() {
 /// Test 3b: focused=Signal::derive(|| false) does NOT include "focused" in the card's class list.
 #[wasm_bindgen_test]
 fn dom_landscape_card_not_focused_class_absent() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
@@ -165,6 +172,7 @@ fn dom_landscape_card_not_focused_class_absent() {
 
 #[wasm_bindgen_test]
 fn dom_landscape_card_click_fires_on_click() {
+    home_player_web::i18n::set_language("en");
     use leptos::Callback;
     use std::cell::Cell;
     use std::rc::Rc;
@@ -204,6 +212,7 @@ fn game_with_install(job: &str) -> Item {
 
 #[wasm_bindgen_test]
 fn downloading_card_reports_percent() {
+    home_player_web::i18n::set_language("en");
     let item = game_with_install(
         r#"{"job_id":"j1","game_id":"g","state":"downloading","percent":42.5}"#,
     );
@@ -214,6 +223,7 @@ fn downloading_card_reports_percent() {
 
 #[wasm_bindgen_test]
 fn verifying_card_says_so() {
+    home_player_web::i18n::set_language("en");
     let item = game_with_install(
         r#"{"job_id":"j1","game_id":"g","state":"verifying","percent":99.0}"#,
     );
@@ -222,6 +232,7 @@ fn verifying_card_says_so() {
 
 #[wasm_bindgen_test]
 fn queued_card_has_a_label_but_no_bar() {
+    home_player_web::i18n::set_language("en");
     let item = game_with_install(r#"{"job_id":"j1","game_id":"g","state":"queued"}"#);
     let (label, fraction) = install_progress(&item).expect("progress");
     assert_eq!(label, "Queued");
@@ -230,6 +241,7 @@ fn queued_card_has_a_label_but_no_bar() {
 
 #[wasm_bindgen_test]
 fn unparseable_progress_still_shows_that_it_is_running() {
+    home_player_web::i18n::set_language("en");
     // Installer output format drift leaves percent None; the card must still
     // say something is happening rather than look idle.
     let item = game_with_install(r#"{"job_id":"j1","game_id":"g","state":"downloading"}"#);
@@ -240,6 +252,7 @@ fn unparseable_progress_still_shows_that_it_is_running() {
 
 #[wasm_bindgen_test]
 fn failed_install_is_surfaced_on_the_card() {
+    home_player_web::i18n::set_language("en");
     let item = game_with_install(
         r#"{"job_id":"j1","game_id":"g","state":"failed","reason":"Steam login expired"}"#,
     );
@@ -248,18 +261,21 @@ fn failed_install_is_surfaced_on_the_card() {
 
 #[wasm_bindgen_test]
 fn idle_game_has_no_install_progress() {
+    home_player_web::i18n::set_language("en");
     let item = Item { item_type: ItemType::Game, ..item() };
     assert!(install_progress(&item).is_none());
 }
 
 #[wasm_bindgen_test]
 fn done_install_is_not_shown_as_running() {
+    home_player_web::i18n::set_language("en");
     let item = game_with_install(r#"{"job_id":"j1","game_id":"g","state":"done"}"#);
     assert!(install_progress(&item).is_none());
 }
 
 #[wasm_bindgen_test]
 fn card_renders_the_install_badge_and_bar() {
+    home_player_web::i18n::set_language("en");
     let item = game_with_install(
         r#"{"job_id":"j1","game_id":"g","state":"downloading","percent":50.0}"#,
     );
@@ -286,6 +302,7 @@ fn assert_bar_follows(doc: &web_sys::Document, cover: &str) {
 
 #[wasm_bindgen_test]
 fn resume_bar_paints_over_the_caption() {
+    home_player_web::i18n::set_language("en");
     mount_to_body(|| {
         view! { <LandscapeInsetCard item=item_with_progress(0.5) base="".to_string() focused=Signal::derive(|| false)
                                     on_click=Callback::new(|_| {}) on_hover=Callback::new(|_| {}) /> }
@@ -297,6 +314,7 @@ fn resume_bar_paints_over_the_caption() {
 
 #[wasm_bindgen_test]
 fn hovering_a_card_fires_on_hover() {
+    home_player_web::i18n::set_language("en");
     // Pointer users expect the highlight to follow the mouse; before this the
     // card only responded to clicks.
     use std::cell::Cell;
@@ -335,6 +353,7 @@ fn hovering_a_card_fires_on_hover() {
 
 #[wasm_bindgen_test]
 fn focus_class_follows_the_signal_without_remounting() {
+    home_player_web::i18n::set_language("en");
     // The card must react to focus in place. Re-rendering the list instead
     // recreated every card, which reset each row's scrollLeft and made the
     // smooth scroll animate from the far left of the row.
@@ -386,21 +405,24 @@ const TODAY: &str = "2026-08-18";
 
 #[wasm_bindgen_test]
 fn a_release_still_in_the_future_shows_its_date() {
+    home_player_web::i18n::set_language("en");
     // Seerr calls a request "processing" the moment it hands it to Radarr.
     // For a 2027 film that means nothing is happening, so "Downloading" is a
     // lie; the date is the only true thing we know.
     let item = upcoming_with(Some("downloading"), r#","expected_at":"2027-03-11""#);
-    assert_eq!(request_badge_at(&item, TODAY).as_deref(), Some("2027-03-11"));
+    assert_eq!(request_badge_at(&item, TODAY).as_deref(), Some("Mar 11, 2027"));
 }
 
 #[wasm_bindgen_test]
 fn a_released_title_being_fetched_says_downloading() {
+    home_player_web::i18n::set_language("en");
     let item = upcoming_with(Some("downloading"), r#","expected_at":"2026-01-01""#);
     assert_eq!(request_badge_at(&item, TODAY).as_deref(), Some("Downloading"));
 }
 
 #[wasm_bindgen_test]
 fn due_but_not_found_says_searching() {
+    home_player_web::i18n::set_language("en");
     // The Minions case: out, wanted, and nothing on the indexers. The only
     // state where something might genuinely be wrong.
     let item = upcoming_with(Some("searching"), r#","expected_at":"2026-08-11""#);
@@ -409,41 +431,48 @@ fn due_but_not_found_says_searching() {
 
 #[wasm_bindgen_test]
 fn available_outranks_everything_including_a_future_date() {
+    home_player_web::i18n::set_language("en");
     let item = upcoming_with(Some("available"), r#","expected_at":"2027-03-11""#);
     assert_eq!(request_badge_at(&item, TODAY).as_deref(), Some("Now available"));
 }
 
 #[wasm_bindgen_test]
 fn a_pending_request_reads_as_requested() {
+    home_player_web::i18n::set_language("en");
     let item = upcoming_with(Some("requested"), "");
     assert_eq!(request_badge_at(&item, TODAY).as_deref(), Some("Requested"));
 }
 
 #[wasm_bindgen_test]
 fn an_approved_request_with_no_date_reads_as_approved() {
+    home_player_web::i18n::set_language("en");
     let item = upcoming_with(Some("approved"), "");
     assert_eq!(request_badge_at(&item, TODAY).as_deref(), Some("Approved"));
 }
 
 #[wasm_bindgen_test]
 fn a_bare_calendar_entry_shows_its_date() {
+    home_player_web::i18n::set_language("en");
     let item = upcoming_with(None, r#""expected_at":"2026-09-01""#);
-    assert_eq!(request_badge_at(&item, TODAY).as_deref(), Some("2026-09-01"));
+    assert_eq!(request_badge_at(&item, TODAY).as_deref(), Some("Sep 1, 2026"));
 }
 
 #[wasm_bindgen_test]
 fn today_counts_as_released_not_upcoming() {
+    home_player_web::i18n::set_language("en");
     let item = upcoming_with(Some("searching"), r#","expected_at":"2026-08-18""#);
     assert_eq!(request_badge_at(&item, TODAY).as_deref(), Some("Searching…"));
 }
 
 #[wasm_bindgen_test]
 fn nothing_known_yields_no_badge() {
+    home_player_web::i18n::set_language("en");
     assert_eq!(request_badge_at(&upcoming_with(None, ""), TODAY), None);
 }
 
 #[wasm_bindgen_test]
 fn poster_cards_show_badges_too() {
+    home_player_web::i18n::set_language("en");
     // The upcoming rows are poster-styled, so a badge that only rendered on
     // landscape cards was invisible exactly where it mattered.
     let item = upcoming_with(Some("searching"), r#","expected_at":"2026-01-01""#);
@@ -475,6 +504,7 @@ fn arrived_item() -> Item {
 
 #[wasm_bindgen_test]
 fn an_arrival_gets_the_celebrating_class() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     let item = arrived_item();
     mount_to(container.clone(), move || {
@@ -488,6 +518,7 @@ fn an_arrival_gets_the_celebrating_class() {
 
 #[wasm_bindgen_test]
 fn an_ordinary_card_does_not_celebrate() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     let item = Item { item_type: ItemType::Upcoming, ..item() };
     mount_to(container.clone(), move || {
@@ -501,6 +532,7 @@ fn an_ordinary_card_does_not_celebrate() {
 
 #[wasm_bindgen_test]
 fn only_the_collapse_ends_the_send_off() {
+    home_player_web::i18n::set_language("en");
     use home_player_web::components::cards::ends_the_send_off;
     // The halo and the collapse each raise animationend; reporting on the
     // halo would retire the title while the card is still on screen.
@@ -539,6 +571,7 @@ fn assert_title_tile(container: &web_sys::HtmlElement) {
 
 #[wasm_bindgen_test]
 fn every_card_style_falls_back_to_a_title_tile() {
+    home_player_web::i18n::set_language("en");
     for style in [CardStyle::Landscape, CardStyle::LandscapeInset, CardStyle::Poster] {
         let container = mount_card(style, item(), "http://b");
         assert!(
@@ -555,6 +588,7 @@ fn every_card_style_falls_back_to_a_title_tile() {
 /// The browse grid is made of PosterCards, so this is its failure too.
 #[wasm_bindgen_test]
 async fn an_image_the_backend_cannot_serve_becomes_a_title_tile() {
+    home_player_web::i18n::set_language("en");
     // Nothing listens here: a real load failure rather than a synthetic event.
     let container = mount_card(CardStyle::Poster, item(), "http://127.0.0.1:1");
     for _ in 0..50 {
@@ -569,6 +603,7 @@ async fn an_image_the_backend_cannot_serve_becomes_a_title_tile() {
 
 #[wasm_bindgen_test]
 fn a_card_with_no_art_at_all_looks_the_same() {
+    home_player_web::i18n::set_language("en");
     let bare = Item { image_url: None, poster_url: None, ..item() };
     let container = mount_card(CardStyle::Poster, bare, "http://b");
     assert_title_tile(&container);
@@ -588,6 +623,7 @@ fn card_rule() -> String {
 /// so neighbouring cards vanished for a moment. Every card keeps its layer.
 #[wasm_bindgen_test]
 fn every_card_keeps_its_own_layer() {
+    home_player_web::i18n::set_language("en");
     assert!(card_rule().contains("will-change: transform"), "got: {}", card_rule());
 }
 
@@ -595,6 +631,7 @@ fn every_card_keeps_its_own_layer() {
 /// of the move, and a repainting card showed one tile of itself at a time.
 #[wasm_bindgen_test]
 fn only_the_cards_transform_is_animated() {
+    home_player_web::i18n::set_language("en");
     let rule = card_rule();
     let transition = rule
         .split("transition:")
@@ -608,6 +645,7 @@ fn only_the_cards_transform_is_animated() {
 /// Same geometry at rest, only its colours change on focus.
 #[wasm_bindgen_test]
 fn the_ring_is_always_there_and_only_changes_colour() {
+    home_player_web::i18n::set_language("en");
     let at_rest = card_rule();
     assert!(at_rest.contains("box-shadow: 0 0 0 .3rem transparent, 0 0 0 .8rem transparent, 0 1rem 3.2rem .2rem transparent"), "got: {at_rest}");
 }
@@ -630,6 +668,7 @@ fn job(state: &str, percent: Option<f64>) -> InstallJob {
 
 #[wasm_bindgen_test]
 fn ring_phase_follows_the_job() {
+    home_player_web::i18n::set_language("en");
     assert_eq!(ring_phase(&job("queued", None)), Some(RingPhase::Queued));
     assert_eq!(ring_phase(&job("downloading", Some(42.0))), Some(RingPhase::Filling(0.42)));
     assert_eq!(ring_phase(&job("downloading", None)), Some(RingPhase::Spinning));
@@ -662,6 +701,7 @@ async fn settle() {
 
 #[wasm_bindgen_test]
 async fn ring_shows_percent_in_place_and_replaces_the_bar() {
+    home_player_web::i18n::set_language("en");
     let (host, installs) = mount_ring_card("ring1", Some(job("downloading", Some(42.0))));
     settle().await;
     let ring = host.query_selector(".install-ring").unwrap().expect("ring");
@@ -679,6 +719,7 @@ async fn ring_shows_percent_in_place_and_replaces_the_bar() {
 
 #[wasm_bindgen_test]
 async fn finishing_an_install_blooms_the_ring() {
+    home_player_web::i18n::set_language("en");
     let (host, installs) = mount_ring_card("ring2", Some(job("downloading", Some(99.0))));
     settle().await;
     installs.update(|m| { m.insert("ring2".into(), job("done", Some(100.0))); });
@@ -688,6 +729,7 @@ async fn finishing_an_install_blooms_the_ring() {
 
 #[wasm_bindgen_test]
 async fn a_card_mounted_already_done_has_no_ring() {
+    home_player_web::i18n::set_language("en");
     let (host, _) = mount_ring_card("ring3", Some(job("done", Some(100.0))));
     settle().await;
     assert!(host.query_selector(".install-ring").unwrap().is_none());
@@ -715,6 +757,7 @@ fn mount_inset(item: Item) -> web_sys::HtmlElement {
 
 #[wasm_bindgen_test]
 fn box_art_only_game_gets_boxart_class() {
+    home_player_web::i18n::set_language("en");
     let c = mount_inset(game(false));
     assert!(c.query_selector(".card-art.boxart").unwrap().is_some());
     remove_container(&c);
@@ -722,6 +765,7 @@ fn box_art_only_game_gets_boxart_class() {
 
 #[wasm_bindgen_test]
 fn game_with_backdrop_has_no_boxart_class() {
+    home_player_web::i18n::set_language("en");
     let c = mount_inset(game(true));
     assert!(c.query_selector(".card-art.boxart").unwrap().is_none());
     remove_container(&c);
@@ -754,6 +798,7 @@ fn ring_percent(c: &web_sys::HtmlElement) -> String {
 
 #[wasm_bindgen_test]
 async fn the_ring_never_runs_backwards_on_a_lower_percent() {
+    home_player_web::i18n::set_language("en");
     use gloo_timers::future::TimeoutFuture;
     let installs = create_rw_signal(HashMap::<String, InstallJob>::new());
     let c = mount_installing(installs);
@@ -789,6 +834,7 @@ async fn the_ring_never_runs_backwards_on_a_lower_percent() {
 
 #[wasm_bindgen_test]
 async fn a_box_cover_is_tinted_once_from_its_own_art() {
+    home_player_web::i18n::set_language("en");
     let url = js_sys::eval(
         "const c = document.createElement('canvas'); c.width = c.height = 8; \
          const x = c.getContext('2d'); x.fillStyle = 'rgb(200, 30, 30)'; x.fillRect(0, 0, 8, 8); c.toDataURL()",
@@ -816,6 +862,7 @@ async fn a_box_cover_is_tinted_once_from_its_own_art() {
 
 #[wasm_bindgen_test]
 fn boxart_ground_does_not_follow_the_room() {
+    home_player_web::i18n::set_language("en");
     const SCSS: &str = include_str!("../styles/app.scss");
     let rule = SCSS.split(".card .card-art.boxart {").nth(1).unwrap();
     let rule = rule.split('}').next().unwrap();
@@ -824,8 +871,24 @@ fn boxart_ground_does_not_follow_the_room() {
 
 #[wasm_bindgen_test]
 fn boxart_rule_contains_the_whole_cover() {
+    home_player_web::i18n::set_language("en");
     const SCSS: &str = include_str!("../styles/app.scss");
     let rule = SCSS.split(".card .card-art.boxart {").nth(1).expect("a boxart rule must exist");
     let rule = rule.split('}').next().unwrap();
     assert!(rule.contains("object-fit: contain"), "got: {rule}");
+}
+
+#[wasm_bindgen_test]
+fn install_labels_and_badges_speak_swedish() {
+    home_player_web::i18n::set_language("sv");
+    let item = game_with_install(
+        r#"{"job_id":"j1","game_id":"g","state":"downloading","percent":42.5}"#,
+    );
+    assert_eq!(install_progress(&item).unwrap().0, "Installerar 42%");
+    assert_eq!(
+        request_badge_at(&upcoming_with(Some("searching"), r#","expected_at":"2026-08-11""#), TODAY).as_deref(),
+        Some("Söker…")
+    );
+    let future = request_badge_at(&upcoming_with(None, r#""expected_at":"2027-03-11""#), TODAY).unwrap();
+    assert!(future.contains("mars"), "{future}");
 }

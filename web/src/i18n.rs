@@ -167,3 +167,19 @@ pub fn error(code: Option<&str>, message: &str) -> String {
     code.and_then(|c| tr_opt(&format!("error-{}", c.replace('_', "-"))))
         .unwrap_or_else(|| message.to_string())
 }
+
+/// A date as people write it in the current language: "12 nov. 2026" in
+/// Swedish, "Nov 12, 2026" in English.
+pub fn format_date(d: &js_sys::Date) -> String {
+    let options = js_sys::Object::new();
+    for (key, value) in [("day", "numeric"), ("month", "short"), ("year", "numeric")] {
+        let _ = js_sys::Reflect::set(&options, &key.into(), &value.into());
+    }
+    let locales = js_sys::Array::of1(&language().into());
+    js_sys::Intl::DateTimeFormat::new(&locales, &options)
+        .format()
+        .call1(&wasm_bindgen::JsValue::UNDEFINED, d)
+        .ok()
+        .and_then(|v| v.as_string())
+        .unwrap_or_default()
+}

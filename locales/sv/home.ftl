@@ -7,3 +7,66 @@ row-apps = Appar
 row-favorites = Favoriter
 row-upcoming-movies = Kommande filmer
 row-upcoming-episodes = Kommande avsnitt
+
+# The side rail
+home-rail-label = Meny
+home-section-home = Hem
+home-section-movies = Filmer
+home-section-tv = TV
+home-section-games = Spel
+home-section-apps = Appar
+home-section-home-assistant = Home Assistant
+home-section-settings = Inställningar
+home-section-desktop = Skrivbord
+home-desktop-unavailable = Skrivbord (endast TV-boxen)
+home-empty-apps = Inga appar ännu. Lägg till de du vill ha under apps i konfigurationen.
+home-empty-default = Inget att visa ännu. Kontrollera att Jellyfin går att nå.
+
+# The app's own states
+home-loading = Laddar…
+home-boot-error-title = Kan inte nå backend
+home-boot-hint-start = Starta den med
+home-boot-hint-end = , så återhämtar sig sidan av sig själv.
+
+# The hero
+home-play = Spela upp
+home-resume = Återuppta
+home-more-info = Mer info
+home-slide-of = Bild { $number } av { $count }
+home-time-left = { $time } kvar
+
+# Cards
+home-requests = Förfrågningar
+home-install-queued = I kö
+home-install-installing = Installerar
+home-install-installing-pct = Installerar { $percent }%
+home-install-verifying = Verifierar
+home-install-verifying-pct = Verifierar { $percent }%
+home-install-failed = Installationen misslyckades
+home-install-cancelled = Installationen avbröts
+home-install-interrupted = Installationen stoppades
+home-badge-available = Nu tillgänglig
+home-badge-downloading = Laddar ner
+home-badge-searching = Söker…
+home-badge-approved = Godkänd
+home-badge-requested = Begärd
+
+# The volume bar
+home-muted = Ljud av
+
+# Home Assistant
+home-ha-title = Home Assistant
+home-ha-loading = Frågar Home Assistant…
+home-ha-failed = Home Assistant går inte att nå just nu.
+home-ha-unconfigured-before = Home Assistant är inte kopplat ännu. Lägg till
+home-ha-unconfigured-after = i backendens konfiguration, som docs/tv-box-power.md beskriver.
+home-ha-empty-before = Inget att visa. Ge de enheter du vill ha här etiketten
+home-ha-empty-after = i Home Assistant.
+home-ha-run = Kör
+home-ha-on = På
+home-ha-on-brightness = På · { $percent }%
+home-ha-off = Av
+home-ha-unlocked = Upplåst
+home-ha-locked = Låst
+home-ha-open = Öppen
+home-ha-closed = Stängd

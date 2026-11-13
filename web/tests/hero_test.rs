@@ -33,11 +33,13 @@ const GAME: &str = r#","logo_url":"/l.png","metadata":{"state":"installed","has_
 
 #[wasm_bindgen_test]
 fn no_rows_means_no_slides() {
+    home_player_web::i18n::set_language("en");
     assert!(slides(&[]).is_empty());
 }
 
 #[wasm_bindgen_test]
 fn a_binge_comes_first() {
+    home_player_web::i18n::set_language("en");
     let found = slides(&[
         row("continue-watching", &[item("cw", IN_PROGRESS)]),
         row("up-next", &[item("binge", BINGE)]),
@@ -47,6 +49,7 @@ fn a_binge_comes_first() {
 
 #[wasm_bindgen_test]
 fn carrying_on_comes_before_what_is_new() {
+    home_player_web::i18n::set_language("en");
     let found = slides(&[
         row("recently-added-movies", &[item("new", "")]),
         row("continue-watching", &[item("cw", IN_PROGRESS)]),
@@ -56,6 +59,7 @@ fn carrying_on_comes_before_what_is_new() {
 
 #[wasm_bindgen_test]
 fn kinds_take_turns_so_one_row_cannot_fill_the_carousel() {
+    home_player_web::i18n::set_language("en");
     let found = slides(&[
         row("continue-watching", &[item("cw1", IN_PROGRESS), item("cw2", IN_PROGRESS), item("cw3", IN_PROGRESS)]),
         row("recently-added-movies", &[item("new1", ""), item("new2", "")]),
@@ -66,6 +70,7 @@ fn kinds_take_turns_so_one_row_cannot_fill_the_carousel() {
 
 #[wasm_bindgen_test]
 fn recent_titles_with_logos_go_first() {
+    home_player_web::i18n::set_language("en");
     let found = slides(&[row(
         "recently-added-movies",
         &[item("plain", ""), item("logo", r#","logo_url":"/l.png""#)],
@@ -75,12 +80,14 @@ fn recent_titles_with_logos_go_first() {
 
 #[wasm_bindgen_test]
 fn the_carousel_is_capped() {
+    home_player_web::i18n::set_language("en");
     let many: Vec<String> = (0..20).map(|n| item(&format!("n{n}"), "")).collect();
     assert_eq!(slides(&[row("recently-added-movies", &many)]).len(), MAX_SLIDES);
 }
 
 #[wasm_bindgen_test]
 fn a_series_appears_once() {
+    home_player_web::i18n::set_language("en");
     let episode = |id: &str| {
         format!(
             r#"{{"id":"{id}","title":"Severance","type":"episode","image_url":"/a.jpg",
@@ -93,12 +100,14 @@ fn a_series_appears_once() {
 
 #[wasm_bindgen_test]
 fn a_title_with_no_art_is_never_a_slide() {
+    home_player_web::i18n::set_language("en");
     let bare = r#"{"id":"bare","title":"B","type":"movie","action":{"type":"url","value":"u"}}"#;
     assert!(slides(&[row("recently-added-movies", &[bare.to_string()])]).is_empty());
 }
 
 #[wasm_bindgen_test]
 fn only_installed_games_with_a_real_backdrop_and_a_logo_qualify() {
+    home_player_web::i18n::set_language("en");
     // has_backdrop:false means image_url is a letterboxing 600x900 cover fallback.
     let cover_only = item("cover", r#","logo_url":"/l.png","metadata":{"state":"installed","has_backdrop":false}"#);
     let no_logo = item("nologo", r#","metadata":{"state":"installed","has_backdrop":true}"#);
@@ -109,11 +118,13 @@ fn only_installed_games_with_a_real_backdrop_and_a_logo_qualify() {
 
 #[wasm_bindgen_test]
 fn favorites_are_the_last_resort() {
+    home_player_web::i18n::set_language("en");
     assert_eq!(slides(&[row("favorites", &[item("fav", "")])]), ["fav"]);
 }
 
 #[wasm_bindgen_test]
 fn slides_go_round_at_both_ends() {
+    home_player_web::i18n::set_language("en");
     assert_eq!(step_slide(2, 1, 3), 0);
     assert_eq!(step_slide(0, -1, 3), 2);
     assert_eq!(step_slide(0, 1, 0), 0);
@@ -121,6 +132,7 @@ fn slides_go_round_at_both_ends() {
 
 #[wasm_bindgen_test]
 fn a_pointer_turns_the_slide_only_at_the_sides_and_never_on_the_rail() {
+    home_player_web::i18n::set_language("en");
     let (width, rail) = (1920.0, 238.0);
     assert_eq!(pointer_edge(100.0, width, rail), 0);
     assert_eq!(pointer_edge(250.0, width, rail), -1);
@@ -138,6 +150,7 @@ fn with_metadata(json: &str, progress: Option<f64>) -> Item {
 
 #[wasm_bindgen_test]
 fn clock_reads_as_people_say_it() {
+    home_player_web::i18n::set_language("en");
     assert_eq!(clock(45.0), "45 min");
     assert_eq!(clock(60.0), "1 h");
     assert_eq!(clock(72.0), "1 h 12 min");
@@ -145,6 +158,7 @@ fn clock_reads_as_people_say_it() {
 
 #[wasm_bindgen_test]
 fn ratings_show_out_of_ten_whatever_the_source() {
+    home_player_web::i18n::set_language("en");
     assert_eq!(rating_label(84.0), "8.4");
     assert_eq!(rating_label(100.0), "10.0");
 }
@@ -171,6 +185,7 @@ fn an_unstarted_title_says_what_it_is() {
 
 #[wasm_bindgen_test]
 fn a_title_underway_says_what_is_left_instead() {
+    home_player_web::i18n::set_language("en");
     let facts = hero_facts(&with_metadata(
         r#"{"year":2024,"runtime_minutes":120,"genres":["Drama"]}"#,
         Some(0.5),
@@ -180,12 +195,14 @@ fn a_title_underway_says_what_is_left_instead() {
 
 #[wasm_bindgen_test]
 fn a_game_names_its_store() {
+    home_player_web::i18n::set_language("en");
     let facts = hero_facts(&with_metadata(r#"{"source":"steam"}"#, None));
     assert_eq!(facts, [Fact::Plain("Steam".into())]);
 }
 
 #[wasm_bindgen_test]
 fn a_series_never_says_how_long_is_left() {
+    home_player_web::i18n::set_language("en");
     let series: Item = serde_json::from_str(
         r#"{"id":"s","title":"S","type":"series","progress":0.29,"metadata":{"runtime_minutes":45,"year":2020},
             "action":{"type":"details","value":"s"}}"#,
@@ -198,6 +215,7 @@ fn a_series_never_says_how_long_is_left() {
 /// left on the home screen draws nothing.
 #[wasm_bindgen_test]
 fn an_untouched_carousel_settles_after_its_rounds() {
+    home_player_web::i18n::set_language("en");
     assert!(!carousel_settled(0, 6));
     assert!(!carousel_settled(SETTLE_ROUNDS * 6 - 1, 6));
     assert!(carousel_settled(SETTLE_ROUNDS * 6, 6));
@@ -206,6 +224,7 @@ fn an_untouched_carousel_settles_after_its_rounds() {
 /// One slide has no timer to hold.
 #[wasm_bindgen_test]
 fn a_single_slide_never_counts_as_settled() {
+    home_player_web::i18n::set_language("en");
     assert!(!carousel_settled(100, 1));
     assert!(!carousel_settled(100, 0));
 }
@@ -230,6 +249,7 @@ fn retro(id: &str, state: &str, key: &str, days_ago: f64) -> String {
 
 #[wasm_bindgen_test]
 fn a_retro_game_played_lately_is_a_slide_without_logo_or_backdrop() {
+    home_player_web::i18n::set_language("en");
     assert_eq!(RECENT_DAYS, 30.0);
     let found = slides_at(&[row("games", &[retro("snes", "installed", "last_played", 2.0)])]);
     assert_eq!(found, ["snes"]);
@@ -237,24 +257,28 @@ fn a_retro_game_played_lately_is_a_slide_without_logo_or_backdrop() {
 
 #[wasm_bindgen_test]
 fn a_game_added_lately_is_a_slide() {
+    home_player_web::i18n::set_language("en");
     let found = slides_at(&[row("games", &[retro("new", "installed", "added_at", 3.0)])]);
     assert_eq!(found, ["new"]);
 }
 
 #[wasm_bindgen_test]
 fn a_game_played_long_ago_is_not() {
+    home_player_web::i18n::set_language("en");
     let found = slides_at(&[row("games", &[retro("old", "installed", "last_played", 60.0)])]);
     assert!(found.is_empty());
 }
 
 #[wasm_bindgen_test]
 fn a_game_that_is_not_installed_is_not_recent() {
+    home_player_web::i18n::set_language("en");
     let found = slides_at(&[row("games", &[retro("nope", "not_installed", "added_at", 1.0)])]);
     assert!(found.is_empty());
 }
 
 #[wasm_bindgen_test]
 fn the_most_recent_game_comes_first() {
+    home_player_web::i18n::set_language("en");
     let found = slides_at(&[row("games", &[
         retro("older", "installed", "last_played", 9.0),
         retro("newer", "installed", "added_at", 1.0),
@@ -264,6 +288,7 @@ fn the_most_recent_game_comes_first() {
 
 #[wasm_bindgen_test]
 fn wall_art_is_none_for_box_art_only() {
+    home_player_web::i18n::set_language("en");
     let parse = |extra: &str| -> Item {
         serde_json::from_str(&item("g", extra).replace(r#""type":"movie","#, "")).unwrap()
     };

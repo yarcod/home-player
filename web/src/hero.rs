@@ -198,7 +198,7 @@ fn time_left(item: &Item) -> Option<String> {
     }
     let progress = item.progress.filter(|p| *p > 0.0 && *p < 1.0)?;
     let runtime = item.metadata.get("runtime_minutes")?.as_f64()?;
-    Some(format!("{} left", clock(runtime * (1.0 - progress))))
+    Some(crate::i18n::t::home_time_left(clock(runtime * (1.0 - progress))))
 }
 
 /// The facts for `item`: how long is left if it's underway, otherwise what it is.

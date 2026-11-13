@@ -63,6 +63,7 @@ fn make_row(n_items: usize) -> Row {
 /// ContentRow renders the row title as an h2 element.
 #[wasm_bindgen_test]
 fn dom_content_row_renders_title() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     let row = make_row(2);
     leptos::mount_to(container.clone(), move || {
@@ -84,6 +85,7 @@ fn dom_content_row_renders_title() {
 /// ContentRow renders N cards for N items.
 #[wasm_bindgen_test]
 fn dom_content_row_renders_correct_card_count() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     let row = make_row(3);
     leptos::mount_to(container.clone(), move || {
@@ -109,6 +111,7 @@ fn dom_content_row_renders_correct_card_count() {
 /// When active=true, the row title has the "active" class.
 #[wasm_bindgen_test]
 fn dom_content_row_active_title_class() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     let row = make_row(1);
     leptos::mount_to(container.clone(), move || {
@@ -134,6 +137,7 @@ fn dom_content_row_active_title_class() {
 /// When active=false, the row title does NOT have the "active" class.
 #[wasm_bindgen_test]
 fn dom_content_row_inactive_title_class() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     let row = make_row(1);
     leptos::mount_to(container.clone(), move || {
@@ -159,6 +163,7 @@ fn dom_content_row_inactive_title_class() {
 /// When active=true and focused_col=1, the second card has the "focused" class.
 #[wasm_bindgen_test]
 fn dom_content_row_focused_card_highlighted() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     let row = make_row(3);
     leptos::mount_to(container.clone(), move || {
@@ -195,6 +200,7 @@ fn dom_content_row_focused_card_highlighted() {
 /// When active=false, no card has the "focused" class even if focused_col=0.
 #[wasm_bindgen_test]
 fn dom_content_row_inactive_no_focused_card() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     let row = make_row(2);
     leptos::mount_to(container.clone(), move || {
@@ -256,6 +262,7 @@ fn hero_item_with_details_action() -> Item {
 /// HeroBanner renders a [data-testid="hero"] header element.
 #[wasm_bindgen_test]
 fn dom_hero_banner_renders_root() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
@@ -280,6 +287,7 @@ fn dom_hero_banner_renders_root() {
 /// Without logo_url, HeroBanner renders the item title as an h1.
 #[wasm_bindgen_test]
 fn dom_hero_banner_title_fallback() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
@@ -303,6 +311,7 @@ fn dom_hero_banner_title_fallback() {
 /// With logo_url, HeroBanner renders an img.hero-logo (no h1.hero-title).
 #[wasm_bindgen_test]
 fn dom_hero_banner_logo_image() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
@@ -331,6 +340,7 @@ fn dom_hero_banner_logo_image() {
 /// HeroBanner renders the Play button by default (no progress).
 #[wasm_bindgen_test]
 fn dom_hero_banner_play_button() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
@@ -354,6 +364,7 @@ fn dom_hero_banner_play_button() {
 /// HeroBanner renders "Resume" when progress > 0.
 #[wasm_bindgen_test]
 fn dom_hero_banner_resume_button_when_progress() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
@@ -377,6 +388,7 @@ fn dom_hero_banner_resume_button_when_progress() {
 /// HeroBanner renders the Details button.
 #[wasm_bindgen_test]
 fn dom_hero_banner_details_button() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
@@ -400,6 +412,7 @@ fn dom_hero_banner_details_button() {
 /// HeroBanner renders the progress bar when progress is Some(p) with p > 0.0.
 #[wasm_bindgen_test]
 fn dom_hero_banner_progress_bar() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
@@ -424,6 +437,7 @@ fn dom_hero_banner_progress_bar() {
 /// HeroBanner does NOT render the progress bar when progress is Some(0.0).
 #[wasm_bindgen_test]
 fn dom_hero_banner_no_progress_bar_at_zero() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
@@ -448,6 +462,7 @@ fn dom_hero_banner_no_progress_bar_at_zero() {
 /// HeroBanner has "focused" class when focused=Signal::derive(|| true).
 #[wasm_bindgen_test]
 fn dom_hero_banner_focused_class() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
@@ -475,6 +490,7 @@ fn dom_hero_banner_focused_class() {
 /// HeroBanner renders subtitle when present.
 #[wasm_bindgen_test]
 fn dom_hero_banner_subtitle_rendered() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
@@ -498,6 +514,7 @@ fn dom_hero_banner_subtitle_rendered() {
 /// The art hangs on the wall behind the page, so that it outlives each slide's words.
 #[wasm_bindgen_test]
 async fn dom_wall_shows_the_art_it_is_given() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! { <Wall art=Signal::derive(|| Some("http://base/proxy/j/Backdrop".to_string())) /> }
@@ -514,6 +531,7 @@ async fn dom_wall_shows_the_art_it_is_given() {
 /// draws no frames for it.
 #[wasm_bindgen_test]
 async fn dom_wall_holds_its_drift_when_held() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     let held = leptos::create_rw_signal(false);
     leptos::mount_to(container.clone(), move || {
@@ -533,6 +551,7 @@ async fn dom_wall_holds_its_drift_when_held() {
 /// The same art again is not a new picture: no new <img> to fetch, decode and drift.
 #[wasm_bindgen_test]
 async fn dom_wall_keeps_its_img_for_the_same_art() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     // Art that loads: an unreachable URL's error would clear the wall at some point.
     let art = leptos::create_rw_signal(Some(PIXEL.to_string()));
@@ -553,6 +572,7 @@ async fn dom_wall_keeps_its_img_for_the_same_art() {
 /// With nothing to show, the wall is bare rather than holding the last slide's art.
 #[wasm_bindgen_test]
 fn dom_wall_is_bare_without_art() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! { <Wall art=Signal::derive(|| None::<String>) /> }
@@ -564,6 +584,7 @@ fn dom_wall_is_bare_without_art() {
 /// A cover that flew in with a whole hero: with reduced motion, it just appears.
 #[wasm_bindgen_test]
 fn the_box_cover_does_not_slide_in_under_reduced_motion() {
+    home_player_web::i18n::set_language("en");
     const SCSS: &str = include_str!("../styles/app.scss");
     let block = SCSS.split("prefers-reduced-motion").nth(1).expect("a reduced-motion block");
     assert!(block.contains(".hero-boxart"), "it must be in the animation: none list");
@@ -574,6 +595,7 @@ const PIXEL: &str = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAAL
 /// A box-art slide leaves the wall bare, but by fading away, as any other art does.
 #[wasm_bindgen_test]
 async fn dom_wall_fades_away_when_its_art_goes() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     let art = leptos::create_rw_signal(Some(PIXEL.to_string()));
     leptos::mount_to(container.clone(), move || {
@@ -599,6 +621,7 @@ async fn dom_wall_fades_away_when_its_art_goes() {
 /// The same art coming back while it fades takes the wall again.
 #[wasm_bindgen_test]
 async fn dom_wall_shows_art_that_returns_while_it_fades() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     let art = leptos::create_rw_signal(Some(PIXEL.to_string()));
     leptos::mount_to(container.clone(), move || {
@@ -619,6 +642,7 @@ async fn dom_wall_shows_art_that_returns_while_it_fades() {
 /// Art that can't load leaves nothing behind, not the last slide's art under new words.
 #[wasm_bindgen_test]
 async fn dom_wall_goes_bare_when_art_fails() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! { <Wall art=Signal::derive(|| Some("http://127.0.0.1:1/gone.jpg".to_string())) /> }
@@ -631,6 +655,7 @@ async fn dom_wall_goes_bare_when_art_fails() {
 /// One slide has no timer: there is nothing to turn to.
 #[wasm_bindgen_test]
 fn dom_hero_banner_one_slide_has_no_segments() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
@@ -647,6 +672,7 @@ fn dom_hero_banner_one_slide_has_no_segments() {
 /// One segment per slide, the earlier ones full and only the current one timing.
 #[wasm_bindgen_test]
 fn dom_hero_banner_marks_the_current_segment() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
@@ -666,6 +692,7 @@ fn dom_hero_banner_marks_the_current_segment() {
 /// Clicking [data-testid="hero-play"] fires the on_play callback.
 #[wasm_bindgen_test]
 fn dom_hero_banner_play_button_fires_callback() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     let fired = Rc::new(Cell::new(false));
     let fired_clone = fired.clone();
@@ -698,6 +725,7 @@ fn dom_hero_banner_play_button_fires_callback() {
 /// heroed in a browser has nothing to "play" until launched from the overlay).
 #[wasm_bindgen_test]
 fn dom_hero_banner_hides_play_for_details_only_item() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
@@ -723,6 +751,7 @@ fn dom_hero_banner_hides_play_for_details_only_item() {
 /// A game with only a cover shows it as a portrait beside its title.
 #[wasm_bindgen_test]
 fn dom_hero_banner_box_art_only_shows_the_cover() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     let game = Item {
         item_type: ItemType::Game,
@@ -742,5 +771,51 @@ fn dom_hero_banner_box_art_only_shows_the_cover() {
     assert_eq!(img.get_attribute("src").unwrap(), "http://base/proxy/j/Primary");
     let h1 = container.query_selector("h1.hero-title").unwrap().expect("title");
     assert_eq!(h1.text_content().unwrap_or_default(), "Tetris");
+    remove_container(&container);
+}
+
+fn hero_with_genres() -> Item {
+    Item {
+        metadata: serde_json::json!({"genres": ["Animation"]}),
+        ..hero_item()
+    }
+}
+
+fn mount_hero(item: Item) -> web_sys::HtmlElement {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <HeroBanner item=item.clone() base="http://base".to_string() focused=Signal::derive(|| false)
+                on_play=Callback::new(|_| {}) on_details=Callback::new(|_| {})
+                focused_button=Signal::derive(|| 0usize)
+                on_hover=Callback::new(|_: usize| {}) />
+        }
+    });
+    container
+}
+
+fn text_of(container: &web_sys::HtmlElement, selector: &str) -> String {
+    container.query_selector(selector).unwrap().expect(selector).text_content().unwrap_or_default()
+}
+
+#[wasm_bindgen_test]
+fn hero_buttons_speak_swedish() {
+    home_player_web::i18n::set_language("sv");
+    let container = mount_hero(hero_item());
+    assert_eq!(text_of(&container, "[data-testid='hero-play']"), "Spela upp");
+    assert_eq!(text_of(&container, "[data-testid='hero-details']"), "Mer info");
+    remove_container(&container);
+}
+
+#[wasm_bindgen_test]
+fn hero_facts_follow_a_live_language_change() {
+    home_player_web::i18n::set_language("en");
+    home_player_web::i18n::init("http://127.0.0.1:1");
+    home_player_web::i18n::set_language("sv");
+    let container = mount_hero(hero_with_genres());
+    assert_eq!(text_of(&container, ".hero-facts"), "Animerat");
+    home_player_web::i18n::set_language("en");
+    assert_eq!(text_of(&container, ".hero-facts"), "Animation");
+    assert_eq!(text_of(&container, "[data-testid='hero-play']"), "Play");
     remove_container(&container);
 }

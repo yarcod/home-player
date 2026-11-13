@@ -3,6 +3,7 @@
 
 use crate::api::{self, HaEntity, HaStatus};
 use crate::dom_nav;
+use crate::i18n::t;
 use leptos::*;
 use wasm_bindgen_futures::spawn_local;
 
@@ -17,16 +18,16 @@ const REFRESH_MS: u64 = 5_000;
 /// The line under a tile's name.
 pub fn state_label(e: &HaEntity) -> String {
     match (e.domain.as_str(), e.on) {
-        ("scene" | "script" | "button" | "input_button", _) => "Run".to_string(),
+        ("scene" | "script" | "button" | "input_button", _) => t::home_ha_run(),
         ("light", Some(true)) => match e.brightness {
-            Some(b) => format!("On · {b}%"),
-            None => "On".to_string(),
+            Some(b) => t::home_ha_on_brightness(b),
+            None => t::home_ha_on(),
         },
-        ("lock", Some(on)) => if on { "Unlocked" } else { "Locked" }.to_string(),
-        ("cover", Some(on)) => if on { "Open" } else { "Closed" }.to_string(),
+        ("lock", Some(on)) => if on { t::home_ha_unlocked() } else { t::home_ha_locked() },
+        ("cover", Some(on)) => if on { t::home_ha_open() } else { t::home_ha_closed() },
         ("media_player", _) => capitalise(&e.state),
-        (_, Some(true)) => "On".to_string(),
-        (_, Some(false)) => "Off".to_string(),
+        (_, Some(true)) => t::home_ha_on(),
+        (_, Some(false)) => t::home_ha_off(),
         (_, None) => match &e.unit {
             Some(unit) => format!("{} {unit}", e.state),
             None => capitalise(&e.state.replace('_', " ")),
@@ -116,19 +117,19 @@ pub fn HomeAssistantScreen(base: String) -> impl IntoView {
 
     view! {
         <section class="ha-screen" data-testid="home-assistant">
-            <h1 class="browse-title">"Home Assistant"</h1>
+            <h1 class="browse-title">{move || t::home_ha_title()}</h1>
             {move || match load.get() {
-                Load::Loading => view! { <p class="ha-note">"Asking Home Assistant…"</p> }.into_view(),
+                Load::Loading => view! { <p class="ha-note">{move || t::home_ha_loading()}</p> }.into_view(),
                 Load::Failed => view! {
-                    <p class="ha-note">"Can't reach Home Assistant right now."</p>
+                    <p class="ha-note">{move || t::home_ha_failed()}</p>
                 }.into_view(),
                 Load::Ready(status) if !status.configured => view! {
-                    <p class="ha-note">"Home Assistant isn't connected yet. Add "<code>"home_assistant"</code>
-                        " to the backend's config, as docs/tv-box-power.md describes."</p>
+                    <p class="ha-note">{move || t::home_ha_unconfigured_before()}" "<code>"home_assistant"</code>" "
+                        {move || t::home_ha_unconfigured_after()}</p>
                 }.into_view(),
                 Load::Ready(status) if status.entities.is_empty() => view! {
-                    <p class="ha-note">"Nothing to show. Give the entities you want here the "
-                        <code>"home_player"</code>" label in Home Assistant."</p>
+                    <p class="ha-note">{move || t::home_ha_empty_before()}" "
+                        <code>"home_player"</code>" "{move || t::home_ha_empty_after()}</p>
                 }.into_view(),
                 Load::Ready(status) => {
                     let activate = activate.clone();
@@ -137,7 +138,7 @@ pub fn HomeAssistantScreen(base: String) -> impl IntoView {
                             {status.entities.into_iter().map(|e| {
                                 let id = e.entity_id.clone();
                                 let activate = activate.clone();
-                                let label = state_label(&e);
+                                let state_of = e.clone();
                                 view! {
                                     <button class="ha-tile" data-nav=e.entity_id.clone()
                                             data-testid=format!("ha-{}", e.entity_id)
@@ -145,7 +146,7 @@ pub fn HomeAssistantScreen(base: String) -> impl IntoView {
                                             disabled=!e.actionable
                                             on:click=move |_| activate(id.clone())>
                                         <span class="ha-name">{e.name.clone()}</span>
-                                        <span class="ha-state">{label}</span>
+                                        <span class="ha-state">{move || state_label(&state_of)}</span>
                                     </button>
                                 }
                             }).collect_view()}

@@ -49,6 +49,7 @@ fn entity(domain: &str, state: &str, on: Option<bool>) -> HaEntity {
 
 #[wasm_bindgen_test]
 fn context_menu_leads_with_what_select_would_do() {
+    home_player_web::i18n::set_language("en");
     assert_eq!(primary_label(&item(ItemType::Movie)), "Play");
     assert_eq!(primary_label(&item(ItemType::Episode)), "Play");
     assert_eq!(primary_label(&item(ItemType::Game)), "Play");
@@ -59,6 +60,7 @@ fn context_menu_leads_with_what_select_would_do() {
 
 #[wasm_bindgen_test]
 fn more_info_only_where_it_adds_something() {
+    home_player_web::i18n::set_language("en");
     assert!(offers_info(&item(ItemType::Movie)));
     assert!(offers_info(&item(ItemType::Game)));
     // A series opens onto its seasons, which are its details.
@@ -68,6 +70,7 @@ fn more_info_only_where_it_adds_something() {
 
 #[wasm_bindgen_test]
 fn info_opens_menu() {
+    home_player_web::i18n::set_language("en");
     assert!(opens_menu(Direction::Info));
     assert!(opens_menu(Direction::Menu));
     assert!(!opens_menu(Direction::Select));
@@ -84,6 +87,7 @@ fn jelly(kind: ItemType, played: bool, progress: Option<f64>) -> Item {
 
 #[wasm_bindgen_test]
 fn watched_entry_flips_and_is_jellyfin_only() {
+    home_player_web::i18n::set_language("en");
     assert_eq!(watched_target(&jelly(ItemType::Movie, false, None)), Some(true));
     assert_eq!(watched_target(&jelly(ItemType::Episode, true, None)), Some(false));
     assert_eq!(watched_target(&jelly(ItemType::Series, false, None)), Some(true));
@@ -95,6 +99,7 @@ fn watched_entry_flips_and_is_jellyfin_only() {
 
 #[wasm_bindgen_test]
 fn resume_entry_needs_a_resume_point() {
+    home_player_web::i18n::set_language("en");
     assert!(has_resume_point(&jelly(ItemType::Movie, false, None), true));
     assert!(has_resume_point(&jelly(ItemType::Movie, false, Some(0.3)), false));
     assert!(!has_resume_point(&jelly(ItemType::Movie, false, None), false));
@@ -131,6 +136,7 @@ fn menu_labels_with(on_watched: bool, on_resume: bool, on_prepare: bool, on_canc
 
 #[wasm_bindgen_test]
 fn menu_shows_watched_entries() {
+    home_player_web::i18n::set_language("en");
     let all = menu_labels(true, true, true);
     assert_eq!(
         all,
@@ -148,6 +154,7 @@ fn menu_shows_watched_entries() {
 
 #[wasm_bindgen_test]
 fn menu_offers_to_prepare_the_gaming_pc() {
+    home_player_web::i18n::set_language("en");
     assert_eq!(
         menu_labels_with(false, false, true, false),
         vec!["Play", "More info", "Prepare the gaming PC", "Close"]
@@ -158,6 +165,7 @@ fn menu_offers_to_prepare_the_gaming_pc() {
 /// keeping it already (then the menu offers to cancel that instead).
 #[wasm_bindgen_test]
 fn prepare_is_for_streamed_games_with_no_pc_kept() {
+    home_player_web::i18n::set_language("en");
     let game = Item {
         action: Action { action_type: ActionType::Moonlight, value: "gaming\tElden Ring".into() },
         ..item(ItemType::Game)
@@ -173,6 +181,7 @@ fn prepare_is_for_streamed_games_with_no_pc_kept() {
 
 #[wasm_bindgen_test]
 fn home_assistant_sits_with_the_sections_before_settings() {
+    home_player_web::i18n::set_language("en");
     let ha = SECTIONS.iter().position(|s| *s == Section::HomeAssistant).unwrap();
     let settings = SECTIONS.iter().position(|s| *s == Section::Settings).unwrap();
     assert_eq!(ha + 1, settings);
@@ -182,6 +191,7 @@ fn home_assistant_sits_with_the_sections_before_settings() {
 
 #[wasm_bindgen_test]
 fn tile_states_read_plainly() {
+    home_player_web::i18n::set_language("en");
     assert_eq!(state_label(&entity("switch", "on", Some(true))), "On");
     assert_eq!(state_label(&entity("switch", "off", Some(false))), "Off");
     let dimmed = HaEntity { brightness: Some(40), ..entity("light", "on", Some(true)) };
@@ -197,6 +207,7 @@ fn tile_states_read_plainly() {
 
 #[wasm_bindgen_test]
 fn a_fresh_state_replaces_only_its_own_tile() {
+    home_player_web::i18n::set_language("en");
     let mut list = vec![entity("light", "off", Some(false)), entity("switch", "off", Some(false))];
     replace_entity(&mut list, entity("light", "on", Some(true)));
     assert_eq!(list[0].on, Some(true));
@@ -205,6 +216,7 @@ fn a_fresh_state_replaces_only_its_own_tile() {
 
 #[wasm_bindgen_test]
 fn grid_moves_by_row_and_stops_at_edges() {
+    home_player_web::i18n::set_language("en");
     // 10 tiles, 4 across: rows 0-3, 4-7, 8-9.
     assert_eq!(grid_index(5, 10, 4, Direction::Up), Some(1));
     assert_eq!(grid_index(1, 10, 4, Direction::Up), None);
@@ -222,6 +234,7 @@ fn grid_moves_by_row_and_stops_at_edges() {
 
 #[wasm_bindgen_test]
 fn overlay_modes_parse() {
+    home_player_web::i18n::set_language("en");
     assert_eq!(OverlayMode::from_str("power"), Some(OverlayMode::Power));
     assert_eq!(OverlayMode::from_str("game"), Some(OverlayMode::Game));
     assert_eq!(OverlayMode::from_str("limit"), Some(OverlayMode::Limit));
@@ -230,6 +243,7 @@ fn overlay_modes_parse() {
 
 #[wasm_bindgen_test]
 fn overlay_closes_on_back_and_menu_and_goes_home_on_home() {
+    home_player_web::i18n::set_language("en");
     assert_eq!(overlay_input(Direction::Back), Some(OverlayInput::Close));
     assert_eq!(overlay_input(Direction::Menu), Some(OverlayInput::Close));
     assert_eq!(overlay_input(Direction::Home), Some(OverlayInput::Home));
@@ -307,6 +321,7 @@ fn click(container: &web_sys::HtmlElement, testid: &str) {
 
 #[wasm_bindgen_test]
 async fn the_game_menu_offers_quitting_and_steers_by_remote() {
+    home_player_web::i18n::set_language("en");
     record_overlay_calls(204);
     let menu = game_menu().await;
     let buttons = menu.query_selector_all(".game-menu button").unwrap();
@@ -327,6 +342,7 @@ async fn the_game_menu_offers_quitting_and_steers_by_remote() {
 
 #[wasm_bindgen_test]
 async fn home_player_ends_the_stream_and_goes_home() {
+    home_player_web::i18n::set_language("en");
     record_overlay_calls(204);
     let menu = game_menu().await;
     click(&menu, "game-home");
@@ -340,6 +356,7 @@ async fn home_player_ends_the_stream_and_goes_home() {
 /// Quit game asks where to go first, with the remote on going home.
 #[wasm_bindgen_test]
 async fn quit_game_asks_where_to_go() {
+    home_player_web::i18n::set_language("en");
     record_overlay_calls(204);
     let menu = game_menu().await;
     click(&menu, "game-quit");
@@ -370,6 +387,7 @@ async fn quit_game_asks_where_to_go() {
 
 #[wasm_bindgen_test]
 async fn quit_to_home_player_closes_it_on_the_pc_then_ends_the_stream() {
+    home_player_web::i18n::set_language("en");
     record_overlay_calls(204);
     let menu = game_menu().await;
     click(&menu, "game-quit");
@@ -382,6 +400,7 @@ async fn quit_to_home_player_closes_it_on_the_pc_then_ends_the_stream() {
 
 #[wasm_bindgen_test]
 async fn quit_game_that_would_not_close_still_goes_home() {
+    home_player_web::i18n::set_language("en");
     // Out is what was asked for; the game left running is what the next
     // launch's "Quit it and play" is for.
     record_overlay_calls(502);
@@ -397,6 +416,7 @@ async fn quit_game_that_would_not_close_still_goes_home() {
 /// The shell ends the stream and has the homescreen open the library.
 #[wasm_bindgen_test]
 async fn quit_to_the_library_closes_the_game_then_opens_its_store() {
+    home_player_web::i18n::set_language("en");
     record_overlay_calls(204);
     let menu = game_menu().await;
     click(&menu, "game-quit");
@@ -410,6 +430,7 @@ async fn quit_to_the_library_closes_the_game_then_opens_its_store() {
 /// A game still running would be in the library's way: home, as for a quit.
 #[wasm_bindgen_test]
 async fn quit_to_the_library_goes_home_if_the_game_would_not_close() {
+    home_player_web::i18n::set_language("en");
     record_overlay_calls(502);
     let menu = game_menu().await;
     click(&menu, "game-quit");
@@ -422,6 +443,7 @@ async fn quit_to_the_library_goes_home_if_the_game_would_not_close() {
 
 #[wasm_bindgen_test]
 async fn cancel_and_back_return_to_the_menu() {
+    home_player_web::i18n::set_language("en");
     record_overlay_calls(204);
     let menu = game_menu().await;
     click(&menu, "game-quit");
@@ -440,6 +462,7 @@ async fn cancel_and_back_return_to_the_menu() {
 /// A PC classic has no library to go back to; a game not known is still named.
 #[wasm_bindgen_test]
 async fn no_library_where_the_game_has_none() {
+    home_player_web::i18n::set_language("en");
     record_overlay_calls_streaming(204, r#"{"item_id":null,"title":null,"store":null}"#);
     let menu = game_menu().await;
     click(&menu, "game-quit");
@@ -449,4 +472,12 @@ async fn no_library_where_the_game_has_none() {
     assert!(dialog.query_selector("[data-testid=quit-home]").unwrap().is_some());
     menu.remove();
     forget_overlay_calls();
+}
+
+#[wasm_bindgen_test]
+fn sections_and_tile_states_speak_swedish() {
+    home_player_web::i18n::set_language("sv");
+    assert_eq!(Section::Home.label(), "Hem");
+    assert_eq!(state_label(&entity("switch", "on", Some(true))), "På");
+    assert_eq!(state_label(&entity("lock", "locked", Some(false))), "Låst");
 }
