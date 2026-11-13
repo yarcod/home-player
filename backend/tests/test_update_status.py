@@ -52,17 +52,17 @@ async def test_non_object_json_is_no_notice(tmp_path):
 
 async def test_rolled_back_update(tmp_path):
     got = await notice(tmp_path / "state.json", {"reason": "bad"})
-    assert got == {"notice": "Latest update was rolled back"}
+    assert got == {"notice": {"code": "rolled-back", "message": "Latest update was rolled back"}}
 
 
 async def test_no_new_builds_for_three_nights(tmp_path):
     got = await notice(tmp_path / "state.json", {"build_age_seconds": THREE_NIGHTS})
-    assert got == {"notice": "No new updates for 3 nights"}
+    assert got == {"notice": {"code": "no-new-builds", "message": "No new updates for 3 nights"}}
 
 
 async def test_update_waiting_for_three_nights(tmp_path):
     got = await notice(tmp_path / "state.json", {"age_seconds": THREE_NIGHTS})
-    assert got == {"notice": "Update waiting for 3 nights"}
+    assert got == {"notice": {"code": "waiting", "message": "Update waiting for 3 nights"}}
 
 
 async def test_just_under_three_nights_is_quiet(tmp_path):
@@ -82,12 +82,12 @@ async def test_null_ages_are_no_notice(tmp_path):
 
 async def test_rollback_outranks_staleness(tmp_path):
     state = {"reason": "bad", "build_age_seconds": THREE_NIGHTS, "age_seconds": THREE_NIGHTS}
-    assert await notice(tmp_path / "state.json", state) == {"notice": "Latest update was rolled back"}
+    assert await notice(tmp_path / "state.json", state) == {"notice": {"code": "rolled-back", "message": "Latest update was rolled back"}}
 
 
 async def test_rolled_back_at_alone_is_a_rollback(tmp_path):
     got = await notice(tmp_path / "state.json", {"rolled_back_at": "2026-11-05T03:00:00Z"})
-    assert got == {"notice": "Latest update was rolled back"}
+    assert got == {"notice": {"code": "rolled-back", "message": "Latest update was rolled back"}}
 
 
 async def test_null_rolled_back_at_is_quiet(tmp_path):
@@ -97,11 +97,11 @@ async def test_null_rolled_back_at_is_quiet(tmp_path):
 async def test_failed_rollback_is_noticed(tmp_path):
     # The box is still on the revision it rejected, and waits for a person.
     got = await notice(tmp_path / "state.json", {"reason": "rollback-failed"})
-    assert got == {"notice": "Update failed and could not be rolled back"}
+    assert got == {"notice": {"code": "rollback-failed", "message": "Update failed and could not be rolled back"}}
 
 
 async def test_failed_rollback_outranks_staleness(tmp_path):
     state = {"reason": "rollback-failed", "build_age_seconds": THREE_NIGHTS}
     assert await notice(tmp_path / "state.json", state) == {
-        "notice": "Update failed and could not be rolled back"
+        "notice": {"code": "rollback-failed", "message": "Update failed and could not be rolled back"}
     }

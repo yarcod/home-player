@@ -195,7 +195,12 @@ async def poll_provider(provider, cache: RowCache, on_update=None) -> None:
 _STALE_SECONDS = 3 * 24 * 3600
 
 
-def _update_notice(path: Path) -> str | None:
+def _notice(code: str, message: str) -> dict[str, str]:
+    """A notice: a stable code the UI translates, and English text as the fallback."""
+    return {"code": code, "message": message}
+
+
+def _update_notice(path: Path) -> dict[str, str] | None:
     """Read the updater's state file. Anything unreadable means no notice."""
     try:
         state = json.loads(path.read_text())
@@ -205,16 +210,16 @@ def _update_notice(path: Path) -> str | None:
         return None
     # Still on the revision it rejected, and waiting for a person.
     if state.get("reason") == "rollback-failed":
-        return "Update failed and could not be rolled back"
+        return _notice("rollback-failed", "Update failed and could not be rolled back")
     if state.get("reason") == "bad" or state.get("rolled_back_at"):
-        return "Latest update was rolled back"
-    for key, message in (
-        ("build_age_seconds", "No new updates for 3 nights"),
-        ("age_seconds", "Update waiting for 3 nights"),
+        return _notice("rolled-back", "Latest update was rolled back")
+    for key, code, message in (
+        ("build_age_seconds", "no-new-builds", "No new updates for 3 nights"),
+        ("age_seconds", "waiting", "Update waiting for 3 nights"),
     ):
         age = state.get(key)
         if isinstance(age, (int, float)) and age >= _STALE_SECONDS:
-            return message
+            return _notice(code, message)
     return None
 
 
