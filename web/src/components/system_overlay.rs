@@ -6,6 +6,7 @@ use crate::api;
 use crate::bridge;
 use crate::config::backend_base_url;
 use crate::dom_nav;
+use crate::i18n::t;
 use crate::input;
 use crate::nav::Direction;
 use leptos::*;
@@ -13,6 +14,26 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
 pub const SYSTEM_SCOPE: &str = ".system-overlay";
+
+/// What the overlay is doing while it waits for the system, said while it does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Busy {
+    Quitting,
+    Sleeping,
+    Restarting,
+    ShuttingDown,
+}
+
+impl Busy {
+    fn text(self) -> String {
+        match self {
+            Busy::Quitting => t::games_busy_quitting(),
+            Busy::Sleeping => t::games_busy_sleeping(),
+            Busy::Restarting => t::games_busy_restarting(),
+            Busy::ShuttingDown => t::games_busy_shutting_down(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayMode {
@@ -104,7 +125,7 @@ fn back_to_menu(confirm_quit: RwSignal<bool>) {
 #[component]
 pub fn SystemOverlay() -> impl IntoView {
     let mode = create_rw_signal(None::<OverlayMode>);
-    let busy = create_rw_signal(None::<&'static str>);
+    let busy = create_rw_signal(None::<Busy>);
     // Quit game asks where to go before anything is quit.
     let confirm_quit = create_rw_signal(false);
     let streamed = create_rw_signal(api::Streamed::default());
@@ -159,7 +180,7 @@ pub fn SystemOverlay() -> impl IntoView {
     // reach is no reason not to sleep, so its answer is not waited on for long.
     let power = {
         let base = base.clone();
-        move |action: &'static str, label: &'static str, tv_off: bool| {
+        move |action: &'static str, label: Busy, tv_off: bool| {
             let base = base.clone();
             busy.set(Some(label));
             spawn_local(async move {
@@ -183,7 +204,7 @@ pub fn SystemOverlay() -> impl IntoView {
         let base = base.clone();
         move |store: Option<String>| {
             let base = base.clone();
-            busy.set(Some("Quitting the game…"));
+            busy.set(Some(Busy::Quitting));
             spawn_local(async move {
                 let closed = api::close_game_app(&base).await;
                 if let Err(e) = &closed {
@@ -208,29 +229,32 @@ pub fn SystemOverlay() -> impl IntoView {
     view! {
         <div class="system-overlay" data-testid="system-overlay" class:shown=move || mode.get().is_some()>
             {move || match (mode.get(), busy.get()) {
-                (_, Some(label)) => view! { <p class="system-busy">{label}</p> }.into_view(),
+                (_, Some(label)) => view! { <p class="system-busy">{move || label.text()}</p> }.into_view(),
                 (Some(OverlayMode::Game), None) if confirm_quit.get() => {
                     let to_home = quit.clone();
                     let to_library = quit.clone();
                     let playing = streamed.get();
-                    let question = match &playing.title {
-                        Some(title) => format!("Quit {title}?"),
-                        None => "Quit the game?".to_string(),
+                    let title = playing.title.clone();
+                    let question = move || match &title {
+                        Some(title) => t::games_quit_title(title.clone()),
+                        None => t::games_quit_title_plain(),
                     };
                     view! {
                         <div class="system-panel quit-confirm" data-testid="quit-confirm">
                             <p class="quit-confirm-title">{question}</p>
                             <div class="system-small">
-                                {playing.store.map(|store| view! {
+                                {playing.store.map(|store| {
+                                    let name = store.title.clone();
+                                    view! {
                                     <button class="hero-btn" data-nav="library" data-testid="quit-library"
                                             on:click=move |_| to_library(Some(store.source.clone()))>
-                                        {format!("Quit to {}", store.title)}
+                                        {move || t::games_quit_to_store(name.clone())}
                                     </button>
-                                })}
+                                }})}
                                 <button class="hero-btn primary" data-nav="home" data-primary data-testid="quit-home"
-                                        on:click=move |_| to_home(None)>"Quit to Home Player"</button>
+                                        on:click=move |_| to_home(None)>{move || t::games_quit_to_home()}</button>
                                 <button class="hero-btn" data-nav="cancel" data-testid="quit-cancel"
-                                        on:click=move |_| back_to_menu(confirm_quit)>"Cancel"</button>
+                                        on:click=move |_| back_to_menu(confirm_quit)>{move || t::common_cancel()}</button>
                             </div>
                         </div>
                     }.into_view()
@@ -242,17 +266,17 @@ pub fn SystemOverlay() -> impl IntoView {
                     view! {
                         <div class="system-panel power-menu" data-testid="power-menu">
                             <button class="system-sleep" data-nav="sleep" data-primary data-testid="power-sleep"
-                                    on:click=move |_| sleep("suspend", "Going to sleep…", true)>
+                                    on:click=move |_| sleep("suspend", Busy::Sleeping, true)>
                                 <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12.3 3a9 9 0 1 0 8.7 11.4A7.5 7.5 0 0 1 12.3 3z"/></svg>
-                                "Sleep"
+                                {move || t::games_power_sleep()}
                             </button>
                             <div class="system-small">
                                 <button class="hero-btn" data-nav="reboot" data-testid="power-reboot"
-                                        on:click=move |_| power("reboot", "Restarting…", false)>"Restart"</button>
+                                        on:click=move |_| power("reboot", Busy::Restarting, false)>{move || t::games_power_restart()}</button>
                                 <button class="hero-btn" data-nav="poweroff" data-testid="power-off"
-                                        on:click=move |_| off("poweroff", "Shutting down…", true)>"Shut down"</button>
+                                        on:click=move |_| off("poweroff", Busy::ShuttingDown, true)>{move || t::games_power_shut_down()}</button>
                                 <button class="hero-btn" data-nav="cancel" data-testid="power-cancel"
-                                        on:click=move |_| close()>"Cancel"</button>
+                                        on:click=move |_| close()>{move || t::common_cancel()}</button>
                             </div>
                         </div>
                     }.into_view()
@@ -263,26 +287,26 @@ pub fn SystemOverlay() -> impl IntoView {
                     view! {
                         <div class="system-panel game-menu" data-testid="game-menu">
                             <button class="hero-btn primary" data-nav="resume" data-primary data-testid="game-resume"
-                                    on:click=move |_| close()>"Back to game"</button>
+                                    on:click=move |_| close()>{move || t::games_menu_back_to_game()}</button>
                             <button class="hero-btn" data-nav="home" data-testid="game-home"
                                     on:click=move |_| spawn_local(end_stream_and_go_home())>
-                                "Home Player"
+                                {move || t::games_menu_home()}
                             </button>
                             <div class="system-small">
                                 <button class="hero-btn" data-nav="quit" data-testid="game-quit"
                                         on:click=move |_| {
                                             confirm_quit.set(true);
                                             dom_nav::after_render(|| dom_nav::enter_at(SYSTEM_SCOPE, "[data-primary]"));
-                                        }>"Quit game"</button>
+                                        }>{move || t::games_menu_quit()}</button>
                                 <button class="hero-btn" data-nav="vol-down" data-testid="game-volume-down"
-                                        on:click=move |_| down("down")>"Volume −"</button>
+                                        on:click=move |_| down("down")>{move || t::games_menu_volume_down()}</button>
                                 <button class="hero-btn" data-nav="vol-up" data-testid="game-volume-up"
-                                        on:click=move |_| up("up")>"Volume +"</button>
+                                        on:click=move |_| up("up")>{move || t::games_menu_volume_up()}</button>
                                 <button class="hero-btn" data-nav="power" data-testid="game-power"
                                         on:click=move |_| {
                                             mode.set(Some(OverlayMode::Power));
                                             dom_nav::after_render(|| dom_nav::enter_at(SYSTEM_SCOPE, "[data-primary]"));
-                                        }>"Power…"</button>
+                                        }>{move || t::games_menu_power()}</button>
                             </div>
                         </div>
                     }.into_view()
@@ -291,13 +315,13 @@ pub fn SystemOverlay() -> impl IntoView {
                     let base = base_for_limit.clone();
                     view! {
                         <div class="system-panel volume-limit" data-testid="volume-limit">
-                            <p class="volume-limit-title">"Louder than the safe volume?"</p>
+                            <p class="volume-limit-title">{move || t::games_volume_limit_title()}</p>
                             <p class="volume-limit-detail">
-                                "The receiver is at its safe limit. Going past it can hurt ears and speakers."
+                                {move || t::games_volume_limit_detail()}
                             </p>
                             <div class="system-small">
                                 <button class="hero-btn primary" data-nav="keep" data-primary data-testid="volume-limit-keep"
-                                        on:click=move |_| close()>"Keep it here"</button>
+                                        on:click=move |_| close()>{move || t::games_volume_limit_keep()}</button>
                                 <button class="hero-btn" data-nav="louder" data-testid="volume-limit-louder"
                                         on:click=move |_| {
                                             let base = base.clone();
@@ -307,7 +331,7 @@ pub fn SystemOverlay() -> impl IntoView {
                                                 }
                                             });
                                             close();
-                                        }>"Yes, louder"</button>
+                                        }>{move || t::games_volume_limit_louder()}</button>
                             </div>
                         </div>
                     }.into_view()

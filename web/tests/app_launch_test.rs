@@ -81,6 +81,7 @@ fn find(container: &web_sys::HtmlElement, selector: &str) -> Option<web_sys::Htm
 
 #[wasm_bindgen_test]
 async fn app_launch_failed_shows_error() {
+    home_player_web::i18n::set_language("en");
     install_bridge();
     let (launcher, container) = mount_stage();
 
@@ -197,6 +198,7 @@ async fn no_spinner_over_the_flood_only_while_holding() {
 
 #[wasm_bindgen_test]
 async fn a_flood_cut_short_still_goes_on_to_wait() {
+    home_player_web::i18n::set_language("en");
     install_bridge();
     let (launcher, container) = mount_stage();
 

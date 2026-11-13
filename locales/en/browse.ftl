@@ -32,3 +32,7 @@ browse-context-remove-resume = Remove from Continue Watching
 browse-context-prepare = Prepare the gaming PC
 browse-context-cancel-waking = Cancel waking the gaming PC
 browse-context-close = Close
+
+# The last card of the games row
+browse-entry-title = Browse library
+browse-entry-subtitle = Everything you own

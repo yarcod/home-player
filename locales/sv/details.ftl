@@ -41,4 +41,4 @@ details-install-installing = Installerar
 details-install-failed = Installationen misslyckades
 details-install-failed-reason = Installationen misslyckades: { $reason }
 details-install-cancelled = Installationen avbröts
-details-install-interrupted = Installationen stoppades
+details-install-interrupted = Installationen avbröts oväntat

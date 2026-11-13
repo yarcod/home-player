@@ -141,6 +141,7 @@ fn home_cancels_regardless_of_phase() {
 
 #[wasm_bindgen_test]
 fn pc_status_line_waking() {
+    home_player_web::i18n::set_language("en");
     let s = session("game-a", "waking_vm", None);
     assert_eq!(
         pc_status_line(Some(&s), 120.0, Some(100.0)).as_deref(),
@@ -155,6 +156,7 @@ fn pc_status_line_waking() {
 
 #[wasm_bindgen_test]
 fn pc_status_line_ready() {
+    home_player_web::i18n::set_language("en");
     let s = session("game-a", "ready", Some(moonlight_action()));
     assert_eq!(pc_status_line(Some(&s), 0.0, None).as_deref(), Some("Gaming PC ready"));
     // Only waking counts down.
@@ -193,6 +195,7 @@ fn back_from_a_game_page_keeps_a_granted_claim_only() {
 
 #[wasm_bindgen_test]
 fn the_countdown_is_the_pcs_not_the_games() {
+    home_player_web::i18n::set_language("en");
     clear_waking();
     // Waking for A; Back, then B's page opens 30 s in.
     note_waking(&session("game-a", "waking_vm", None), 1000.0);
@@ -214,4 +217,18 @@ fn the_countdown_is_the_pcs_not_the_games() {
     note_waking(&b, 1200.0);
     note_waking(&session("game-b", "failed", None), 1210.0);
     assert_eq!(waking_since(), None);
+}
+
+#[wasm_bindgen_test]
+fn the_pc_status_line_and_mismatch_text_speak_swedish() {
+    home_player_web::i18n::set_language("sv");
+    let s = session("game-a", "waking_vm", None);
+    assert_eq!(
+        pc_status_line(Some(&s), 120.0, Some(100.0)).as_deref(),
+        Some("Gör speldatorn redo · cirka 70 s")
+    );
+    let s = session("game-a", "ready", Some(moonlight_action()));
+    assert_eq!(pc_status_line(Some(&s), 0.0, None).as_deref(), Some("Speldatorn är redo"));
+    assert!(home_player_web::launch_flow::profile_mismatch_text().contains("grafikkortet"));
+    home_player_web::i18n::set_language("en");
 }

@@ -94,6 +94,7 @@ fn back_from_failed_returns_home() {
 
 #[wasm_bindgen_test]
 fn timeout_while_holding_shows_error() {
+    home_player_web::i18n::set_language("en");
     let mut t = holding();
     let fx = t.step(Event::Timeout);
     assert_eq!(fx, vec![Effect::ShowError("Couldn't start. Press Back to go home.".into())]);

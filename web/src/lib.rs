@@ -673,12 +673,12 @@ fn start_stream(action: Action, launch: RwSignal<Option<LaunchSession>>, held_fo
         }
         let started = if held_for.is_some() { bridge::launch(&action).await } else { bridge::launch_unheld(&action).await };
         if let Err(e) = started {
-            fail(format!("Moonlight didn't start: {e}"));
+            fail(t::games_error_moonlight(e.to_string()));
             return;
         }
         gloo_timers::future::TimeoutFuture::new(STREAM_START_TIMEOUT_MS).await;
         if is_connecting(launch.get_untracked().as_ref()) {
-            fail_for_timeout("The stream didn't start. Check that the gaming PC is on.".to_string());
+            fail_for_timeout(t::games_error_stream_timeout());
         }
     });
 }
@@ -1190,7 +1190,7 @@ pub fn App() -> impl IntoView {
                         launch.set(Some(launch_message(
                             &session.item_id,
                             "failed",
-                            Some("The stream stopped before the game started.".to_string()),
+                            Some(t::games_error_stream_stopped()),
                         )));
                     }
                 }
@@ -2011,7 +2011,7 @@ pub fn App() -> impl IntoView {
     let active_launch_for_context = active_launch.clone();
     let base_for_context = base.clone();
     let base_for_ha = base.clone();
-    let update_notice = create_rw_signal(None::<String>);
+    let update_notice = create_rw_signal(None::<api::Notice>);
     {
         // The kiosk page stays up for days, so ask again now and then. A failed
         // ask keeps whatever is showing.

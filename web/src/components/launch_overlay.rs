@@ -1,5 +1,6 @@
 use crate::components::pc_pill::{clock, now_s};
-use crate::launch_flow::{blur_for_phase, launch_target, step_states, waking_left, waking_since, STEPS};
+use crate::i18n::t;
+use crate::launch_flow::{blur_for_phase, launch_target, step_label, step_states, waking_left, waking_since, STEPS};
 use crate::model::LaunchSession;
 use crate::pads::Pads;
 use leptos::*;
@@ -31,10 +32,10 @@ fn track_view(phase: Memo<String>) -> View {
     let state = move |i: usize| step_states(&phase.get()).map(|s| s[i].as_str()).unwrap_or("pending");
     view! {
         <ol class="launch-track" data-testid="launch-track">
-            {STEPS.iter().enumerate().map(|(i, (step, label))| view! {
+            {STEPS.iter().enumerate().map(|(i, step)| view! {
                 <li class="launch-track-step" data-step=*step data-state=move || state(i)>
                     <span class="launch-track-icon">{step_icon(step)}</span>
-                    <span class="launch-track-label">{*label}</span>
+                    <span class="launch-track-label">{move || step_label(step)}</span>
                 </li>
             }).collect_view()}
         </ol>
@@ -51,9 +52,9 @@ fn waking_view(spotlight: bool) -> View {
         waking_left(now_s(), waking_since())
     };
     view! {
-        <p class="launch-eta" data-testid="launch-eta">{move || format!("About {} s left", left())}</p>
+        <p class="launch-eta" data-testid="launch-eta">{move || t::games_waking_left(left() as i64)}</p>
         {spotlight.then(|| view! {
-            <p class="launch-hint" data-testid="launch-hint">"Back to pick another game. The PC keeps waking."</p>
+            <p class="launch-hint" data-testid="launch-hint">{move || t::games_spotlight_hint()}</p>
         })}
     }
     .into_view()
@@ -71,16 +72,16 @@ fn check_in_view(pads: Signal<Pads>) -> impl IntoView {
     move || {
         any.get().then(|| view! {
             <div class="pad-check-in" data-testid="pad-check-in">
-                <ul class="pad-slots">
+                <ul class="pad-slots" aria-label=move || t::games_pads_label()>
                     <For each=move || connected.get() key=|slot| *slot let:slot>
-                        <li class="pad-slot" data-slot=slot
+                        <li class="pad-slot" data-slot=slot title=move || t::games_pad_label(slot as i64)
                             data-state=move || if lit(slot) { "ready" } else { "waiting" }>
-                            <span class="pad-slot-name">{format!("P{slot}")}</span>
-                            {move || lit(slot).then(|| view! { <span class="pad-slot-ready">"Ready"</span> })}
+                            <span class="pad-slot-name">{move || t::games_pad_name(slot as i64)}</span>
+                            {move || lit(slot).then(|| view! { <span class="pad-slot-ready">{move || t::games_pad_ready()}</span> })}
                         </li>
                     </For>
                 </ul>
-                {move || waiting().then(|| view! { <p class="pad-hint">"Press any button to join"</p> })}
+                {move || waiting().then(|| view! { <p class="pad-hint">{move || t::games_pad_join_hint()}</p> })}
             </div>
         })
     }
@@ -91,7 +92,7 @@ fn track_note(phase: &str, spotlight: bool) -> View {
     match phase {
         "waking_vm" => waking_view(spotlight),
         "reconfiguring_gpu" => view! {
-            <p class="launch-eta">"Resizing the graphics card’s share. This takes a few minutes."</p>
+            <p class="launch-eta">{move || t::games_resizing()}</p>
         }
         .into_view(),
         _ => ().into_view(),
@@ -112,49 +113,48 @@ fn prompt_view(
             <p class="launch-step">{reason.clone()}</p>
             {(!s.blocked_by.is_empty()).then(|| view! {
                 <p class="launch-blocked" data-testid="launch-blocked">
-                    {format!("In use by {}", s.blocked_by.join(" and "))}
+                    {let blocked = s.blocked_by.clone(); move || crate::components::details_page::in_use_by(&blocked)}
                 </p>
             })}
             <div class="launch-actions">
                 <button class="launch-confirm" data-testid="launch-confirm" data-nav="confirm"
-                    on:click=move |_| on_confirm.call(())>"Suspend it"</button>
+                    on:click=move |_| on_confirm.call(())>{move || t::details_suspend_it()}</button>
                 <button class="launch-cancel" data-testid="launch-cancel" data-nav="cancel"
-                    on:click=move |_| on_cancel.call(())>"Cancel"</button>
+                    on:click=move |_| on_cancel.call(())>{move || t::common_cancel()}</button>
             </div>
         }.into_view(),
         "app_running" => {
-            let running = if reason.is_empty() {
-                "Something".to_string()
-            } else {
-                reason.clone()
+            let running = {
+                let reason = reason.clone();
+                move || if reason.is_empty() { t::details_something() } else { reason.clone() }
             };
-            let resume_label = format!("Go back to {running}");
-            let quit_label = if reason.is_empty() {
-                "Quit it and play".to_string()
-            } else {
-                format!("Quit {reason} and play")
+            let quit_label = {
+                let reason = reason.clone();
+                move || {
+                    if reason.is_empty() { t::details_quit_and_play() } else { t::details_quit_app_and_play(reason.clone()) }
+                }
             };
             view! {
-                <p class="launch-step">{format!("{running} is still running.")}</p>
+                <p class="launch-step">{let running = running.clone(); move || t::details_still_running(running())}</p>
                 <div class="launch-actions">
                     {on_resume.map(|resume| view! {
                         <button class="launch-confirm" data-testid="launch-resume" data-nav="resume"
-                            on:click=move |_| resume.call(())>{resume_label.clone()}</button>
+                            on:click=move |_| resume.call(())>{move || t::details_go_back_to(running())}</button>
                     })}
                     <button class="launch-cancel" data-testid="launch-replace" data-nav="replace"
                         on:click=move |_| {
                             if let Some(replace) = on_replace { replace.call(()) }
                         }>{quit_label}</button>
                     <button class="launch-cancel" data-testid="launch-cancel" data-nav="cancel"
-                        on:click=move |_| on_cancel.call(())>"Cancel"</button>
+                        on:click=move |_| on_cancel.call(())>{move || t::common_cancel()}</button>
                 </div>
             }.into_view()
         }
         "failed" => view! {
-            <p class="launch-step">{format!("Launch failed: {reason}")}</p>
+            <p class="launch-step">{move || t::games_launch_failed(reason.clone())}</p>
             <div class="launch-actions">
                 <button class="launch-cancel" data-testid="launch-cancel" data-nav="cancel"
-                    on:click=move |_| on_cancel.call(())>"Close"</button>
+                    on:click=move |_| on_cancel.call(())>{move || t::details_close()}</button>
             </div>
         }.into_view(),
         _ => ().into_view(),

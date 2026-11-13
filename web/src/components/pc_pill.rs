@@ -1,6 +1,7 @@
 //! The small pill on home saying how the gaming PC is getting on after Back on a
 //! game's page: the claim and the waking PC are kept for the next game.
 
+use crate::i18n::t;
 use crate::launch_flow::{waking_left, waking_since};
 use crate::model::LaunchSession;
 use leptos::*;
@@ -34,15 +35,15 @@ pub fn pill_text(session: Option<&LaunchSession>, now_s: f64, waking_since_s: Op
         return None;
     }
     match session.phase.as_str() {
-        "waking_vm" => Some(format!("Gaming PC waking · {} s", waking_left(now_s, waking_since_s))),
-        "allocating" | "starting_stream" => Some("Gaming PC waking".to_string()),
-        "reconfiguring_gpu" => Some("Gaming PC resizing its graphics share".to_string()),
-        "ready" => Some("Gaming PC ready".to_string()),
+        "waking_vm" => Some(t::games_pill_waking(waking_left(now_s, waking_since_s) as i64)),
+        "allocating" | "starting_stream" => Some(t::games_pill_waking_plain()),
+        "reconfiguring_gpu" => Some(t::games_pill_resizing()),
+        "ready" => Some(t::games_pill_ready()),
         // Only a prepare gets here (Back on a page cancels a prompt): something
         // that outranks a game holds the GPU. Say so, naming it, rather than
         // wait without a word; the claim takes the GPU if it frees in time.
-        "pending_confirmation" if session.blocked_by.is_empty() => Some("Gaming PC waiting · GPU busy".to_string()),
-        "pending_confirmation" => Some(format!("Gaming PC waiting · GPU busy with {}", session.blocked_by.join(", "))),
+        "pending_confirmation" if session.blocked_by.is_empty() => Some(t::games_pill_busy()),
+        "pending_confirmation" => Some(t::games_pill_busy_with(session.blocked_by.join(", "))),
         _ => None,
     }
 }

@@ -17,7 +17,7 @@ use crate::config::resolve_image_url;
 use crate::dom_nav;
 use crate::hero::hero_facts;
 use crate::i18n::t;
-use crate::launch_flow::{pc_status_line, profile_mismatch, waking_since, PROFILE_MISMATCH_TEXT};
+use crate::launch_flow::{pc_status_line, profile_mismatch, profile_mismatch_text, waking_since};
 use crate::launcher;
 use crate::model::{ActionType, InstallJob, Item, ItemType, LaunchSession};
 use std::collections::HashMap;
@@ -581,7 +581,7 @@ pub fn DetailsPage(
 }
 
 /// "In use by A and B", the apps standing in the way.
-fn in_use_by(apps: &[String]) -> String {
+pub fn in_use_by(apps: &[String]) -> String {
     let (last, others) = match apps.split_last() {
         Some((last, others)) => (last.clone(), others.join(", ")),
         None => (String::new(), String::new()),
@@ -722,7 +722,7 @@ fn game_section(item: &Item, base: &str, extras: GameExtras) -> GameView {
         let getting_ready = matches!(s.phase.as_str(), "allocating" | "reconfiguring_gpu" | "waking_vm" | "starting_stream");
         let profile = s.profile.or_else(|| selected.get()).or_else(|| asks_for.clone())?;
         (getting_ready && profile_mismatch(&profile, warm_profile.get().as_deref()))
-            .then(|| view! { <p class="details-status details-restart">{PROFILE_MISMATCH_TEXT}</p> })
+            .then(|| view! { <p class="details-status details-restart">{profile_mismatch_text()}</p> })
     };
     let install_status = move || {
         shown.with(|i| i.install_job()).map(|job| {

@@ -95,7 +95,7 @@ impl Transition {
                 vec![Effect::ReturnHome]
             }
             (Phase::Holding, Event::Timeout) => {
-                let msg = "Couldn't start. Press Back to go home.".to_string();
+                let msg = crate::launcher::error_note(&crate::i18n::t::games_error_app_start());
                 self.phase = Phase::Failed(msg.clone());
                 vec![Effect::ShowError(msg)]
             }

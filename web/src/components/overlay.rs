@@ -31,7 +31,7 @@ pub fn metadata_lines(item: &Item) -> Vec<String> {
         lines.push(y.to_string());
     }
     if let Some(r) = m.get("runtime_minutes").and_then(|v| v.as_i64()) {
-        lines.push(t::common_minutes_count(r));
+        lines.push(crate::hero::clock(r as f64));
     }
     if let Some(c) = m.get("certificate").and_then(|v| v.as_str()) {
         lines.push(c.to_string());

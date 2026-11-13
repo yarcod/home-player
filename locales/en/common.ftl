@@ -50,3 +50,8 @@ error-gamesync-not-configured = Game installs aren't set up.
 error-not-installable = That can't be installed from here.
 error-gaming-vm-off = The gaming PC is off. Start a game or open Steam to wake it, then try again.
 error-server-status = The server answered { $status }.
+
+# Running times and time left, short: "52 min", "2 h", "1 h 20 min"
+common-duration-minutes = { $minutes } min
+common-duration-hours = { $hours } h
+common-duration-hm = { $hours } h { $minutes } min

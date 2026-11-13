@@ -7,6 +7,7 @@
 //! overlay draws beside the flyer. An Android app floods the screen with its
 //! colour from its card instead (see `AppLaunch`).
 
+use crate::i18n::t;
 use crate::app_events::AppEvent;
 use crate::bridge;
 use crate::components::app_launch::{self, AppLaunch};
@@ -320,7 +321,7 @@ impl Launcher {
 
     fn app_failure(&self) -> String {
         let title = self.app_flight.with_value(|f| f.as_ref().map(|f| f.item.title.clone())).unwrap_or_default();
-        format!("Couldn't open {title}")
+        t::games_error_app_open(title)
     }
 
     /// A game's launch is between Play and its stream showing, or failed to.
@@ -680,7 +681,7 @@ impl Launcher {
             }
             Effect::ShowWaiting => {
                 let Some(flight) = self.flight.get_value() else { return };
-                self.note.set(Some(note_under(flight.wait, "Starting", false)));
+                self.note.set(Some(note_under(flight.wait, &t::games_starting(), false)));
                 if motion::level() == Level::Full {
                     if let Some(img) = stage_el(".launch-flyer img") {
                         spawn_local(async move {
@@ -1138,14 +1139,14 @@ impl Launcher {
 
 /// What a failed launch says: why, and the way out.
 pub fn error_note(why: &str) -> String {
-    const HINT: &str = "Press Back to go home.";
+    let hint = t::games_error_back_hint();
     let why = why.trim();
-    if why.ends_with(HINT) {
+    if why.ends_with(&hint) {
         why.to_string()
     } else if why.ends_with(['.', '!', '?']) {
-        format!("{why} {HINT}")
+        t::games_error_note(why.to_string())
     } else {
-        format!("{why}. {HINT}")
+        t::games_error_note(format!("{why}."))
     }
 }
 

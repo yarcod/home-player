@@ -20,7 +20,7 @@ fn formats_year_and_runtime() {
     let it = item_with(serde_json::json!({"year": 2025, "runtime_minutes": 52}));
     let lines = metadata_lines(&it);
     assert!(lines.contains(&"2025".to_string()));
-    assert!(lines.contains(&"52 minutes".to_string()));
+    assert!(lines.contains(&"52 min".to_string()));
 }
 
 #[wasm_bindgen_test]
@@ -256,6 +256,7 @@ fn dom_overlay_backdrop_src() {
 /// DetailOverlay renders metadata lines for year and runtime.
 #[wasm_bindgen_test]
 fn dom_overlay_renders_metadata_lines() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     let item = Item {
         metadata: serde_json::json!({"year": 2023, "runtime_minutes": 120}),
@@ -275,7 +276,7 @@ fn dom_overlay_renders_metadata_lines() {
 
     let text = meta_list.text_content().unwrap_or_default();
     assert!(text.contains("2023"), "metadata must contain year '2023', got: {text:?}");
-    assert!(text.contains("120 min"), "metadata must contain '120 min', got: {text:?}");
+    assert!(text.contains("2 h"), "metadata must contain the running time, got: {text:?}");
 
     remove_container(&container);
 }
@@ -440,7 +441,7 @@ fn overlay_genres_are_said_in_the_current_language() {
 fn overlay_lines_and_buttons_speak_swedish() {
     home_player_web::i18n::set_language("sv");
     let lines = metadata_lines(&item_with(serde_json::json!({"runtime_minutes": 52, "state": "not_installed"})));
-    assert!(lines.contains(&"52 minuter".to_string()), "{lines:?}");
+    assert!(lines.contains(&"52 min".to_string()), "{lines:?}");
     assert!(lines.contains(&"Inte installerad".to_string()), "{lines:?}");
 }
 

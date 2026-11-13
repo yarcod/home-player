@@ -478,8 +478,8 @@ pub fn BrowseEntryCard(
              }
              on:click=move |_| on_click.call(())>
             <div class="card-caption">
-                <span class="card-title">{item.title.clone()}</span>
-                {item.subtitle.clone().map(|s| view! { <span class="card-subtitle">{s}</span> })}
+                <span class="card-title">{move || t::browse_entry_title()}</span>
+                {item.subtitle.map(|_| view! { <span class="card-subtitle">{move || t::browse_entry_subtitle()}</span> })}
             </div>
         </div>
     }

@@ -42,6 +42,7 @@ fn closing_the_held_player_abandons_the_launch() {
 
 #[wasm_bindgen_test]
 fn a_failure_says_how_to_get_out() {
+    home_player_web::i18n::set_language("en");
     assert_eq!(error_note("Video stream failed to load"), "Video stream failed to load. Press Back to go home.");
     assert_eq!(error_note("It stopped."), "It stopped. Press Back to go home.");
     // The timeout's own message already says it.
@@ -108,6 +109,7 @@ fn page_source() -> Source {
 /// One test, as the stage is found by selector and tests run side by side.
 #[wasm_bindgen_test]
 async fn a_game_waits_in_the_spotlight_until_the_stream_starts() {
+    home_player_web::i18n::set_language("en");
     use gloo_timers::future::TimeoutFuture;
     use std::cell::Cell;
     use std::rc::Rc;
@@ -289,4 +291,17 @@ async fn a_lift_cut_short_still_goes_on_to_wait() {
     launcher.send(Event::Back);
     TimeoutFuture::new(400).await;
     container.remove();
+}
+
+#[wasm_bindgen_test]
+fn a_failure_says_how_to_get_out_in_swedish() {
+    home_player_web::i18n::set_language("sv");
+    assert_eq!(
+        error_note("Streamen avbröts"),
+        "Streamen avbröts. Tryck på Tillbaka för att gå till startsidan."
+    );
+    // The hint is said once, in the language it was said in.
+    let once = error_note("Det gick inte att starta.");
+    assert_eq!(error_note(&once), once);
+    home_player_web::i18n::set_language("en");
 }

@@ -682,7 +682,14 @@ fn ha_url(base: &str, path: &str) -> String {
 /// What `/system/update-status` says: a line to show, or nothing.
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
 pub struct UpdateStatus {
-    pub notice: Option<String>,
+    pub notice: Option<Notice>,
+}
+
+/// An update notice: a code to translate, and the backend's English as a fallback.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+pub struct Notice {
+    pub code: String,
+    pub message: String,
 }
 
 pub async fn fetch_update_status(base: &str) -> Result<UpdateStatus, String> {

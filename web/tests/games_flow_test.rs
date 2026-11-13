@@ -277,6 +277,7 @@ fn a_stream_ending_keeps_its_game_like_back_does() {
 /// GPU: the pill says so, naming it, rather than waiting without a word.
 #[wasm_bindgen_test]
 fn a_prepare_held_up_says_what_holds_the_gpu() {
+    home_player_web::i18n::set_language("en");
     use home_player_web::components::pc_pill::{pill_shown, pill_text};
     let now = js_sys::Date::now() / 1000.0;
     let mut blocked = waking(Some(now + 600.0));
@@ -301,6 +302,7 @@ async fn prepare_asks_the_backend_for_that_game() {
 /// minutes that takes.
 #[wasm_bindgen_test]
 fn the_pill_follows_every_step_of_a_kept_claim() {
+    home_player_web::i18n::set_language("en");
     use home_player_web::components::pc_pill::pill_text;
     let now = js_sys::Date::now() / 1000.0;
     let at = |phase: &str| {
@@ -312,4 +314,28 @@ fn the_pill_follows_every_step_of_a_kept_claim() {
     assert_eq!(at("starting_stream").as_deref(), Some("Gaming PC waking"));
     assert_eq!(at("reconfiguring_gpu").as_deref(), Some("Gaming PC resizing its graphics share"));
     assert_eq!(at("failed"), None);
+}
+
+#[wasm_bindgen_test]
+fn the_pill_speaks_swedish() {
+    use home_player_web::components::pc_pill::pill_text;
+    home_player_web::i18n::set_language("sv");
+    let now = 1000.0;
+    let mut blocked = home_player_web::model::LaunchSession {
+        msg_type: "launch_session".into(),
+        item_id: "g".into(),
+        phase: "pending_confirmation".into(),
+        reason: None,
+        blocked_by: vec!["ai-vm".into()],
+        action: None,
+        profile: None,
+        release_at: Some(now + 60.0),
+    };
+    assert_eq!(
+        pill_text(Some(&blocked), now, None).as_deref(),
+        Some("Speldatorn väntar · grafikkortet används av ai-vm")
+    );
+    blocked.phase = "ready".into();
+    assert_eq!(pill_text(Some(&blocked), now, None).as_deref(), Some("Speldatorn är redo"));
+    home_player_web::i18n::set_language("en");
 }

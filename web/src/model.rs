@@ -135,8 +135,8 @@ impl Item {
     pub fn browse_entry() -> Item {
         Item {
             id: BROWSE_ITEM_ID.to_string(),
-            title: "Browse library".to_string(),
-            subtitle: Some("Everything you own".to_string()),
+            title: crate::i18n::t::browse_entry_title(),
+            subtitle: Some(crate::i18n::t::browse_entry_subtitle()),
             item_type: ItemType::Game,
             image_url: None,
             poster_url: None,

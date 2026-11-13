@@ -154,6 +154,9 @@ fn clock_reads_as_people_say_it() {
     assert_eq!(clock(45.0), "45 min");
     assert_eq!(clock(60.0), "1 h");
     assert_eq!(clock(72.0), "1 h 12 min");
+    home_player_web::i18n::set_language("sv");
+    assert_eq!(clock(80.0), "1 h 20 min");
+    home_player_web::i18n::set_language("en");
 }
 
 #[wasm_bindgen_test]

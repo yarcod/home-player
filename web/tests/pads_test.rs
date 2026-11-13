@@ -116,6 +116,7 @@ fn pads(connected: &[u8], ready: &[u8]) -> Pads {
 
 #[wasm_bindgen_test]
 fn one_slot_per_pad_lit_once_pressed() {
+    home_player_web::i18n::set_language("en");
     let m = mount("waking_vm", pads(&[1, 2], &[]), false);
     assert_eq!(slots(&m), vec![("P1".into(), "waiting".into()), ("P2".into(), "waiting".into())]);
     m.pads.update(|p| p.apply(PadEvent::Pressed(2)));
@@ -129,6 +130,7 @@ fn one_slot_per_pad_lit_once_pressed() {
 
 #[wasm_bindgen_test]
 fn the_slots_outlast_the_steps() {
+    home_player_web::i18n::set_language("en");
     let m = mount("allocating", pads(&[1], &[1]), true);
     m.session.set(Some(session("connecting")));
     assert_eq!(slots(&m), vec![("P1".into(), "ready".into())]);
@@ -146,4 +148,16 @@ fn nothing_without_gamepads() {
 fn nothing_over_a_prompt() {
     let m = mount("pending_confirmation", pads(&[1], &[]), false);
     assert!(m.container.query_selector("[data-testid=\"pad-check-in\"]").unwrap().is_none());
+}
+
+#[wasm_bindgen_test]
+fn the_slots_speak_swedish() {
+    home_player_web::i18n::set_language("sv");
+    let m = mount("waking_vm", pads(&[1, 2], &[2]), false);
+    assert_eq!(slots(&m), vec![("Spelare 1".into(), "waiting".into()), ("Spelare 2".into(), "ready".into())]);
+    let p2 = m.container.query_selector("[data-slot=\"2\"]").unwrap().unwrap();
+    assert!(p2.text_content().unwrap().contains("Redo"));
+    assert_eq!(p2.get_attribute("title").as_deref(), Some("Handkontroll 2"));
+    assert!(m.container.text_content().unwrap().contains("Tryck på valfri knapp"));
+    home_player_web::i18n::set_language("en");
 }

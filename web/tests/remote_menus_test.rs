@@ -492,3 +492,18 @@ fn sections_and_tile_states_speak_swedish() {
     assert_eq!(state_label(&entity("switch", "on", Some(true))), "På");
     assert_eq!(state_label(&entity("lock", "locked", Some(false))), "Låst");
 }
+
+#[wasm_bindgen_test]
+async fn the_game_menu_speaks_swedish_and_follows_the_language() {
+    home_player_web::i18n::init("http://127.0.0.1:1");
+    home_player_web::i18n::set_language("sv");
+    record_overlay_calls(204);
+    let menu = game_menu().await;
+    let quit = menu.query_selector("[data-testid=game-quit]").unwrap().unwrap();
+    assert_eq!(quit.text_content().as_deref(), Some("Avsluta spelet"));
+    let resume = menu.query_selector("[data-testid=game-resume]").unwrap().unwrap();
+    assert_eq!(resume.text_content().as_deref(), Some("Tillbaka till spelet"));
+    home_player_web::i18n::set_language("en");
+    assert_eq!(quit.text_content().as_deref(), Some("Quit game"));
+    menu.remove();
+}

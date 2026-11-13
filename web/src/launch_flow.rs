@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use crate::model::LaunchSession;
 use crate::nav::Direction;
 use futures::future::{FutureExt, LocalBoxFuture, Shared};
@@ -65,8 +66,17 @@ impl StepState {
 
 /// The track's steps, as things you can picture: the graphics card, the
 /// gaming PC, the stream between it and the TV, and the game itself.
-pub const STEPS: [(&str, &str); 4] =
-    [("gpu", "Graphics card"), ("pc", "Gaming PC"), ("stream", "Stream"), ("game", "Game")];
+pub const STEPS: [&str; 4] = ["gpu", "pc", "stream", "game"];
+
+/// What a step is called.
+pub fn step_label(step: &str) -> String {
+    match step {
+        "gpu" => t::games_step_gpu(),
+        "pc" => t::games_step_pc(),
+        "stream" => t::games_step_stream(),
+        _ => t::games_step_game(),
+    }
+}
 
 /// Which step a phase is on, if it is one of the track's.
 fn step_for_phase(phase: &str) -> Option<usize> {
@@ -142,8 +152,9 @@ pub fn classify_launch_msg(active: Option<&str>, session: &LaunchSession, play_p
 pub const WAKING_S: f64 = 90.0;
 
 /// Said on a game's page when the GPU kept from the last game is the wrong size.
-pub const PROFILE_MISMATCH_TEXT: &str =
-    "This game needs a bigger share of the graphics card. The PC restarts, about 90 s.";
+pub fn profile_mismatch_text() -> String {
+    t::games_profile_mismatch()
+}
 
 thread_local! {
     /// When the gaming PC started waking, from the first `waking_vm`. It's the
@@ -225,11 +236,11 @@ pub fn waking_left(now_s: f64, waking_since_s: Option<f64>) -> u64 {
 pub fn pc_status_line(session: Option<&LaunchSession>, now_s: f64, waking_since_s: Option<f64>) -> Option<String> {
     let session = session?;
     Some(match session.phase.as_str() {
-        "waking_vm" => format!("Getting the gaming PC ready · about {} s", waking_left(now_s, waking_since_s)),
-        "ready" => "Gaming PC ready".to_string(),
-        "reconfiguring_gpu" => "Resizing the graphics card’s share. This takes a few minutes.".to_string(),
-        "allocating" | "starting_stream" => "Getting the gaming PC ready".to_string(),
-        "failed" => format!("Launch failed: {}", session.reason.clone().unwrap_or_default()),
+        "waking_vm" => t::games_status_waking(waking_left(now_s, waking_since_s) as i64),
+        "ready" => t::games_status_ready(),
+        "reconfiguring_gpu" => t::games_resizing(),
+        "allocating" | "starting_stream" => t::games_status_preparing(),
+        "failed" => t::games_launch_failed(session.reason.clone().unwrap_or_default()),
         _ => return None,
     })
 }

@@ -29,6 +29,10 @@ browse-context-more-info = Mer info
 browse-context-mark-watched = Markera som sedd
 browse-context-mark-unwatched = Markera som osedd
 browse-context-remove-resume = Ta bort från Fortsätt titta
-browse-context-prepare = Gör spel-datorn redo
-browse-context-cancel-waking = Avbryt väckning av spel-datorn
+browse-context-prepare = Gör speldatorn redo
+browse-context-cancel-waking = Avbryt väckningen av speldatorn
 browse-context-close = Stäng
+
+# The last card of the games row
+browse-entry-title = Bläddra i biblioteket
+browse-entry-subtitle = Allt du äger

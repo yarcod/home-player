@@ -127,6 +127,7 @@ fn states(container: &web_sys::HtmlElement) -> Vec<String> {
 
 #[wasm_bindgen_test]
 fn the_track_names_the_four_steps() {
+    home_player_web::i18n::set_language("en");
     let guard = mount_overlay(Some(session("allocating")));
     let steps: Vec<String> = track(guard.element()).into_iter().map(|(step, _)| step).collect();
     assert_eq!(steps, vec!["gpu", "pc", "stream", "game"]);
@@ -174,6 +175,7 @@ fn skipped_steps_are_done_at_once() {
 
 #[wasm_bindgen_test]
 fn resizing_the_graphics_card_says_it_takes_a_while() {
+    home_player_web::i18n::set_language("en");
     let guard = mount_overlay(Some(session("reconfiguring_gpu")));
     let text = guard.element().text_content().unwrap();
     assert!(text.contains("This takes a few minutes"), "{text}");
@@ -182,6 +184,7 @@ fn resizing_the_graphics_card_says_it_takes_a_while() {
 /// The wake has a known length, so it counts down under the track.
 #[wasm_bindgen_test]
 fn waking_counts_down_under_the_track() {
+    home_player_web::i18n::set_language("en");
     let guard = mount_overlay(Some(session("waking_vm")));
     let eta = guard.element().query_selector("[data-testid=\"launch-eta\"]").unwrap().expect("the countdown");
     assert!(eta.text_content().unwrap().starts_with("About "), "{:?}", eta.text_content());
@@ -211,6 +214,7 @@ fn overlay_pending_no_track() {
 
 #[wasm_bindgen_test]
 fn overlay_failed_shows_reason_and_close() {
+    home_player_web::i18n::set_language("en");
     let guard = mount_overlay(Some(session("failed")));
     let text = guard
         .element()
@@ -301,6 +305,7 @@ fn shows_the_games_art_and_title_from_its_target() {
 
 #[wasm_bindgen_test]
 fn app_running_names_it_and_offers_to_replace_it() {
+    home_player_web::i18n::set_language("en");
     let guard = mount_overlay(Some(LaunchSession {
         msg_type: "launch_session".into(),
         item_id: "gamesync:1".into(),
@@ -319,6 +324,7 @@ fn app_running_names_it_and_offers_to_replace_it() {
 
 #[wasm_bindgen_test]
 fn app_running_with_nothing_known_is_still_clear() {
+    home_player_web::i18n::set_language("en");
     let guard = mount_overlay(Some(LaunchSession {
         msg_type: "launch_session".into(),
         item_id: "gamesync:1".into(),
@@ -359,6 +365,7 @@ fn mount_spotlight(session: RwSignal<Option<LaunchSession>>) -> ContainerGuard {
 
 #[wasm_bindgen_test]
 fn spotlight_shows_poster_and_waking_hint() {
+    home_player_web::i18n::set_language("en");
     use home_player_web::launch_flow::{set_launch_target, LaunchTarget};
     set_launch_target(LaunchTarget { item_id: "gamesync:1".into(), title: "Portal".into(), ..Default::default() });
     let session = create_rw_signal(Some(game_session("waking_vm")));
@@ -400,6 +407,7 @@ fn the_spotlight_says_the_game_is_starting_once_the_stream_is_up() {
 
 #[wasm_bindgen_test]
 fn spotlight_keeps_the_prompts() {
+    home_player_web::i18n::set_language("en");
     let session = create_rw_signal(Some(game_session("pending_confirmation")));
     let guard = mount_spotlight(session);
     let overlay = guard.element().query_selector(".launch-overlay.spotlight").unwrap().unwrap();
@@ -423,4 +431,21 @@ fn a_game_with_no_picture_waits_without_one() {
     let guard = ContainerGuard::new(container);
     assert!(guard.element().query_selector(".launch-overlay.spotlight").unwrap().is_some());
     assert!(guard.element().query_selector("img").unwrap().is_none());
+}
+
+#[wasm_bindgen_test]
+fn the_launch_screen_speaks_swedish_and_follows_the_language() {
+    home_player_web::i18n::init("http://127.0.0.1:1");
+    home_player_web::i18n::set_language("sv");
+    let m = mount_overlay_with_signal(Some(session("pending_confirmation")));
+    let confirm = m.container().query_selector("[data-testid=\"launch-confirm\"]").unwrap().unwrap();
+    assert_eq!(confirm.text_content().unwrap(), "Pausa den");
+    let cancel = m.container().query_selector("[data-testid=\"launch-cancel\"]").unwrap().unwrap();
+    assert_eq!(cancel.text_content().unwrap(), "Avbryt");
+    m.session.set(Some(session("allocating")));
+    let text = m.container().query_selector("[data-testid=\"launch-track\"]").unwrap().unwrap().text_content().unwrap();
+    assert!(text.contains("Grafikkort") && text.contains("Speldatorn") && text.contains("Spel"), "{text}");
+    home_player_web::i18n::set_language("en");
+    let text = m.container().query_selector("[data-testid=\"launch-track\"]").unwrap().unwrap().text_content().unwrap();
+    assert!(text.contains("Graphics card") && text.contains("Gaming PC"), "{text}");
 }

@@ -6,6 +6,7 @@
 //! moves it and says when the app is in or couldn't open.
 
 use crate::art;
+use crate::i18n::t;
 use crate::launcher::error_note;
 use crate::model::Item;
 use crate::motion::{self, Level, Rect};
@@ -183,7 +184,7 @@ pub fn AppLaunch(
             {move || failed().map(|why| view! {
                 <div class="app-error" style=format!("top:{note_top}px")>
                     <p class="launch-note error">{why}</p>
-                    <button class="app-back focused" data-nav="back" on:click=move |_| on_back.call(())>"Back"</button>
+                    <button class="app-back focused" data-nav="back" on:click=move |_| on_back.call(())>{move || t::common_back()}</button>
                 </div>
             })}
         </div>

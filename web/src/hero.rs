@@ -172,9 +172,9 @@ pub fn step_slide(current: usize, by: i32, count: usize) -> usize {
 pub fn clock(minutes: f64) -> String {
     let m = minutes.round() as i64;
     match (m / 60, m % 60) {
-        (0, m) => format!("{m} min"),
-        (h, 0) => format!("{h} h"),
-        (h, m) => format!("{h} h {m} min"),
+        (0, m) => crate::i18n::t::common_duration_minutes(m),
+        (h, 0) => crate::i18n::t::common_duration_hours(h),
+        (h, m) => crate::i18n::t::common_duration_hm(h, m),
     }
 }
 
