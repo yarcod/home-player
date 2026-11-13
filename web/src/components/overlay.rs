@@ -66,7 +66,7 @@ pub fn install_status_text(job: &InstallJob) -> String {
     match job.state.as_str() {
         "queued" => t::details_install_queued(),
         "downloading" | "verifying" => match job.percent {
-            Some(p) => t::details_install_progress(p.floor() as i64),
+            Some(p) => t::details_install_progress(crate::i18n::format_percent(p.floor())),
             None => t::details_install_installing(),
         },
         "failed" => job
@@ -103,7 +103,9 @@ pub fn DetailOverlay(
     });
     let meta_item = item.clone();
     let description = item.metadata.get("description").and_then(|v| v.as_str()).map(str::to_string);
-    let subtitle = item.subtitle.clone();
+    let has_subtitle = item.subtitle.is_some();
+    let subtitle_item = item.clone();
+    let is_game = item.item_type == crate::model::ItemType::Game;
     // A details-only item has nothing to play.
     let show_play = item.action.action_type != ActionType::Details;
 
@@ -116,7 +118,7 @@ pub fn DetailOverlay(
                 })}
                 <div class="overlay-body">
                     <h1 class="overlay-title">{item.title.clone()}</h1>
-                    {subtitle.map(|s| view! { <p class="overlay-subtitle">{s}</p> })}
+                    {has_subtitle.then(|| view! { <p class="overlay-subtitle">{move || super::cards::subtitle_line(&subtitle_item)}</p> })}
                     <ul class="overlay-meta">
                         {move || metadata_lines(&meta_item).into_iter().map(|l| view! { <li>{l}</li> }).collect_view()}
                     </ul>
@@ -124,7 +126,7 @@ pub fn DetailOverlay(
                     <div class="overlay-actions">
                         {show_play.then(|| view! {
                             <button class="hero-btn primary" data-testid="overlay-play" data-nav="play" data-primary="true"
-                                on:click=move |_| on_play.call(())>{move || t::details_play()}</button>
+                                on:click=move |_| on_play.call(())>{move || if is_game { t::details_play_game() } else { t::details_play() }}</button>
                         })}
                         {series_button}
                         <button class="hero-btn" data-testid="overlay-close" data-nav="close"

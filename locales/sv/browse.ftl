@@ -25,6 +25,7 @@ browse-filter-installed = Installerade
 browse-context-open = Öppna
 browse-context-details = Detaljer
 browse-context-play = Spela upp
+browse-context-play-game = Spela
 browse-context-more-info = Mer info
 browse-context-mark-watched = Markera som sedd
 browse-context-mark-unwatched = Markera som osedd

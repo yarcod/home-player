@@ -141,3 +141,21 @@ fn a_sentence_puts_its_code_token_where_the_language_does() {
     let sv = mount(t::home_boot_hint("just run"));
     assert!(sv.inner_html().contains("Starta den med <code>just run</code>, så återhämtar"), "{}", sv.inner_html());
 }
+
+#[wasm_bindgen_test]
+fn every_language_uses_the_same_variables_as_english() {
+    for (tag, _) in i18n::LANGUAGES {
+        assert!(i18n::variable_mismatches(tag).is_empty(), "{tag}: {:?}", i18n::variable_mismatches(tag));
+    }
+}
+
+#[wasm_bindgen_test]
+fn numbers_follow_the_language() {
+    i18n::set_language("en");
+    assert_eq!(i18n::format_number(8.3, 1), "8.3");
+    assert_eq!(i18n::format_percent(45.0), "45%");
+    i18n::set_language("sv");
+    assert_eq!(i18n::format_number(8.3, 1), "8,3");
+    assert_eq!(i18n::format_number(10.0, 1), "10,0");
+    assert_eq!(i18n::format_percent(45.0), "45\u{a0}%");
+}

@@ -29,6 +29,7 @@ home-boot-hint = Start it with { $command }, then this page recovers on its own.
 
 # The hero
 home-play = Play
+home-play-game = Play
 home-resume = Resume
 home-more-info = More info
 home-slide-of = Slide { $number } of { $count }
@@ -36,11 +37,23 @@ home-time-left = { $time } left
 
 # Cards
 home-requests = Requests
+home-requests-waiting = { $count } waiting for approval
+home-season-episodes = Season { $season }, { $episodes ->
+    [one] 1 episode
+   *[other] { $episodes } episodes
+}
+home-seasons-episodes = { $seasons ->
+    [one] 1 season
+   *[other] { $seasons } seasons
+}, { $episodes ->
+    [one] 1 episode
+   *[other] { $episodes } episodes
+}
 home-install-queued = Queued
 home-install-installing = Installing
-home-install-installing-pct = Installing { $percent }%
+home-install-installing-pct = Installing { $percent }
 home-install-verifying = Verifying
-home-install-verifying-pct = Verifying { $percent }%
+home-install-verifying-pct = Verifying { $percent }
 home-install-failed = Install failed
 home-install-cancelled = Install cancelled
 home-install-interrupted = Install interrupted
@@ -61,7 +74,7 @@ home-ha-unconfigured = Home Assistant isn't connected yet. Add { $key } to the b
 home-ha-empty = Nothing to show. Give the entities you want here the { $label } label in Home Assistant.
 home-ha-run = Run
 home-ha-on = On
-home-ha-on-brightness = On · { $percent }%
+home-ha-on-brightness = On · { $percent }
 home-ha-off = Off
 home-ha-unlocked = Unlocked
 home-ha-locked = Locked

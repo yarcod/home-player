@@ -1,4 +1,5 @@
 use home_player_web::components::cards::{
+    subtitle_line,
     card_image_src, install_progress, request_badge_at, ring_phase, RingPhase, LandscapeCard, LandscapeInsetCard,
     PosterCard,
 };
@@ -884,11 +885,66 @@ fn install_labels_and_badges_speak_swedish() {
     let item = game_with_install(
         r#"{"job_id":"j1","game_id":"g","state":"downloading","percent":42.5}"#,
     );
-    assert_eq!(install_progress(&item).unwrap().0, "Installerar 42%");
+    assert_eq!(install_progress(&item).unwrap().0, "Installerar 42\u{a0}%");
     assert_eq!(
         request_badge_at(&upcoming_with(Some("searching"), r#","expected_at":"2026-08-11""#), TODAY).as_deref(),
         Some("Söker…")
     );
     let future = request_badge_at(&upcoming_with(None, r#""expected_at":"2027-03-11""#), TODAY).unwrap();
     assert!(future.contains("mars"), "{future}");
+}
+
+// ── subtitles the backend sends as English text plus the numbers behind it ──
+
+fn with_meta(item_type: ItemType, id: &str, subtitle: &str, meta: serde_json::Value) -> Item {
+    Item { id: id.into(), item_type, subtitle: Some(subtitle.into()), metadata: meta, ..item() }
+}
+
+#[wasm_bindgen_test]
+fn the_requests_card_counts_in_the_current_language() {
+    let card = with_meta(
+        ItemType::Upcoming,
+        "requests:overflow:upcoming-movies",
+        "3 waiting for approval",
+        serde_json::json!({"count": 3}),
+    );
+    home_player_web::i18n::set_language("sv");
+    assert_eq!(subtitle_line(&card).as_deref(), Some("3 väntar på godkännande"));
+    home_player_web::i18n::set_language("en");
+    assert_eq!(subtitle_line(&card).as_deref(), Some("3 waiting for approval"));
+    let bare = Item { metadata: serde_json::Value::Null, ..card };
+    assert_eq!(subtitle_line(&bare).as_deref(), Some("3 waiting for approval"));
+}
+
+#[wasm_bindgen_test]
+fn a_series_card_words_its_counts_in_the_current_language() {
+    let season = with_meta(
+        ItemType::Upcoming, "sonarr:series:1", "Season 2, 6 episodes",
+        serde_json::json!({"season_number": 2, "season_count": 1, "episode_count": 6}),
+    );
+    let several = with_meta(
+        ItemType::Upcoming, "sonarr:series:2", "3 seasons, 12 episodes",
+        serde_json::json!({"season_count": 3, "episode_count": 12}),
+    );
+    let lone = with_meta(ItemType::Upcoming, "sonarr:series:3", "S22 E10 · The Final", serde_json::json!({"air_date": "2026-11-05"}));
+    home_player_web::i18n::set_language("sv");
+    assert_eq!(subtitle_line(&season).as_deref(), Some("Säsong 2, 6 avsnitt"));
+    assert_eq!(subtitle_line(&several).as_deref(), Some("3 säsonger, 12 avsnitt"));
+    assert_eq!(subtitle_line(&lone).as_deref(), Some("S22 E10 · The Final"));
+    home_player_web::i18n::set_language("en");
+    assert_eq!(subtitle_line(&season).as_deref(), Some("Season 2, 6 episodes"));
+    assert_eq!(subtitle_line(&several).as_deref(), Some("3 seasons, 12 episodes"));
+}
+
+#[wasm_bindgen_test]
+fn a_game_card_names_its_source_like_the_browse_chips() {
+    let game = |source: &str| with_meta(ItemType::Game, "gamesync:g", "PC classic", serde_json::json!({"source": source}));
+    home_player_web::i18n::set_language("en");
+    assert_eq!(subtitle_line(&game("local")).as_deref(), Some("PC classics"));
+    assert_eq!(subtitle_line(&game("retroarch")).as_deref(), Some("Retro"));
+    assert_eq!(subtitle_line(&game("steam")).as_deref(), Some("Steam"));
+    // A source with no label keeps what the backend wrote.
+    assert_eq!(subtitle_line(&game("gog")).as_deref(), Some("PC classic"));
+    home_player_web::i18n::set_language("sv");
+    assert_eq!(subtitle_line(&game("local")).as_deref(), Some("PC-klassiker"));
 }

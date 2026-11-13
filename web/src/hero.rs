@@ -188,7 +188,7 @@ pub enum Fact {
 
 /// A rating on the app's one scale, 0 to 100, as people read it on a card.
 pub fn rating_label(rating: f64) -> String {
-    format!("{:.1}", rating / 10.0)
+    crate::i18n::format_number(rating / 10.0, 1)
 }
 
 fn time_left(item: &Item) -> Option<String> {

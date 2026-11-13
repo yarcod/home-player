@@ -125,3 +125,16 @@ async fn episodes_and_genres_follow_a_live_language_change() {
     assert_eq!(text_of("[data-testid=episode-played]"), "Watched");
     container.remove();
 }
+
+#[wasm_bindgen_test]
+fn a_season_title_home_player_made_up_follows_the_language() {
+    use home_player_web::components::series::season_label;
+    home_player_web::i18n::set_language("sv");
+    assert_eq!(season_label("Season 2", 2, true), "Säsong 2");
+    assert_eq!(season_label("Specials", 0, true), "Extramaterial");
+    home_player_web::i18n::set_language("en");
+    assert_eq!(season_label("Säsong 2", 2, true), "Season 2");
+    assert_eq!(season_label("Specials", 0, true), "Specials");
+    // A name that came from the library stays as it is, and so does a missing flag.
+    assert_eq!(season_label("Book One: Water", 1, false), "Book One: Water");
+}

@@ -16,6 +16,31 @@ pub fn card_image_src(item: &Item, style: &CardStyle, base: &str) -> Option<Stri
     Some(resolve_image_url(base, raw))
 }
 
+/// What a card says under its name. The backend sends English text and, where
+/// it can, the numbers behind it; a card words them itself, in the current
+/// language, and falls back to the English when the numbers are absent. Call
+/// it inside a closure.
+pub fn subtitle_line(item: &Item) -> Option<String> {
+    let count = |key: &str| item.metadata.get(key).and_then(|v| v.as_i64());
+    if item.is_requests_overflow() {
+        if let Some(n) = count("count") {
+            return Some(t::home_requests_waiting(n));
+        }
+    } else if item.item_type == ItemType::Upcoming {
+        if let (Some(episodes), Some(seasons)) = (count("episode_count"), count("season_count")) {
+            return Some(match count("season_number") {
+                Some(season) if seasons == 1 => t::home_season_episodes(season, episodes),
+                _ => t::home_seasons_episodes(seasons, episodes),
+            });
+        }
+    } else if item.item_type == ItemType::Game {
+        if let Some(label) = item.source().and_then(super::browse::card_source_label) {
+            return Some(label);
+        }
+    }
+    item.subtitle.clone()
+}
+
 /// Label and completion fraction for a game's in-flight install.
 ///
 /// Returns None when nothing is running, so a card can treat presence as
@@ -30,11 +55,11 @@ pub fn install_progress(item: &Item) -> Option<(String, Option<f64>)> {
     let label = match job.state.as_str() {
         "queued" => t::home_install_queued(),
         "downloading" => match pct {
-            Some(p) => t::home_install_installing_pct(p.floor() as i64),
+            Some(p) => t::home_install_installing_pct(i18n::format_percent(p.floor())),
             None => t::home_install_installing(),
         },
         "verifying" => match pct {
-            Some(p) => t::home_install_verifying_pct(p.floor() as i64),
+            Some(p) => t::home_install_verifying_pct(i18n::format_percent(p.floor())),
             None => t::home_install_verifying(),
         },
         "failed" => t::home_install_failed(),
@@ -311,6 +336,7 @@ pub fn LandscapeCard(
         let item = item.clone();
         move || badge_text(&item)
     };
+    let sub_item = item.clone();
     view! {
         <div class="card landscape" class:focused=move || focused.get()
              data-testid="card-landscape"
@@ -324,7 +350,7 @@ pub fn LandscapeCard(
             {move || badge().map(|b| view! { <span class="badge">{b}</span> })}
             <div class="card-caption">
                 <span class="card-title">{item.title.clone()}</span>
-                {item.subtitle.clone().map(|s| view! { <span class="card-subtitle">{s}</span> })}
+                {item.subtitle.is_some().then(|| view! { <span class="card-subtitle">{move || subtitle_line(&sub_item)}</span> })}
             </div>
         </div>
     }
@@ -347,6 +373,7 @@ pub fn LandscapeInsetCard(
         .flatten();
     let title = item.title.clone();
     let subtitle = item.subtitle.clone();
+    let sub_item = item.clone();
     view! {
         <div class="card landscape-inset" class:focused=move || focused.get()
              data-testid="card-landscape-inset"
@@ -362,7 +389,7 @@ pub fn LandscapeInsetCard(
                 None => view! {
                     <div class="card-caption">
                         <span class="card-title">{title.clone()}</span>
-                        {subtitle.clone().map(|s| view! { <span class="card-subtitle">{s}</span> })}
+                        {subtitle.is_some().then(|| { let it = sub_item.clone(); view! { <span class="card-subtitle">{move || subtitle_line(&it)}</span> } })}
                     </div>
                 }.into_view(),
             }}
@@ -498,7 +525,7 @@ pub fn Card(
         return view! { <BrowseEntryCard item style focused on_click on_hover /> }.into_view();
     }
     if item.is_requests_overflow() {
-        let subtitle = item.subtitle.clone().unwrap_or_default();
+        let overflow = item.clone();
         return view! {
             <div class="card poster requests-card" class:focused=move || focused.get()
                  data-testid="requests-overflow"
@@ -509,7 +536,7 @@ pub fn Card(
                  on:click=move |_| on_click.call(())>
                 <div class="card-caption">
                     <span class="card-title">{move || t::home_requests()}</span>
-                    <span class="card-subtitle">{subtitle}</span>
+                    <span class="card-subtitle">{move || subtitle_line(&overflow).unwrap_or_default()}</span>
                 </div>
             </div>
         }.into_view();

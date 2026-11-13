@@ -49,6 +49,16 @@ pub fn source_label(value: &str) -> String {
     }
 }
 
+/// What a game card says under its name: the source, in words, for the sources
+/// the browse chips know (the backend's own names for them as well).
+pub fn card_source_label(source: &str) -> Option<String> {
+    match source {
+        "steam" | "epic" | "local" | "retro" => Some(source_label(source)),
+        "retroarch" | "port" => Some(source_label("retro")),
+        _ => None,
+    }
+}
+
 /// The games list's menu filters. The store is chosen on the row of chips, like
 /// every other list; the menu holds what goes beyond that (and later, sorting).
 pub fn game_filters() -> Vec<FilterGroup> {

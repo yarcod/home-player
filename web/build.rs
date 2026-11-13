@@ -93,6 +93,7 @@ fn main() {
     let mut languages = String::new();
     let mut files = String::new();
     let mut keys = String::new();
+    let mut vars_out = String::new();
     let mut english = Vec::new();
     for tag in &tags {
         let dir = root.join(tag);
@@ -108,6 +109,15 @@ fn main() {
         writeln!(files, "    ({tag:?}, &[{}]),", includes.join(", ")).unwrap();
         let ks: Vec<String> = messages.iter().map(|(k, _)| format!("{k:?}")).collect();
         writeln!(keys, "    ({tag:?}, &[{}]),", ks.join(", ")).unwrap();
+        let entries: Vec<String> = messages
+            .iter()
+            .map(|(k, vs)| {
+                let mut vs = vs.clone();
+                vs.sort();
+                format!("({k:?}, &{vs:?})")
+            })
+            .collect();
+        writeln!(vars_out, "    ({tag:?}, &[{}]),", entries.join(", ")).unwrap();
         if tag == "en" {
             english = messages;
         }
@@ -118,6 +128,7 @@ fn main() {
     writeln!(out, "pub const LANGUAGES: &[(&str, &str)] = &[\n{languages}];").unwrap();
     writeln!(out, "pub const FILES: &[(&str, &[&str])] = &[\n{files}];").unwrap();
     writeln!(out, "pub const KEYS: &[(&str, &[&str])] = &[\n{keys}];").unwrap();
+    writeln!(out, "pub const VARIABLES: &[(&str, &[(&str, &[&str])])] = &[\n{vars_out}];").unwrap();
     writeln!(out, "pub mod t {{\n    use fluent_bundle::{{FluentArgs, FluentValue}};").unwrap();
     for (key, vars) in &english {
         if key.starts_with('-') {

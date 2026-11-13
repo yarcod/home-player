@@ -6,8 +6,9 @@ details-play-from-start = Börja om
 details-go-to-series = Gå till serien
 details-all-episodes = Alla avsnitt
 details-close = Stäng
-details-season-short = Säsong { $number }
-details-episode-short = Avsnitt { $number }
+details-season-n = Säsong { $number }
+details-specials = Extramaterial
+details-play-game = Spela
 details-episode-n = Avsnitt { $number }
 details-episode-up-next = Nästa
 details-episode-watched = Sedd
@@ -36,7 +37,7 @@ details-state-update-available = Uppdatering finns
 
 # What an install is doing
 details-install-queued = Väntar på installation
-details-install-progress = Installerar – { $percent }%
+details-install-progress = Installerar – { $percent }
 details-install-installing = Installerar
 details-install-failed = Installationen misslyckades
 details-install-failed-reason = Installationen misslyckades: { $reason }

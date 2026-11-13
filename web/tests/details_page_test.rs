@@ -113,7 +113,7 @@ async fn episode_page_shows_still_and_go_to_series() {
     let slot = container.query_selector(".details-poster img").unwrap().expect("the slot's picture");
     assert_eq!(slot.get_attribute("src").as_deref(), Some("http://b/proxy/jellyfin/still.jpg"));
     let text = container.text_content().unwrap_or_default();
-    assert!(text.contains("S2 · E3 · Who Is Alive?"), "{text}");
+    assert!(text.contains("Season 2 · Episode 3 · Who Is Alive?"), "{text}");
 
     let series = container.query_selector("[data-nav=series]").unwrap().expect("Go to series");
     assert_eq!(series.text_content().as_deref(), Some("Go to series"));
@@ -263,6 +263,17 @@ async fn game_page_with_the_same_share_says_nothing_about_restarting() {
 }
 
 #[wasm_bindgen_test]
+async fn a_game_page_says_spela_not_spela_upp() {
+    home_player_web::i18n::set_language("sv");
+    let container = mount_game(game("installed"), None, None, Rc::default());
+    TimeoutFuture::new(50).await;
+    let play = container.query_selector("[data-nav=play]").unwrap().expect("Play");
+    assert_eq!(play.text_content().as_deref(), Some("Spela"));
+    container.remove();
+    home_player_web::i18n::set_language("en");
+}
+
+#[wasm_bindgen_test]
 async fn game_page_offers_play_and_the_gpu_choice() {
     let container = mount_game(game("installed"), None, None, Rc::default());
     TimeoutFuture::new(50).await;
@@ -360,7 +371,7 @@ async fn the_page_follows_a_live_language_change() {
     assert_eq!(text_of("[data-nav=series]"), "Gå till serien");
     home_player_web::i18n::set_language("en");
     assert!(text_of(".hero-facts").contains("Animation"), "{}", text_of(".hero-facts"));
-    assert_eq!(text_of(".details-episode"), "S2 · E3 · Who Is Alive?");
+    assert_eq!(text_of(".details-episode"), "Season 2 · Episode 3 · Who Is Alive?");
     assert_eq!(text_of("[data-nav=play]"), "Play");
     assert_eq!(text_of("[data-nav=series]"), "Go to series");
     container.remove();

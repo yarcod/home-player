@@ -148,6 +148,18 @@ pub fn stale_keys(tag: &str) -> Vec<String> {
     keys_of(tag).iter().filter(|k| !en.contains(k)).map(|k| k.to_string()).collect()
 }
 
+/// Keys of `tag` whose `$variables` differ from English's: a translation that
+/// drops or invents one would show a wrong sentence or fail to format.
+pub fn variable_mismatches(tag: &str) -> Vec<String> {
+    let vars_of = |t: &str| VARIABLES.iter().find(|(l, _)| *l == t).map(|(_, m)| *m).unwrap_or(&[]);
+    let en = vars_of(FALLBACK);
+    vars_of(tag)
+        .iter()
+        .filter(|(key, vars)| en.iter().find(|(k, _)| k == key).is_some_and(|(_, ev)| ev != vars))
+        .map(|(key, _)| key.to_string())
+        .collect()
+}
+
 /// A row's title in the current language: the backend's key when we have it,
 /// else the English title it sent.
 pub fn row_title(row: &crate::model::Row) -> String {
@@ -182,6 +194,33 @@ pub fn format_date(d: &js_sys::Date) -> String {
         .ok()
         .and_then(|v| v.as_string())
         .unwrap_or_default()
+}
+
+fn number_format(value: f64, options: &[(&str, &str)]) -> String {
+    let opts = js_sys::Object::new();
+    for (key, v) in options {
+        let _ = js_sys::Reflect::set(&opts, &(*key).into(), &(*v).into());
+    }
+    let locales = js_sys::Array::of1(&language().into());
+    js_sys::Intl::NumberFormat::new(&locales, &opts)
+        .format()
+        .call1(&wasm_bindgen::JsValue::UNDEFINED, &value.into())
+        .ok()
+        .and_then(|v| v.as_string())
+        .unwrap_or_else(|| value.to_string())
+}
+
+/// A number with exactly `decimals` decimals, as the language writes it
+/// (8.3 is "8,3" in Swedish). Read the language, so call it inside a closure.
+pub fn format_number(value: f64, decimals: u8) -> String {
+    let d = decimals.to_string();
+    number_format(value, &[("minimumFractionDigits", &d), ("maximumFractionDigits", &d)])
+}
+
+/// A whole percentage (42.0 for 42 %) as the language writes it: "42%" in
+/// English, "42 %" in Swedish.
+pub fn format_percent(percent: f64) -> String {
+    number_format(percent / 100.0, &[("style", "percent"), ("maximumFractionDigits", "0")])
 }
 
 /// The text either side of the first `code` in `text`, so a sentence with a

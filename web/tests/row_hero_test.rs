@@ -819,3 +819,16 @@ fn hero_facts_follow_a_live_language_change() {
     assert_eq!(text_of(&container, "[data-testid='hero-play']"), "Play");
     remove_container(&container);
 }
+
+#[wasm_bindgen_test]
+fn hero_resume_says_fortsatt_and_a_game_says_spela() {
+    home_player_web::i18n::set_language("sv");
+    let container = mount_hero(hero_item_with_progress(0.4));
+    assert_eq!(text_of(&container, "[data-testid='hero-play']"), "Fortsätt");
+    remove_container(&container);
+    let game = Item { item_type: ItemType::Game, ..hero_item() };
+    let container = mount_hero(game);
+    assert_eq!(text_of(&container, "[data-testid='hero-play']"), "Spela");
+    remove_container(&container);
+    home_player_web::i18n::set_language("en");
+}

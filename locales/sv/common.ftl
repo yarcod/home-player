@@ -46,7 +46,7 @@ error-no-such-store = Spelbutiken finns inte.
 error-no-launch-session = Inget håller på att startas.
 error-gamesync-not-configured = Installation av spel är inte inställd.
 error-not-installable = Det går inte att installera härifrån.
-error-gaming-vm-off = Spel-datorn är avstängd. Starta ett spel eller öppna Steam för att väcka den och försök igen.
+error-gaming-vm-off = Speldatorn är avstängd. Starta ett spel eller öppna Steam för att väcka den och försök igen.
 error-server-status = Servern svarade { $status }.
 
 # Running times and time left, short: "52 min", "2 h", "1 h 20 min"

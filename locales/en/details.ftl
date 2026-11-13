@@ -6,8 +6,9 @@ details-play-from-start = Play from the beginning
 details-go-to-series = Go to series
 details-all-episodes = All episodes
 details-close = Close
-details-season-short = S{ $number }
-details-episode-short = E{ $number }
+details-season-n = Season { $number }
+details-specials = Specials
+details-play-game = Play
 details-episode-n = Episode { $number }
 details-episode-up-next = Up next
 details-episode-watched = Watched
@@ -36,7 +37,7 @@ details-state-update-available = Update available
 
 # What an install is doing
 details-install-queued = Queued for install
-details-install-progress = Installing — { $percent }%
+details-install-progress = Installing — { $percent }
 details-install-installing = Installing
 details-install-failed = Install failed
 details-install-failed-reason = Install failed: { $reason }

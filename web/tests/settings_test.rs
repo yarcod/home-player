@@ -79,6 +79,9 @@ async fn settings_lists_every_language_by_its_own_name() {
     assert!(names.contains(&"English".to_string()) && names.contains(&"Svenska".to_string()));
     for i in 0..items.length() {
         let el = items.item(i).unwrap().unchecked_into::<web_sys::Element>();
+        // Each choice is marked with its own language, for the reader and the font.
+        let own = if el.text_content().unwrap().trim() == "Svenska" { "sv" } else { "en" };
+        assert_eq!(el.get_attribute("lang").as_deref(), Some(own));
         let checked = el.get_attribute("aria-checked").unwrap();
         assert_eq!(checked == "true", el.text_content().unwrap().trim() == "Svenska");
     }

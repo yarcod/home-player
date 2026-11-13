@@ -29,18 +29,31 @@ home-boot-hint = Starta den med { $command }, så återhämtar sig sidan av sig 
 
 # The hero
 home-play = Spela upp
-home-resume = Återuppta
+home-play-game = Spela
+home-resume = Fortsätt
 home-more-info = Mer info
 home-slide-of = Bild { $number } av { $count }
 home-time-left = { $time } kvar
 
 # Cards
 home-requests = Förfrågningar
+home-requests-waiting = { $count } väntar på godkännande
+home-season-episodes = Säsong { $season }, { $episodes ->
+    [one] 1 avsnitt
+   *[other] { $episodes } avsnitt
+}
+home-seasons-episodes = { $seasons ->
+    [one] 1 säsong
+   *[other] { $seasons } säsonger
+}, { $episodes ->
+    [one] 1 avsnitt
+   *[other] { $episodes } avsnitt
+}
 home-install-queued = I kö
 home-install-installing = Installerar
-home-install-installing-pct = Installerar { $percent }%
+home-install-installing-pct = Installerar { $percent }
 home-install-verifying = Verifierar
-home-install-verifying-pct = Verifierar { $percent }%
+home-install-verifying-pct = Verifierar { $percent }
 home-install-failed = Installationen misslyckades
 home-install-cancelled = Installationen avbröts
 home-install-interrupted = Installationen avbröts oväntat
@@ -61,7 +74,7 @@ home-ha-unconfigured = Home Assistant är inte kopplat ännu. Lägg till { $key 
 home-ha-empty = Inget att visa. Ge de enheter du vill ha här etiketten { $label } i Home Assistant.
 home-ha-run = Kör
 home-ha-on = På
-home-ha-on-brightness = På · { $percent }%
+home-ha-on-brightness = På · { $percent }
 home-ha-off = Av
 home-ha-unlocked = Upplåst
 home-ha-locked = Låst

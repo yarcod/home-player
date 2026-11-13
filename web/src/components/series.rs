@@ -110,7 +110,9 @@ fn SeasonList(
 ) -> impl IntoView {
     view! {
         <div class="series-seasons" data-testid="series-seasons">
-            {seasons.into_iter().enumerate().map(|(index, season)| view! {
+            {seasons.into_iter().enumerate().map(|(index, season)| {
+                let (title, number, generated) = (season.title.clone(), season.number, season.title_generated);
+                view! {
                 <button class="series-season" data-nav=format!("season-{}", season.number)
                         class:current=move || selected.get() == index
                         aria-current=move || (selected.get() == index).then_some("true")
@@ -119,10 +121,20 @@ fn SeasonList(
                         // to do with one.
                         on:focus=move |_| selected.set(index)
                         on:click=move |_| selected.set(index)>
-                    {season.title}
+                    {move || season_label(&title, number, generated)}
                 </button>
-            }).collect_view()}
+            }}).collect_view()}
         </div>
+    }
+}
+
+/// A season's tab. A title Home Player made up ("Season 2", "Specials") is
+/// said in the current language; a name that came from the library is kept.
+pub fn season_label(title: &str, number: i32, generated: bool) -> String {
+    match (generated, number) {
+        (true, 0) => t::details_specials(),
+        (true, n) => t::details_season_n(n),
+        (false, _) => title.to_string(),
     }
 }
 

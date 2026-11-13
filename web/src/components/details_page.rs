@@ -137,10 +137,10 @@ fn episode_line(item: &Item) -> Option<String> {
     let m = &item.metadata;
     let mut parts = Vec::new();
     if let Some(s) = m.get("season_number").and_then(|v| v.as_i64()) {
-        parts.push(t::details_season_short(s));
+        parts.push(t::details_season_n(s));
     }
     if let Some(e) = m.get("episode_number").and_then(|v| v.as_i64()) {
-        parts.push(t::details_episode_short(e));
+        parts.push(t::details_episode_n(e));
     }
     if let Some(t) = m.get("episode_title").and_then(|v| v.as_str()) {
         parts.push(t.to_string());
@@ -524,7 +524,7 @@ pub fn DetailsPage(
                 playable.get().then(|| {
                     view! {
                         <button class="hero-btn primary" data-nav="play" data-primary="true" on:mouseenter=point_at
-                            on:click=play(PlayFrom::Start)>{move || t::details_play()}</button>
+                            on:click=play(PlayFrom::Start)>{move || t::details_play_game()}</button>
                     }
                 })
             })

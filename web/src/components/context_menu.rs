@@ -18,6 +18,7 @@ pub fn primary_label(item: &Item) -> String {
     match item.item_type {
         ItemType::Series | ItemType::App => t::browse_context_open(),
         ItemType::Upcoming => t::browse_context_details(),
+        ItemType::Game => t::browse_context_play_game(),
         _ => t::browse_context_play(),
     }
 }

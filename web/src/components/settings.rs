@@ -74,7 +74,7 @@ pub fn SettingsScreen(
                                         let choose = choose.clone();
                                         view! {
                                             <button class="settings-choice" role="menuitemradio"
-                                                    data-nav=format!("language-{tag}")
+                                                    data-nav=format!("language-{tag}") lang=tag
                                                     aria-checked=move || (i18n::language() == tag).to_string()
                                                     class:active=move || i18n::language() == tag
                                                     on:click=move |_| choose(tag)>

@@ -20,7 +20,7 @@ pub fn state_label(e: &HaEntity) -> String {
     match (e.domain.as_str(), e.on) {
         ("scene" | "script" | "button" | "input_button", _) => t::home_ha_run(),
         ("light", Some(true)) => match e.brightness {
-            Some(b) => t::home_ha_on_brightness(b),
+            Some(b) => t::home_ha_on_brightness(crate::i18n::format_percent(b as f64)),
             None => t::home_ha_on(),
         },
         ("lock", Some(on)) => if on { t::home_ha_unlocked() } else { t::home_ha_locked() },

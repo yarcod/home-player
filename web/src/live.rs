@@ -78,6 +78,11 @@ where
     spawn_local(async move {
         loop {
             if let Ok(mut ws) = WebSocket::open(&ws_url(&base)) {
+                // A change made while this was not connected was missed: ask
+                // for the setting again, so each (re)connect corrects it.
+                if let Ok(tag) = crate::api::fetch_settings(&base).await {
+                    on_language(tag);
+                }
                 while let Some(Ok(msg)) = ws.next().await {
                     if let Message::Text(text) = msg {
                         if let Some(tag) = parse_settings_updated(&text) {

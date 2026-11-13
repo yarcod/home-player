@@ -63,6 +63,7 @@ fn context_menu_speaks_swedish() {
     home_player_web::i18n::set_language("sv");
     assert_eq!(primary_label(&item(ItemType::Movie)), "Spela upp");
     assert_eq!(primary_label(&item(ItemType::Series)), "Öppna");
+    assert_eq!(primary_label(&item(ItemType::Game)), "Spela");
     assert_eq!(watched_label(true), "Markera som sedd");
     let all = menu_labels(true, true, true);
     assert_eq!(all.last().map(String::as_str), Some("Stäng"));

@@ -164,6 +164,8 @@ fn ratings_show_out_of_ten_whatever_the_source() {
     home_player_web::i18n::set_language("en");
     assert_eq!(rating_label(84.0), "8.4");
     assert_eq!(rating_label(100.0), "10.0");
+    home_player_web::i18n::set_language("sv");
+    assert_eq!(rating_label(83.0), "8,3");
 }
 
 #[wasm_bindgen_test]

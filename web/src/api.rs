@@ -415,6 +415,10 @@ pub struct Catalogue {
 pub struct Season {
     pub number: i32,
     pub title: String,
+    /// Home Player made the title up (Season N, Specials), so it may be said
+    /// in the user's language.
+    #[serde(default)]
+    pub title_generated: bool,
     pub episodes: Vec<crate::model::Item>,
 }
 

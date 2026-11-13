@@ -54,6 +54,7 @@ pub fn HeroBanner(
     let logo = item.logo_url.as_ref().map(|u| resolve_image_url(&base, u));
     let progress = item.progress;
     let resuming = matches!(progress, Some(p) if p > 0.0);
+    let is_game = item.item_type == ItemType::Game;
     // A details-only hero (e.g. a game in a browser) has nothing to "play" —
     // mirror the overlay's gate (see overlay.rs) and hide the button entirely.
     let show_play = item.action.action_type != ActionType::Details;
@@ -135,7 +136,7 @@ pub fn HeroBanner(
                             on_play.call(())
                         }>
                         <svg viewBox="0 0 24 24" fill="currentColor" inner_html=ICON_PLAY></svg>
-                        {move || if resuming { t::home_resume() } else { t::home_play() }}
+                        {move || if resuming { t::home_resume() } else if is_game { t::home_play_game() } else { t::home_play() }}
                     </button>
                 })}
                 {(slide_count > 1).then(|| view! {
