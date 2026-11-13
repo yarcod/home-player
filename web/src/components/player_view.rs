@@ -7,6 +7,7 @@ use crate::player::{
     is_negotiation_url, negotiation_request_url, AttachHandle,
 };
 use crate::dom_nav;
+use crate::i18n::t;
 use crate::nav::Direction;
 use crate::player_keys::{player_key, seek_target, PlayerKey, CONTROLS_SCOPE, MENU_SCOPE};
 use crate::reporter::{resume_seconds, send_report, spawn_progress_loop, ReportContext};
@@ -23,6 +24,8 @@ enum PlayerStatus {
     Loading,
     Ready,
     Error(String),
+    /// The <video> element itself failed; the text is translated on display.
+    StreamFailed,
 }
 
 /// Where playback begins: an explicit override (the position carried across
@@ -293,8 +296,10 @@ pub fn PlayerView(
 
     if let Some(report) = on_error {
         create_effect(move |_| {
-            if let PlayerStatus::Error(detail) = status.get() {
-                report.call(detail);
+            match status.get() {
+                PlayerStatus::Error(detail) => report.call(detail),
+                PlayerStatus::StreamFailed => report.call(t::player_stream_failed()),
+                _ => {}
             }
         });
     }
@@ -312,7 +317,7 @@ pub fn PlayerView(
         let alive = alive.clone();
         move |_| {
             if alive.get() {
-                status.set(PlayerStatus::Error("Video stream failed to load".into()));
+                status.set(PlayerStatus::StreamFailed);
             }
         }
     };
@@ -658,8 +663,14 @@ pub fn PlayerView(
             {move || match status.get() {
                 PlayerStatus::Error(detail) => Some(view! {
                     <div class="player-error" data-testid="player-error">
-                        <p class="player-error-title">"Playback failed"</p>
+                        <p class="player-error-title">{move || t::player_failed()}</p>
                         <p class="player-error-detail">{detail}</p>
+                    </div>
+                }),
+                PlayerStatus::StreamFailed => Some(view! {
+                    <div class="player-error" data-testid="player-error">
+                        <p class="player-error-title">{move || t::player_failed()}</p>
+                        <p class="player-error-detail">{move || t::player_stream_failed()}</p>
                     </div>
                 }),
                 _ => None,
@@ -667,14 +678,14 @@ pub fn PlayerView(
             <div class="player-controls-top">
                 {move || audio_switchable(&audio_tracks.get()).then(|| view! {
                     <button class="player-audio" data-testid="player-audio" data-nav="audio"
-                        on:click=move |_| audio_menu_open.set(true)>"Audio"</button>
+                        on:click=move |_| audio_menu_open.set(true)>{move || t::player_audio()}</button>
                 })}
                 {move || (!subtitles.get().is_empty()).then(|| view! {
                     <button class="player-subtitles" data-testid="player-subtitles" data-nav="subtitles" data-primary=""
-                        on:click=move |_| menu_open.set(true)>"Subtitles"</button>
+                        on:click=move |_| menu_open.set(true)>{move || t::player_subtitles()}</button>
                 })}
                 <button class="player-close" data-testid="player-close" data-nav="close"
-                    on:click=move |_| on_close.call(())>"Close"</button>
+                    on:click=move |_| on_close.call(())>{move || t::player_close()}</button>
             </div>
             {move || menu_open.get().then(|| view! {
                 <SubtitleMenu

@@ -43,7 +43,10 @@ fn label_falls_back_to_language_then_index() {
     t.title = None;
     assert_eq!(subtitle_label(&t), "eng");
     t.language = None;
+    home_player_web::i18n::set_language("en");
     assert_eq!(subtitle_label(&t), "Track 2");
+    home_player_web::i18n::set_language("sv");
+    assert_eq!(subtitle_label(&t), "Spår 2");
 }
 
 // ─── SubtitleMenu DOM ───────────────────────────────────────────────────────
@@ -104,6 +107,7 @@ fn renders_off_and_one_option_per_track() {
 
 #[wasm_bindgen_test]
 fn bitmap_track_shows_burnin_warning_text_track_does_not() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     mount_menu(
         &container,
@@ -116,14 +120,14 @@ fn bitmap_track_shows_burnin_warning_text_track_does_not() {
         .unwrap()
         .expect("bitmap option");
     assert!(
-        bitmap.text_content().unwrap_or_default().contains("burns in on the server"),
+        bitmap.text_content().unwrap_or_default().contains("Burns in on the server"),
         "bitmap option must warn about server-side burn-in"
     );
     let text = container
         .query_selector("[data-testid='subtitle-option-2']")
         .unwrap()
         .expect("text option");
-    assert!(!text.text_content().unwrap_or_default().contains("burns in"));
+    assert!(!text.text_content().unwrap_or_default().contains("Burns in"));
     remove_container(&container);
 }
 
@@ -183,5 +187,25 @@ fn close_button_fires_on_close() {
     });
     click(&container, "[data-testid='subtitle-menu-close']");
     assert!(closed.get());
+    remove_container(&container);
+}
+
+#[wasm_bindgen_test]
+fn menu_is_swedish_and_follows_a_language_switch() {
+    home_player_web::i18n::init("http://127.0.0.1:1");
+    home_player_web::i18n::set_language("sv");
+    let container = mount_container();
+    mount_menu(&container, vec![bitmap_track(0)], None, Callback::new(|_| {}));
+    let text = |sel: &str| container.query_selector(sel).unwrap().unwrap().text_content().unwrap_or_default();
+    assert_eq!(text(".overlay-title"), "Undertexter");
+    assert_eq!(text("[data-testid='subtitle-off']"), "Av");
+    assert!(text("[data-testid='subtitle-option-0']").contains("Bränns in på servern"));
+    assert_eq!(text("[data-testid='subtitle-menu-close']"), "Stäng");
+    home_player_web::i18n::set_language("en");
+    assert_eq!(text(".overlay-title"), "Subtitles");
+    assert_eq!(text("[data-testid='subtitle-off']"), "Off");
+    assert!(text("[data-testid='subtitle-option-0']").contains("Burns in on the server"));
+    assert_eq!(text("[data-testid='subtitle-menu-close']"), "Close");
+    home_player_web::i18n::set_language("sv");
     remove_container(&container);
 }

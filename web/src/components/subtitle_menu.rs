@@ -1,4 +1,5 @@
 use crate::api::SubtitleTrack;
+use crate::i18n::t;
 use leptos::*;
 
 /// Human-readable option label for a subtitle track.
@@ -7,7 +8,7 @@ pub fn subtitle_label(track: &SubtitleTrack) -> String {
         .title
         .clone()
         .or_else(|| track.language.clone())
-        .unwrap_or_else(|| format!("Track {}", track.index))
+        .unwrap_or_else(|| t::player_track_n(track.index))
 }
 
 /// Subtitle track picker shown over the player. `active` is the selected
@@ -24,7 +25,7 @@ pub fn SubtitleMenu(
         <div class="overlay-scrim subtitle-menu" data-testid="subtitle-menu">
             <div class="overlay-panel subtitle-panel">
                 <div class="overlay-body">
-                    <h1 class="overlay-title">"Subtitles"</h1>
+                    <h1 class="overlay-title">{move || t::player_subtitles()}</h1>
                     <ul class="subtitle-options">
                         <li>
                             <button
@@ -34,12 +35,12 @@ pub fn SubtitleMenu(
                                 data-nav="sub-off"
                                 data-primary=active.is_none().then_some("")
                                 on:click=move |_| on_select.call(None)>
-                                "Off"
+                                {move || t::player_subtitles_off()}
                             </button>
                         </li>
                         {subtitles.into_iter().map(|track| {
                             let idx = track.index;
-                            let label = subtitle_label(&track);
+                            let label_track = track.clone();
                             let is_active = active == Some(idx);
                             view! {
                                 <li>
@@ -50,10 +51,10 @@ pub fn SubtitleMenu(
                                         data-nav=format!("sub-{idx}")
                                         data-primary=is_active.then_some("")
                                         on:click=move |_| on_select.call(Some(idx))>
-                                        {label}
+                                        {move || subtitle_label(&label_track)}
                                         {(!track.is_text).then(|| view! {
                                             <span class="subtitle-warning">
-                                                "burns in on the server — heavy"
+                                                {move || t::player_burn_in_warning()}
                                             </span>
                                         })}
                                     </button>
@@ -63,7 +64,7 @@ pub fn SubtitleMenu(
                     </ul>
                     <div class="overlay-actions">
                         <button class="hero-btn" data-testid="subtitle-menu-close" data-nav="sub-close"
-                            on:click=move |_| on_close.call(())>"Close"</button>
+                            on:click=move |_| on_close.call(())>{move || t::player_close()}</button>
                     </div>
                 </div>
             </div>

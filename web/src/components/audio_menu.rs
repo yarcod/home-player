@@ -1,4 +1,5 @@
 use crate::api::AudioTrack;
+use crate::i18n::t;
 use leptos::*;
 
 /// Human-readable option label for an audio track.
@@ -7,7 +8,7 @@ pub fn audio_label(track: &AudioTrack) -> String {
         .title
         .clone()
         .or_else(|| track.language.clone())
-        .unwrap_or_else(|| format!("Track {}", track.index))
+        .unwrap_or_else(|| t::player_track_n(track.index))
 }
 
 /// True when there is an alternative audio track to switch to — a single
@@ -30,11 +31,11 @@ pub fn AudioMenu(
         <div class="overlay-scrim audio-menu" data-testid="audio-menu">
             <div class="overlay-panel audio-panel">
                 <div class="overlay-body">
-                    <h1 class="overlay-title">"Audio"</h1>
+                    <h1 class="overlay-title">{move || t::player_audio()}</h1>
                     <ul class="audio-options">
                         {tracks.into_iter().map(|track| {
                             let idx = track.index;
-                            let label = audio_label(&track);
+                            let label_track = track.clone();
                             let is_active = active == Some(idx);
                             view! {
                                 <li>
@@ -45,7 +46,7 @@ pub fn AudioMenu(
                                         data-nav=format!("audio-{idx}")
                                         data-primary=is_active.then_some("")
                                         on:click=move |_| on_select.call(idx)>
-                                        {label}
+                                        {move || audio_label(&label_track)}
                                     </button>
                                 </li>
                             }
@@ -53,7 +54,7 @@ pub fn AudioMenu(
                     </ul>
                     <div class="overlay-actions">
                         <button class="hero-btn" data-testid="audio-menu-close" data-nav="audio-close"
-                            on:click=move |_| on_close.call(())>"Close"</button>
+                            on:click=move |_| on_close.call(())>{move || t::player_close()}</button>
                     </div>
                 </div>
             </div>

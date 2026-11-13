@@ -34,7 +34,10 @@ fn label_falls_back_to_language_then_index() {
     t.title = None;
     assert_eq!(audio_label(&t), "eng");
     t.language = None;
+    home_player_web::i18n::set_language("en");
     assert_eq!(audio_label(&t), "Track 1");
+    home_player_web::i18n::set_language("sv");
+    assert_eq!(audio_label(&t), "Spår 1");
 }
 
 #[wasm_bindgen_test]
@@ -161,5 +164,26 @@ fn close_button_fires_on_close() {
     });
     click(&container, "[data-testid='audio-menu-close']");
     assert!(closed.get());
+    remove_container(&container);
+}
+
+#[wasm_bindgen_test]
+fn menu_is_swedish_and_follows_a_language_switch() {
+    home_player_web::i18n::init("http://127.0.0.1:1");
+    home_player_web::i18n::set_language("sv");
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <AudioMenu tracks=vec![track(1, "English")] active=Some(1)
+                on_select=Callback::new(|_| {}) on_close=Callback::new(|_| {}) />
+        }
+    });
+    let text = |sel: &str| container.query_selector(sel).unwrap().unwrap().text_content().unwrap_or_default();
+    assert_eq!(text(".overlay-title"), "Ljud");
+    assert_eq!(text("[data-testid='audio-menu-close']"), "Stäng");
+    home_player_web::i18n::set_language("en");
+    assert_eq!(text(".overlay-title"), "Audio");
+    assert_eq!(text("[data-testid='audio-menu-close']"), "Close");
+    home_player_web::i18n::set_language("sv");
     remove_container(&container);
 }

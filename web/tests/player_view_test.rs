@@ -79,6 +79,8 @@ fn dom_player_view_renders_video_element() {
 /// PlayerView renders the close button with data-testid="player-close".
 #[wasm_bindgen_test]
 fn dom_player_view_renders_close_button() {
+    home_player_web::i18n::init("http://127.0.0.1:1");
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
@@ -94,6 +96,9 @@ fn dom_player_view_renders_close_button() {
         .expect("[data-testid='player-close'] must be present");
 
     assert_eq!(btn.text_content().unwrap_or_default(), "Close");
+    home_player_web::i18n::set_language("sv");
+    assert_eq!(btn.text_content().unwrap_or_default(), "Stäng");
+    home_player_web::i18n::set_language("en");
 
     remove_container(&container);
 }
@@ -190,6 +195,7 @@ fn dom_player_view_hides_audio_button_without_switchable_tracks() {
 /// Negotiation failure must surface a visible error, not just a console log.
 #[wasm_bindgen_test]
 async fn dom_player_view_negotiation_failure_shows_error() {
+    home_player_web::i18n::set_language("en");
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
@@ -218,6 +224,9 @@ async fn dom_player_view_negotiation_failure_shows_error() {
         error.text_content().unwrap_or_default().contains("Playback failed"),
         "error node must carry a human-readable message"
     );
+    home_player_web::i18n::set_language("sv");
+    assert!(error.text_content().unwrap_or_default().contains("Uppspelningen misslyckades"));
+    home_player_web::i18n::set_language("en");
     // The spinner must not keep spinning over the error message.
     assert!(container.query_selector("[data-testid='player-spinner']").unwrap().is_none());
     remove_container(&container);
