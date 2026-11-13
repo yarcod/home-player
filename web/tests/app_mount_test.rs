@@ -70,6 +70,7 @@ fn app_shows_a_loading_state_before_any_rows_arrive() {
 /// genuinely fails here — exactly the condition being reproduced.
 #[wasm_bindgen_test]
 async fn unreachable_backend_is_explained_not_left_black() {
+    home_player_web::i18n::set_language("en");
     use_dead_backend();
     let container = mount_container();
     leptos::mount_to(container.clone(), || view! { <App /> });

@@ -3,7 +3,7 @@
 
 use crate::api::{self, HaEntity, HaStatus};
 use crate::dom_nav;
-use crate::i18n::t;
+use crate::i18n::{self, t};
 use leptos::*;
 use wasm_bindgen_futures::spawn_local;
 
@@ -124,12 +124,10 @@ pub fn HomeAssistantScreen(base: String) -> impl IntoView {
                     <p class="ha-note">{move || t::home_ha_failed()}</p>
                 }.into_view(),
                 Load::Ready(status) if !status.configured => view! {
-                    <p class="ha-note">{move || t::home_ha_unconfigured_before()}" "<code>"home_assistant"</code>" "
-                        {move || t::home_ha_unconfigured_after()}</p>
+                    <p class="ha-note">{move || i18n::with_code(t::home_ha_unconfigured("home_assistant"), "home_assistant")}</p>
                 }.into_view(),
                 Load::Ready(status) if status.entities.is_empty() => view! {
-                    <p class="ha-note">{move || t::home_ha_empty_before()}" "
-                        <code>"home_player"</code>" "{move || t::home_ha_empty_after()}</p>
+                    <p class="ha-note">{move || i18n::with_code(t::home_ha_empty("home_player"), "home_player")}</p>
                 }.into_view(),
                 Load::Ready(status) => {
                     let activate = activate.clone();

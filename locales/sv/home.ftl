@@ -24,9 +24,8 @@ home-empty-default = Inget att visa ännu. Kontrollera att Jellyfin går att nå
 
 # The app's own states
 home-loading = Laddar…
-home-boot-error-title = Kan inte nå backend
-home-boot-hint-start = Starta den med
-home-boot-hint-end = , så återhämtar sig sidan av sig själv.
+home-boot-error-title = Backend svarar inte
+home-boot-hint = Starta den med { $command }, så återhämtar sig sidan av sig själv.
 
 # The hero
 home-play = Spela upp
@@ -44,7 +43,7 @@ home-install-verifying = Verifierar
 home-install-verifying-pct = Verifierar { $percent }%
 home-install-failed = Installationen misslyckades
 home-install-cancelled = Installationen avbröts
-home-install-interrupted = Installationen stoppades
+home-install-interrupted = Installationen avbröts oväntat
 home-badge-available = Nu tillgänglig
 home-badge-downloading = Laddar ner
 home-badge-searching = Söker…
@@ -58,10 +57,8 @@ home-muted = Ljud av
 home-ha-title = Home Assistant
 home-ha-loading = Frågar Home Assistant…
 home-ha-failed = Home Assistant går inte att nå just nu.
-home-ha-unconfigured-before = Home Assistant är inte kopplat ännu. Lägg till
-home-ha-unconfigured-after = i backendens konfiguration, som docs/tv-box-power.md beskriver.
-home-ha-empty-before = Inget att visa. Ge de enheter du vill ha här etiketten
-home-ha-empty-after = i Home Assistant.
+home-ha-unconfigured = Home Assistant är inte kopplat ännu. Lägg till { $key } i backendens konfiguration, som docs/tv-box-power.md beskriver.
+home-ha-empty = Inget att visa. Ge de enheter du vill ha här etiketten { $label } i Home Assistant.
 home-ha-run = Kör
 home-ha-on = På
 home-ha-on-brightness = På · { $percent }%

@@ -121,3 +121,23 @@ fn format_date_follows_language() {
     i18n::set_language("en");
     assert!(i18n::format_date(&d).contains("Nov"), "{}", i18n::format_date(&d));
 }
+
+#[wasm_bindgen_test]
+fn a_sentence_puts_its_code_token_where_the_language_does() {
+    use leptos::*;
+    let mount = |text: String| {
+        let doc = web_sys::window().unwrap().document().unwrap();
+        let el = doc.create_element("div").unwrap();
+        doc.body().unwrap().append_child(&el).unwrap();
+        let html: web_sys::HtmlElement = wasm_bindgen::JsCast::unchecked_into(el.clone());
+        leptos::mount_to(html, move || i18n::with_code(text.clone(), "just run"));
+        el
+    };
+    i18n::set_language("en");
+    let en = mount(t::home_boot_hint("just run"));
+    assert_eq!(en.query_selector("code").unwrap().unwrap().text_content().unwrap(), "just run");
+    assert!(en.inner_html().contains("Start it with <code>just run</code>, then this page"), "{}", en.inner_html());
+    i18n::set_language("sv");
+    let sv = mount(t::home_boot_hint("just run"));
+    assert!(sv.inner_html().contains("Starta den med <code>just run</code>, så återhämtar"), "{}", sv.inner_html());
+}

@@ -183,3 +183,19 @@ pub fn format_date(d: &js_sys::Date) -> String {
         .and_then(|v| v.as_string())
         .unwrap_or_default()
 }
+
+/// The text either side of the first `code` in `text`, so a sentence with a
+/// code token in it can put the token wherever its language does.
+pub fn split_around<'a>(text: &'a str, code: &str) -> (&'a str, &'a str) {
+    match text.split_once(code) {
+        Some(parts) => parts,
+        None => (text, ""),
+    }
+}
+
+/// A sentence whose `code` token is shown as `<code>`.
+pub fn with_code(text: String, code: &str) -> View {
+    let (before, after) = split_around(&text, code);
+    let (before, after) = (before.to_string(), after.to_string());
+    view! { {before}<code>{code.to_string()}</code>{after} }.into_view()
+}

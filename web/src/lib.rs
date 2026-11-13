@@ -2056,8 +2056,7 @@ pub fn App() -> impl IntoView {
                         <h1>{move || t::home_boot_error_title()}</h1>
                         <p class="boot-detail">{err}</p>
                         <p class="boot-hint">
-                            {move || t::home_boot_hint_start()} " " <code>"just run"</code>
-                            {move || t::home_boot_hint_end()}
+                            {move || i18n::with_code(t::home_boot_hint("just run"), "just run")}
                         </p>
                     </div>
                 }.into_view(),
