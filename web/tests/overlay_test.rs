@@ -16,10 +16,11 @@ fn item_with(meta: serde_json::Value) -> Item {
 
 #[wasm_bindgen_test]
 fn formats_year_and_runtime() {
+    home_player_web::i18n::set_language("en");
     let it = item_with(serde_json::json!({"year": 2025, "runtime_minutes": 52}));
     let lines = metadata_lines(&it);
     assert!(lines.contains(&"2025".to_string()));
-    assert!(lines.contains(&"52 min".to_string()));
+    assert!(lines.contains(&"52 minutes".to_string()));
 }
 
 #[wasm_bindgen_test]
@@ -433,4 +434,37 @@ fn overlay_genres_are_said_in_the_current_language() {
     home_player_web::i18n::set_language("sv");
     let lines = metadata_lines(&item_with(serde_json::json!({"genres": ["Animation", "Anime"]})));
     assert!(lines.contains(&"Animerat · Anime".to_string()), "{lines:?}");
+}
+
+#[wasm_bindgen_test]
+fn overlay_lines_and_buttons_speak_swedish() {
+    home_player_web::i18n::set_language("sv");
+    let lines = metadata_lines(&item_with(serde_json::json!({"runtime_minutes": 52, "state": "not_installed"})));
+    assert!(lines.contains(&"52 minuter".to_string()), "{lines:?}");
+    assert!(lines.contains(&"Inte installerad".to_string()), "{lines:?}");
+}
+
+#[wasm_bindgen_test]
+fn overlay_follows_a_live_language_change() {
+    home_player_web::i18n::set_language("en");
+    home_player_web::i18n::init("http://127.0.0.1:1");
+    home_player_web::i18n::set_language("sv");
+    let doc = web_sys::window().unwrap().document().unwrap();
+    let container = doc.create_element("div").unwrap();
+    doc.body().unwrap().append_child(&container).unwrap();
+    let item = item_with(serde_json::json!({"genres": ["Animation"]}));
+    leptos::mount_to(container.clone().unchecked_into(), move || view! {
+        <DetailOverlay item=item base="http://b".to_string()
+            on_close=Callback::new(|_| {}) on_play=Callback::new(|_| {}) />
+    });
+    let text_of = |selector: &str| {
+        container.query_selector(selector).unwrap().expect(selector).text_content().unwrap_or_default()
+    };
+    assert_eq!(text_of(".overlay-meta"), "Animerat");
+    assert_eq!(text_of("[data-testid=overlay-play]"), "Spela upp");
+    assert_eq!(text_of("[data-testid=overlay-close]"), "Stäng");
+    home_player_web::i18n::set_language("en");
+    assert_eq!(text_of(".overlay-meta"), "Animation");
+    assert_eq!(text_of("[data-testid=overlay-play]"), "Play");
+    container.remove();
 }

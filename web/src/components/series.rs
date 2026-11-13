@@ -10,6 +10,7 @@ use crate::components::hero::fact_view;
 use crate::config::{resolve_image_url, Capability};
 use crate::dom_nav;
 use crate::hero::{clock, hero_facts};
+use crate::i18n::t;
 use crate::model::Item;
 use leptos::*;
 use wasm_bindgen::JsCast;
@@ -59,12 +60,12 @@ fn EpisodeRow(item: Item, base: String, position: usize, is_next: bool, on_play:
     let m = &item.metadata;
     let number = m.get("episode_number").and_then(|v| v.as_i64());
     let name = m.get("episode_title").and_then(|v| v.as_str()).map(str::to_string);
-    let heading = match (number, name) {
+    let heading = move || match (number, name.clone()) {
         (Some(n), Some(name)) => format!("{n}. {name}"),
-        (Some(n), None) => format!("Episode {n}"),
+        (Some(n), None) => t::details_episode_n(n),
         (None, Some(name)) => name,
         // Some files carry neither. Their place in the season is all there is to go on.
-        (None, None) => format!("Episode {}", position + 1),
+        (None, None) => t::details_episode_n(position + 1),
     };
     let runtime = m.get("runtime_minutes").and_then(|v| v.as_f64()).map(clock);
     let description = m.get("description").and_then(|v| v.as_str()).map(str::to_string);
@@ -92,8 +93,8 @@ fn EpisodeRow(item: Item, base: String, position: usize, is_next: bool, on_play:
             <span class="episode-words">
                 <span class="episode-heading">{heading}</span>
                 <span class="episode-facts">
-                    {is_next.then(|| view! { <span class="episode-next">"Up next"</span> })}
-                    {played.then(|| view! { <span data-testid="episode-played">"Watched"</span> })}
+                    {is_next.then(|| view! { <span class="episode-next">{move || t::details_episode_up_next()}</span> })}
+                    {played.then(|| view! { <span data-testid="episode-played">{move || t::details_episode_watched()}</span> })}
                     {runtime.map(|r| view! { <span>{r}</span> })}
                 </span>
                 {description.map(|d| view! { <span class="episode-description">{d}</span> })}
@@ -197,7 +198,8 @@ pub fn SeriesScreen(
             })}
             {move || detail.get().map(|found| {
                 let series = found.series.clone();
-                let facts = hero_facts(&series);
+                // Rebuilt in the view: the genres follow a change of language.
+                let facts_series = series.clone();
                 let description = series.metadata.get("description").and_then(|v| v.as_str()).map(str::to_string);
                 let next_up = next_episode(&found);
                 let seasons = found.seasons.clone();
@@ -206,7 +208,7 @@ pub fn SeriesScreen(
                     <div class="series-header">
                         <h1 class="series-title">{series.title.clone()}</h1>
                         <div class="hero-facts">
-                            {facts.into_iter().map(fact_view).collect_view()}
+                            {move || hero_facts(&facts_series).into_iter().map(fact_view).collect_view()}
                         </div>
                         {description.map(|d| view! { <p class="series-description">{d}</p> })}
                     </div>

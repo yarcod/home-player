@@ -62,6 +62,7 @@ fn buttons(container: &web_sys::HtmlElement) -> Vec<web_sys::HtmlElement> {
 
 #[wasm_bindgen_test]
 async fn film_page_shows_resume_and_start() {
+    home_player_web::i18n::set_language("en");
     let played = Rc::new(RefCell::new(Vec::<PlayFrom>::new()));
     let sink = played.clone();
     let container = mount(move || view! {
@@ -86,6 +87,7 @@ async fn film_page_shows_resume_and_start() {
 
 #[wasm_bindgen_test]
 async fn film_without_progress_shows_play_only() {
+    home_player_web::i18n::set_language("en");
     let container = mount(|| view! {
         <DetailsPage item=film(None) base="http://b".to_string() from=None
             on_play=Callback::new(|_| {}) on_close=Callback::new(|_| {}) />
@@ -98,6 +100,7 @@ async fn film_without_progress_shows_play_only() {
 
 #[wasm_bindgen_test]
 async fn episode_page_shows_still_and_go_to_series() {
+    home_player_web::i18n::set_language("en");
     let opened = Rc::new(RefCell::new(None::<(String, Option<i32>)>));
     let sink = opened.clone();
     let container = mount(move || view! {
@@ -121,6 +124,7 @@ async fn episode_page_shows_still_and_go_to_series() {
 
 #[wasm_bindgen_test]
 fn resume_label_formats() {
+    home_player_web::i18n::set_language("en");
     assert_eq!(resume_label(Some(0.5), Some(120)).as_deref(), Some("Resume from 1:00:00"));
     assert_eq!(resume_label(Some(0.42), Some(104)).as_deref(), Some("Resume from 43:41"));
     assert_eq!(resume_label(Some(0.0), Some(120)), None);
@@ -276,6 +280,7 @@ async fn game_page_offers_play_and_the_gpu_choice() {
 
 #[wasm_bindgen_test]
 async fn a_game_not_installed_offers_install_and_no_play() {
+    home_player_web::i18n::set_language("en");
     let container = mount_game(game("not_installed"), None, None, Rc::default());
     TimeoutFuture::new(50).await;
     assert!(container.query_selector("[data-nav=play]").unwrap().is_none());
@@ -287,6 +292,7 @@ async fn a_game_not_installed_offers_install_and_no_play() {
 
 #[wasm_bindgen_test]
 async fn a_prompt_before_play_shows_on_the_page() {
+    home_player_web::i18n::set_language("en");
     let prompted = Rc::new(RefCell::new(Vec::new()));
     let container = mount_game(
         game("installed"),
@@ -314,5 +320,64 @@ async fn an_install_finishing_on_the_page_brings_play() {
     TimeoutFuture::new(20).await;
     assert!(container.query_selector("[data-nav=play]").unwrap().is_some(), "Play once installed");
     assert!(container.query_selector("[data-nav=install]").unwrap().is_none());
+    container.remove();
+}
+
+#[wasm_bindgen_test]
+async fn the_page_speaks_swedish() {
+    home_player_web::i18n::set_language("sv");
+    let container = mount(|| view! {
+        <DetailsPage item=film(Some(0.42)) base="http://b".to_string() from=None
+            on_play=Callback::new(|_| {}) on_close=Callback::new(|_| {}) />
+    }.into_view());
+    TimeoutFuture::new(50).await;
+    let labels: Vec<String> = buttons(&container).iter().map(|b| b.text_content().unwrap_or_default()).collect();
+    assert_eq!(labels, vec!["Fortsätt från 43:41".to_string(), "Börja om".to_string()]);
+    container.remove();
+    assert_eq!(resume_label(Some(0.42), None).as_deref(), Some("Fortsätt"));
+}
+
+#[wasm_bindgen_test]
+async fn the_page_follows_a_live_language_change() {
+    home_player_web::i18n::set_language("en");
+    home_player_web::i18n::init("http://127.0.0.1:1");
+    home_player_web::i18n::set_language("sv");
+    let mut item = episode();
+    item.metadata["genres"] = serde_json::json!(["Animation"]);
+    let container = mount(move || view! {
+        <DetailsPage item=item base="http://b".to_string() from=None
+            on_play=Callback::new(|_| {}) on_close=Callback::new(|_| {})
+            on_series=Callback::new(|_: (String, Option<i32>)| {}) />
+    }.into_view());
+    TimeoutFuture::new(50).await;
+    let text_of = |selector: &str| {
+        container.query_selector(selector).unwrap().expect(selector).text_content().unwrap_or_default()
+    };
+    // Facts are built from the item's genres, outside any message.
+    assert!(text_of(".hero-facts").contains("Animerat"), "{}", text_of(".hero-facts"));
+    assert_eq!(text_of(".details-episode"), "Säsong 2 · Avsnitt 3 · Who Is Alive?");
+    assert_eq!(text_of("[data-nav=play]"), "Spela upp");
+    assert_eq!(text_of("[data-nav=series]"), "Gå till serien");
+    home_player_web::i18n::set_language("en");
+    assert!(text_of(".hero-facts").contains("Animation"), "{}", text_of(".hero-facts"));
+    assert_eq!(text_of(".details-episode"), "S2 · E3 · Who Is Alive?");
+    assert_eq!(text_of("[data-nav=play]"), "Play");
+    assert_eq!(text_of("[data-nav=series]"), "Go to series");
+    container.remove();
+}
+
+#[wasm_bindgen_test]
+async fn a_game_prompt_names_who_is_in_the_way_in_swedish() {
+    home_player_web::i18n::set_language("sv");
+    let mut session = game_session("pending_confirmation", None);
+    session.blocked_by = vec!["a".into(), "b".into(), "c".into()];
+    let container = mount_game(game("installed"), Some(session), None, Rc::default());
+    TimeoutFuture::new(50).await;
+    let text = container.text_content().unwrap_or_default();
+    assert!(text.contains("Används av a, b och c"), "{text}");
+    assert_eq!(
+        container.query_selector("[data-nav=confirm]").unwrap().unwrap().text_content().as_deref(),
+        Some("Pausa den")
+    );
     container.remove();
 }

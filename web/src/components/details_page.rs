@@ -16,6 +16,7 @@ use crate::components::pc_pill::clock;
 use crate::config::resolve_image_url;
 use crate::dom_nav;
 use crate::hero::hero_facts;
+use crate::i18n::t;
 use crate::launch_flow::{pc_status_line, profile_mismatch, waking_since, PROFILE_MISMATCH_TEXT};
 use crate::launcher;
 use crate::model::{ActionType, InstallJob, Item, ItemType, LaunchSession};
@@ -49,18 +50,15 @@ pub enum PlayFrom {
 }
 
 /// "Resume from 43:41", for a film part watched. None when there's nothing to resume.
+/// Call it inside a closure: the words follow the language.
 pub fn resume_label(progress: Option<f64>, runtime_minutes: Option<u64>) -> Option<String> {
     let progress = progress.filter(|p| *p > 0.0 && *p < 1.0)?;
     let Some(runtime) = runtime_minutes else {
-        return Some("Resume".to_string());
+        return Some(t::details_resume());
     };
     let at = (runtime as f64 * 60.0 * progress).round() as u64;
     let (h, m, s) = (at / 3600, at / 60 % 60, at % 60);
-    Some(if h > 0 {
-        format!("Resume from {h}:{m:02}:{s:02}")
-    } else {
-        format!("Resume from {m}:{s:02}")
-    })
+    Some(t::details_resume_from(if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }))
 }
 
 /// The picture the page shows in its slot: the one the card showed, in the
@@ -133,15 +131,16 @@ fn rem() -> f64 {
     motion::viewport().0 / 192.0
 }
 
-/// "S2 · E3 · Who Is Alive?", for an episode.
+/// "S2 · E3 · Who Is Alive?", for an episode. Call it inside a closure: the
+/// words follow the language.
 fn episode_line(item: &Item) -> Option<String> {
     let m = &item.metadata;
     let mut parts = Vec::new();
     if let Some(s) = m.get("season_number").and_then(|v| v.as_i64()) {
-        parts.push(format!("S{s}"));
+        parts.push(t::details_season_short(s));
     }
     if let Some(e) = m.get("episode_number").and_then(|v| v.as_i64()) {
-        parts.push(format!("E{e}"));
+        parts.push(t::details_episode_short(e));
     }
     if let Some(t) = m.get("episode_title").and_then(|v| v.as_str()) {
         parts.push(t.to_string());
@@ -296,11 +295,14 @@ pub fn DetailsPage(
     let backdrop = item.image_url.as_ref().map(|u| resolve_image_url(&base, u));
     let logo = item.logo_url.as_ref().map(|u| resolve_image_url(&base, u));
     let logo_failed = create_rw_signal(false);
-    let facts = hero_facts(&item);
+    // Rebuilt in the view: the genres follow a change of language.
+    let facts_item = item.clone();
     let description = item.metadata.get("description").and_then(|v| v.as_str()).map(str::to_string);
     let runtime = item.metadata.get("runtime_minutes").and_then(|v| v.as_f64()).map(|m| m.round() as u64);
-    let resume = resume_label(item.progress, runtime);
-    let line = episode.then(|| episode_line(&item)).flatten();
+    let progress = item.progress;
+    let resumable = resume_label(progress, runtime).is_some();
+    let line_item = item.clone();
+    let has_line = episode && episode_line(&item).is_some();
     let title = item.title.clone();
 
     // Unmounted, or on its way out: late motions and presses must leave it be.
@@ -323,7 +325,7 @@ pub fn DetailsPage(
             let live = live.clone();
             view! {
                 <button class="hero-btn" data-nav="series" on:mouseenter=point_at
-                    on:click=move |_| if live() { open.call((id.clone(), season)) }>"Go to series"</button>
+                    on:click=move |_| if live() { open.call((id.clone(), season)) }>{move || t::details_go_to_series()}</button>
             }
         });
 
@@ -514,7 +516,7 @@ pub fn DetailsPage(
             }
         }
     };
-    let buttons = match (game_view.as_ref(), resume) {
+    let buttons = match (game_view.as_ref(), resumable) {
         // Nothing to play until it's installed, or where it's only shown.
         (Some(g), _) => {
             let playable = g.playable;
@@ -522,23 +524,23 @@ pub fn DetailsPage(
                 playable.get().then(|| {
                     view! {
                         <button class="hero-btn primary" data-nav="play" data-primary="true" on:mouseenter=point_at
-                            on:click=play(PlayFrom::Start)>"Play"</button>
+                            on:click=play(PlayFrom::Start)>{move || t::details_play()}</button>
                     }
                 })
             })
             .into_view()
         }
-        (None, resume) => match resume {
-        Some(label) => view! {
+        (None, resumable) => match resumable {
+        true => view! {
             <button class="hero-btn primary" data-nav="resume" data-primary="true" on:mouseenter=point_at
-                on:click=play(PlayFrom::Resume)>{label}</button>
+                on:click=play(PlayFrom::Resume)>{move || resume_label(progress, runtime).unwrap_or_else(t::details_resume)}</button>
             <button class="hero-btn" data-nav="start" on:mouseenter=point_at
-                on:click=play(PlayFrom::Start)>"Play from the beginning"</button>
+                on:click=play(PlayFrom::Start)>{move || t::details_play_from_start()}</button>
         }
         .into_view(),
-        None => view! {
+        false => view! {
             <button class="hero-btn primary" data-nav="play" data-primary="true" on:mouseenter=point_at
-                on:click=play(PlayFrom::Start)>"Play"</button>
+                on:click=play(PlayFrom::Start)>{move || t::details_play()}</button>
         }
         .into_view(),
         },
@@ -560,8 +562,8 @@ pub fn DetailsPage(
                         None => view! { <h1 class="details-title">{title.clone()}</h1> }.into_view(),
                     }}
                     {game_badge}
-                    {line.map(|l| view! { <p class="details-episode">{l}</p> })}
-                    <div class="hero-facts">{facts.into_iter().map(fact_view).collect_view()}</div>
+                    {has_line.then(|| view! { <p class="details-episode">{move || episode_line(&line_item)}</p> })}
+                    <div class="hero-facts">{move || hero_facts(&facts_item).into_iter().map(fact_view).collect_view()}</div>
                     {description.map(|d| view! { <p class="details-description">{d}</p> })}
                     <div class="details-buttons">
                         {buttons}
@@ -576,6 +578,15 @@ pub fn DetailsPage(
             </div>
         </div>
     }
+}
+
+/// "In use by A and B", the apps standing in the way.
+fn in_use_by(apps: &[String]) -> String {
+    let (last, others) = match apps.split_last() {
+        Some((last, others)) => (last.clone(), others.join(", ")),
+        None => (String::new(), String::new()),
+    };
+    t::details_in_use_by(apps.len() as i64, last, others)
 }
 
 fn point_at(ev: web_sys::MouseEvent) {
@@ -632,7 +643,7 @@ fn game_section(item: &Item, base: &str, extras: GameExtras) -> GameView {
             let label = source.to_uppercase();
             match on_source {
                 Some(open) => view! {
-                    <button class="overlay-badge overlay-source" data-nav="source" title=format!("Go to {label}")
+                    <button class="overlay-badge overlay-source" data-nav="source" title={let store = label.clone(); move || t::details_go_to_store(store.clone())}
                         on:click=move |_| open.call(source.clone())>{label.clone()}</button>
                 }
                 .into_view(),
@@ -644,13 +655,13 @@ fn game_section(item: &Item, base: &str, extras: GameExtras) -> GameView {
     let buttons = view! {
         {move || shown.with(|i| i.is_installable()).then(|| view! {
             <button class="hero-btn primary" data-nav="install" data-primary="true" on:mouseenter=point_at
-                on:click=move |_| on_install.call(())>"Install"</button>
+                on:click=move |_| on_install.call(())>{move || t::details_install()}</button>
         })}
         {move || shown.with(|i| i.install_job()).filter(|job| job.is_running() && job.cancellable).map(|job| {
             let job_id = job.job_id.clone();
             view! {
                 <button class="hero-btn" data-nav="cancel-install" on:mouseenter=point_at
-                    on:click=move |_| on_cancel_install.call(job_id.clone())>"Cancel install"</button>
+                    on:click=move |_| on_cancel_install.call(job_id.clone())>{move || t::details_cancel_install()}</button>
             }
         })}
     }
@@ -715,7 +726,7 @@ fn game_section(item: &Item, base: &str, extras: GameExtras) -> GameView {
     };
     let install_status = move || {
         shown.with(|i| i.install_job()).map(|job| {
-            view! { <p class="overlay-install details-install">{install_status_text(&job)}</p> }
+            view! { <p class="overlay-install details-install">{move || install_status_text(&job)}</p> }
         })
     };
 
@@ -731,32 +742,37 @@ fn game_section(item: &Item, base: &str, extras: GameExtras) -> GameView {
         let reason = s.reason.clone().unwrap_or_default();
         let cancel = view! {
             <button class="launch-cancel" data-nav="cancel" on:mouseenter=point_at
-                on:click=move |_| on_prompt.call(Prompt::Cancel)>"Cancel"</button>
+                on:click=move |_| on_prompt.call(Prompt::Cancel)>{move || t::common_cancel()}</button>
         };
+        let blocked = s.blocked_by.clone();
         Some(match s.phase.as_str() {
             "pending_confirmation" => view! {
                 <div class="details-prompt">
                     <p class="launch-step">{reason}</p>
                     {(!s.blocked_by.is_empty()).then(|| view! {
-                        <p class="launch-blocked">{format!("In use by {}", s.blocked_by.join(" and "))}</p>
+                        <p class="launch-blocked">{move || in_use_by(&blocked)}</p>
                     })}
                     <div class="launch-actions">
                         <button class="launch-confirm" data-nav="confirm" on:mouseenter=point_at
-                            on:click=move |_| on_prompt.call(Prompt::Confirm)>"Suspend it"</button>
+                            on:click=move |_| on_prompt.call(Prompt::Confirm)>{move || t::details_suspend_it()}</button>
                         {cancel}
                     </div>
                 </div>
             }
             .into_view(),
             _ => {
-                let running = if reason.is_empty() { "Something".to_string() } else { reason.clone() };
-                let quit = if reason.is_empty() { "Quit it and play".to_string() } else { format!("Quit {reason} and play") };
+                let named = reason.clone();
+                let running = move || if named.is_empty() { t::details_something() } else { named.clone() };
+                let quit = {
+                    let reason = reason.clone();
+                    move || if reason.is_empty() { t::details_quit_and_play() } else { t::details_quit_app_and_play(reason.clone()) }
+                };
                 view! {
                     <div class="details-prompt">
-                        <p class="launch-step">{format!("{running} is still running.")}</p>
+                        <p class="launch-step">{let running = running.clone(); move || t::details_still_running(running())}</p>
                         <div class="launch-actions">
                             <button class="launch-confirm" data-nav="resume" on:mouseenter=point_at
-                                on:click=move |_| on_prompt.call(Prompt::Resume)>{format!("Go back to {running}")}</button>
+                                on:click=move |_| on_prompt.call(Prompt::Resume)>{move || t::details_go_back_to(running())}</button>
                             <button class="launch-cancel" data-nav="replace" on:mouseenter=point_at
                                 on:click=move |_| on_prompt.call(Prompt::Replace)>{quit}</button>
                             {cancel}

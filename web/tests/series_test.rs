@@ -75,3 +75,53 @@ async fn a_failed_load_says_so() {
     assert!(container.query_selector("[data-testid=series-error]").unwrap().is_some());
     container.remove();
 }
+
+#[wasm_bindgen_test]
+async fn episodes_and_genres_follow_a_live_language_change() {
+    use home_player_web::components::series::SeriesScreen;
+    use leptos::*;
+    use wasm_bindgen::JsCast;
+    home_player_web::i18n::set_language("en");
+    home_player_web::i18n::init("http://127.0.0.1:1");
+    home_player_web::i18n::set_language("sv");
+    let body = r#"{"series":{"id":"jellyfin:series:s","title":"S","type":"series","metadata":{"genres":["Animation"]},"action":{"type":"details","value":"x"}},
+        "seasons":[{"number":1,"title":"Season 1","episodes":[
+            {"id":"a","title":"S","type":"episode","metadata":{"played":true},"action":{"type":"url","value":"u"}},
+            {"id":"b","title":"S","type":"episode","metadata":{"episode_number":2},"action":{"type":"url","value":"u"}}]}],
+        "next_up":"b"}"#;
+    js_sys::Reflect::set(&js_sys::global(), &"__seriesBody".into(), &body.into()).unwrap();
+    js_sys::eval(r#"
+        window.__realFetch = window.__realFetch || window.fetch;
+        window.fetch = function () {
+            return Promise.resolve(new Response(window.__seriesBody, { status: 200, headers: { "content-type": "application/json" } }));
+        };
+    "#).unwrap();
+    let doc = web_sys::window().unwrap().document().unwrap();
+    let container = doc.create_element("div").unwrap().dyn_into::<web_sys::HtmlElement>().unwrap();
+    doc.body().unwrap().append_child(&container).unwrap();
+    leptos::mount_to(container.clone(), || {
+        view! {
+            <SeriesScreen base="http://b".to_string() caps=vec![] series_id="s".to_string()
+                playing=Signal::derive(|| false) on_play=Callback::new(|_| {}) />
+        }
+    });
+    TimeoutFuture::new(300).await;
+    js_sys::eval("window.fetch = window.__realFetch").unwrap();
+    let text_of = |selector: &str| {
+        container.query_selector(selector).unwrap().expect(selector).text_content().unwrap_or_default()
+    };
+    assert_eq!(text_of(".hero-facts"), "Animerat");
+    let headings = || {
+        let list = container.query_selector_all(".episode-heading").unwrap();
+        (0..list.length()).map(|i| list.item(i).unwrap().text_content().unwrap_or_default()).collect::<Vec<_>>()
+    };
+    assert_eq!(headings(), vec!["Avsnitt 1".to_string(), "Avsnitt 2".to_string()]);
+    assert_eq!(text_of(".episode-next"), "Nästa");
+    assert_eq!(text_of("[data-testid=episode-played]"), "Sedd");
+    home_player_web::i18n::set_language("en");
+    assert_eq!(text_of(".hero-facts"), "Animation");
+    assert_eq!(headings(), vec!["Episode 1".to_string(), "Episode 2".to_string()]);
+    assert_eq!(text_of(".episode-next"), "Up next");
+    assert_eq!(text_of("[data-testid=episode-played]"), "Watched");
+    container.remove();
+}

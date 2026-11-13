@@ -1,6 +1,7 @@
 use crate::config::resolve_image_url;
 use crate::dom_nav;
 use crate::hero::rating_label;
+use crate::i18n::t;
 use crate::model::{ActionType, InstallJob, Item};
 use leptos::*;
 
@@ -10,18 +11,19 @@ pub const GPU_PROFILES: [&str; 3] = ["Q-8C", "Q-12C", "Q-24C"];
 /// The overlay's root, for remote navigation.
 pub const OVERLAY_SCOPE: &str = ".overlay-scrim";
 
-fn install_state_label(state: &str) -> Option<&'static str> {
+fn install_state_label(state: &str) -> Option<String> {
     match state {
-        "installed" => Some("Installed"),
-        "installing" => Some("Installing…"),
-        "not_installed" => Some("Not installed"),
-        "queued" => Some("Queued"),
-        "update_available" => Some("Update available"),
+        "installed" => Some(t::details_state_installed()),
+        "installing" => Some(t::details_state_installing()),
+        "not_installed" => Some(t::details_state_not_installed()),
+        "queued" => Some(t::details_state_queued()),
+        "update_available" => Some(t::details_state_update_available()),
         _ => None,
     }
 }
 
-/// Human-readable metadata lines for the detail overlay.
+/// Human-readable metadata lines for the detail overlay. Call it inside a
+/// closure: the words follow the language.
 pub fn metadata_lines(item: &Item) -> Vec<String> {
     let mut lines = Vec::new();
     let m = &item.metadata;
@@ -29,7 +31,7 @@ pub fn metadata_lines(item: &Item) -> Vec<String> {
         lines.push(y.to_string());
     }
     if let Some(r) = m.get("runtime_minutes").and_then(|v| v.as_i64()) {
-        lines.push(format!("{r} min"));
+        lines.push(t::common_minutes_count(r));
     }
     if let Some(c) = m.get("certificate").and_then(|v| v.as_str()) {
         lines.push(c.to_string());
@@ -46,7 +48,7 @@ pub fn metadata_lines(item: &Item) -> Vec<String> {
     }
     if let Some(s) = m.get("state").and_then(|v| v.as_str()) {
         if let Some(label) = install_state_label(s) {
-            lines.push(label.to_string());
+            lines.push(label);
         }
     }
     if let Some(s) = m.get("status").and_then(|v| v.as_str()) {
@@ -62,21 +64,21 @@ pub fn metadata_lines(item: &Item) -> Vec<String> {
 /// is useless when the reason is a token that needs reseeding.
 pub fn install_status_text(job: &InstallJob) -> String {
     match job.state.as_str() {
-        "queued" => "Queued for install".to_string(),
+        "queued" => t::details_install_queued(),
         "downloading" | "verifying" => match job.percent {
-            Some(p) => format!("Installing — {}%", p.floor() as i64),
-            None => "Installing".to_string(),
+            Some(p) => t::details_install_progress(p.floor() as i64),
+            None => t::details_install_installing(),
         },
         "failed" => job
             .reason
             .clone()
-            .map(|r| format!("Install failed: {r}"))
-            .unwrap_or_else(|| "Install failed".to_string()),
-        "cancelled" => "Install cancelled".to_string(),
+            .map(t::details_install_failed_reason)
+            .unwrap_or_else(t::details_install_failed),
+        "cancelled" => t::details_install_cancelled(),
         "interrupted" => job
             .reason
             .clone()
-            .unwrap_or_else(|| "Install interrupted".to_string()),
+            .unwrap_or_else(t::details_install_interrupted),
         other => other.to_string(),
     }
 }
@@ -97,9 +99,9 @@ pub fn DetailOverlay(
     let art = item.poster_url.as_ref().or(item.image_url.as_ref()).map(|u| resolve_image_url(&base, u));
     let series_button = item.series_id().map(str::to_string).zip(on_series).map(|(id, open)| view! {
         <button class="hero-btn" data-testid="overlay-series" data-nav="series"
-            on:click=move |_| open.call(id.clone())>"All episodes"</button>
+            on:click=move |_| open.call(id.clone())>{move || t::details_all_episodes()}</button>
     });
-    let lines = metadata_lines(&item);
+    let meta_item = item.clone();
     let description = item.metadata.get("description").and_then(|v| v.as_str()).map(str::to_string);
     let subtitle = item.subtitle.clone();
     // A details-only item has nothing to play.
@@ -116,17 +118,17 @@ pub fn DetailOverlay(
                     <h1 class="overlay-title">{item.title.clone()}</h1>
                     {subtitle.map(|s| view! { <p class="overlay-subtitle">{s}</p> })}
                     <ul class="overlay-meta">
-                        {lines.into_iter().map(|l| view! { <li>{l}</li> }).collect_view()}
+                        {move || metadata_lines(&meta_item).into_iter().map(|l| view! { <li>{l}</li> }).collect_view()}
                     </ul>
                     {description.map(|d| view! { <p class="overlay-description">{d}</p> })}
                     <div class="overlay-actions">
                         {show_play.then(|| view! {
                             <button class="hero-btn primary" data-testid="overlay-play" data-nav="play" data-primary="true"
-                                on:click=move |_| on_play.call(())>"Play"</button>
+                                on:click=move |_| on_play.call(())>{move || t::details_play()}</button>
                         })}
                         {series_button}
                         <button class="hero-btn" data-testid="overlay-close" data-nav="close"
-                            on:click=move |_| on_close.call(())>"Close"</button>
+                            on:click=move |_| on_close.call(())>{move || t::details_close()}</button>
                     </div>
                 </div>
             </div>
