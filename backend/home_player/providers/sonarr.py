@@ -75,6 +75,7 @@ def _series_item(series_id: int, episodes: list[dict]) -> Item:
         None,
     )
 
+    seasons = {episode.get("seasonNumber") for episode in described}
     metadata = {
         "air_date": air_date,
         "status": "pending" if to_come else "downloaded",
@@ -82,6 +83,13 @@ def _series_item(series_id: int, episodes: list[dict]) -> Item:
         # arrival, whatever another source says about the part already out.
         "episodes_to_come": len(to_come),
     }
+    # What the subtitle counts, for clients that word it themselves. A single
+    # episode's subtitle (S2 E3 · Title) is not a count, so it carries none.
+    if len(described) > 1:
+        metadata["episode_count"] = len(described)
+        metadata["season_count"] = len(seasons)
+        if len(seasons) == 1:
+            metadata["season_number"] = next(iter(seasons))
     # Identity for the upcoming composer: series-level, since that is
     # what a request is for. Absent rather than null when upstream
     # omits it — a missing id means "never merge this".

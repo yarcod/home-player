@@ -224,6 +224,21 @@ class TestSonarrSeriesCards:
         assert items[0].metadata["expected_at"] == "2026-11-05"
         assert items[0].metadata["tvdb_id"] == 441315
 
+    async def test_a_season_card_carries_the_counts_its_subtitle_says(self, provider):
+        items = await self._items(provider, [_episode(n, 2, n) for n in range(1, 7)])
+        md = items[0].metadata
+        assert (md["season_number"], md["season_count"], md["episode_count"]) == (2, 1, 6)
+
+    async def test_a_card_across_seasons_has_a_season_count_but_no_number(self, provider):
+        items = await self._items(provider, [_episode(1, 1, 1), _episode(2, 2, 1)])
+        md = items[0].metadata
+        assert (md["season_count"], md["episode_count"]) == (2, 2)
+        assert "season_number" not in md
+
+    async def test_a_lone_episode_card_carries_no_counts(self, provider):
+        items = await self._items(provider, [_episode(1, 22, 10, title="The Final")])
+        assert not {"season_count", "episode_count", "season_number"} & set(items[0].metadata)
+
     async def test_a_lone_episode_with_a_real_title_names_it(self, provider):
         items = await self._items(provider, [_episode(1, 22, 10, title="The Final")])
         assert items[0].subtitle == "S22 E10 · The Final"

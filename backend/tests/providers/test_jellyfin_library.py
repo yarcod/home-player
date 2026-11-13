@@ -433,3 +433,15 @@ class TestSeriesDetail:
         show.episodes_status = 500
         with pytest.raises(httpx.HTTPStatusError):
             await _provider(show).series_detail("s1")
+
+
+class TestGeneratedSeasonTitles:
+    async def test_a_title_home_player_made_up_is_flagged(self):
+        show = Show([_episode("sp", 0, 1), _episode("a", 1, 1, season_name="Season 1")])
+        seasons = (await _provider(show).series_detail("s1"))["seasons"]
+        assert [(s["number"], s["title_generated"]) for s in seasons] == [(1, True), (0, True)]
+
+    async def test_a_name_from_jellyfin_is_not_flagged(self):
+        show = Show([_episode("a", 1, 1, season_name="Book One: Water")])
+        seasons = (await _provider(show).series_detail("s1"))["seasons"]
+        assert seasons[0]["title_generated"] is False

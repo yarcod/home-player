@@ -154,8 +154,8 @@ def _episode_metadata(raw: dict) -> dict:
 _GENERIC_SEASON_NAME = re.compile(r"season\s+(\d+|unknown)", re.IGNORECASE)
 
 
-def _season_title(number: int, names: set[str | None]) -> str:
-    """Jellyfin's SeasonName if it's better than the plain title.
+def _season_name(names: set[str | None]) -> str | None:
+    """Jellyfin's SeasonName if it's better than the plain title, else None.
 
     SeasonName is often the folder an episode happens to sit in, so live it can
     be a release filename or differ per episode ("E01 The Red Serpent"). Only a
@@ -165,7 +165,11 @@ def _season_title(number: int, names: set[str | None]) -> str:
         name = next(iter(names))
         if name and not _GENERIC_SEASON_NAME.fullmatch(name) and not _looks_like_filename(name):
             return name
-    return "Specials" if number == 0 else f"Season {number}"
+    return None
+
+
+def _season_title(number: int, names: set[str | None]) -> str:
+    return _season_name(names) or ("Specials" if number == 0 else f"Season {number}")
 
 
 def _group_seasons(episodes: list[dict]) -> list[tuple[int, str, list[dict]]]:
@@ -340,7 +344,14 @@ class JellyfinProvider(Provider):
         return {
             "series": self._map_item(series),
             "seasons": [
-                {"number": number, "title": title, "episodes": [self._map_item(e) for e in raws]}
+                {
+                    "number": number,
+                    "title": title,
+                    # Home Player made this title up (Season N / Specials), so a
+                    # client may say it in its own language.
+                    "title_generated": _season_name({e.get("SeasonName") for e in raws}) is None,
+                    "episodes": [self._map_item(e) for e in raws],
+                }
                 for number, title, raws in _group_seasons(episodes["Items"])
             ],
             "next_up": next_up,
