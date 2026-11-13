@@ -18,8 +18,11 @@ stdenv.mkDerivation {
   version = "0.1.0";
 
   src = lib.fileset.toSource {
-    root = ../web;
+    # The repo root, because web/build.rs reads the translations in ../locales.
+    root = ../.;
     fileset = lib.fileset.unions [
+      ../locales
+      ../web/build.rs
       ../web/Cargo.lock
       ../web/Cargo.toml
       ../web/Trunk.toml
@@ -33,6 +36,7 @@ stdenv.mkDerivation {
   cargoDeps = rustPlatform.importCargoLock {
     lockFile = ../web/Cargo.lock;
   };
+  cargoRoot = "web";
 
   nativeBuildInputs = [
     rustPlatform.cargoSetupHook
@@ -57,7 +61,7 @@ stdenv.mkDerivation {
 
   buildPhase = ''
     runHook preBuild
-    trunk build --release --offline --dist dist
+    (cd web && trunk build --release --offline --dist dist)
     runHook postBuild
   '';
 
@@ -65,7 +69,7 @@ stdenv.mkDerivation {
   # without either consumer knowing about an intermediate directory.
   installPhase = ''
     runHook preInstall
-    cp -r dist $out
+    cp -r web/dist $out
     runHook postInstall
   '';
 
