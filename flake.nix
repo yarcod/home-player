@@ -2,9 +2,18 @@
   description = "Home Player — TV homescreen backend, web UI, and kiosk shell";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  # Splits each Rust build into a dependencies derivation (keyed on Cargo.lock
+  # and Cargo.toml only) and the crate itself, so a source edit in web/ or
+  # shell/ recompiles one crate rather than every dependency. crane has no
+  # inputs of its own, so it adds nothing for consumers to `follows`.
+  inputs.crane.url = "github:ipetkov/crane";
 
   outputs =
-    { self, nixpkgs }:
+    {
+      self,
+      nixpkgs,
+      crane,
+    }:
     let
       systems = [
         "x86_64-linux"
@@ -21,9 +30,9 @@
     {
       overlays.default = final: _prev: {
         home-player-backend = final.callPackage ./nix/backend.nix { };
-        home-player-web = final.callPackage ./nix/web.nix { };
+        home-player-web = final.callPackage ./nix/web.nix { craneLib = crane.mkLib final; };
         home-player-moonlight = final.callPackage ./nix/moonlight.nix { };
-        home-player-shell = final.callPackage ./nix/shell.nix { };
+        home-player-shell = final.callPackage ./nix/shell.nix { craneLib = crane.mkLib final; };
       };
 
       packages = forAllSystems (pkgs: {

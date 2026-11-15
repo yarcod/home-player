@@ -8,6 +8,27 @@
   pkgs,
 }:
 {
+  # The test suites, kept out of the packages the TV deploys so that a deploy
+  # never waits on them. `nix flake check` still runs both.
+  #
+  # pytest, against the very derivation that ships, with tests/ added back to
+  # its source.
+  backend-tests = pkgs.home-player-backend.overridePythonAttrs (_: {
+    pname = "home-player-backend-tests";
+    src = pkgs.lib.fileset.toSource {
+      root = ../backend;
+      fileset = pkgs.lib.fileset.unions [
+        ../backend/home_player
+        ../backend/pyproject.toml
+        ../backend/tests
+      ];
+    };
+    doCheck = true;
+  });
+
+  # `cargo test` for the shell, reusing the shell's dependency artifacts.
+  shell-tests = pkgs.home-player-shell.tests;
+
   # Proves the NixOS module evaluates without needing a real host to deploy to.
   #
   # The settings deliberately bind the backend to loopback: it has no
