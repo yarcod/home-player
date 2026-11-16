@@ -30,88 +30,90 @@ pub fn audio_switchable(tracks: &[AudioTrack]) -> bool {
 /// choice) and a subtitle column (only when there are subtitles). `active_*`
 /// mark the current choice; picks report through the callbacks and the owner
 /// decides what happens next (the panel itself never closes).
+///
+/// Everything is a signal: the panel is built once per opening and only the
+/// active markers change, so the pills keep their DOM nodes (and focus) when a
+/// pick restarts the session and the track lists are renegotiated.
 #[component]
 pub fn TrackPanel(
-    audio: Vec<AudioTrack>,
-    active_audio: Option<i64>,
-    subtitles: Vec<SubtitleTrack>,
-    active_sub: Option<i64>,
+    audio: Signal<Vec<AudioTrack>>,
+    active_audio: Signal<Option<i64>>,
+    subtitles: Signal<Vec<SubtitleTrack>>,
+    active_sub: Signal<Option<i64>>,
     on_audio: Callback<i64>,
     on_sub: Callback<Option<i64>>,
 ) -> impl IntoView {
-    let audio_column = audio_switchable(&audio).then(|| {
-        view! {
-            <div class="track-col track-col-audio">
-                <h2 class="track-heading">{move || t::player_audio()}</h2>
-                <ul class="track-list">
-                    {audio.into_iter().map(|track| {
-                        let idx = track.index;
-                        let is_active = active_audio == Some(idx);
-                        view! {
-                            <li>
-                                <button
-                                    class="hero-btn track-option"
-                                    class:active=is_active
-                                    data-testid=format!("audio-option-{idx}")
-                                    data-nav=format!("audio-{idx}")
-                                    data-primary=is_active.then_some("")
-                                    on:click=move |_| on_audio.call(idx)>
-                                    {move || audio_label(&track)}
-                                </button>
-                            </li>
-                        }
-                    }).collect_view()}
-                </ul>
-            </div>
-        }
-    });
-    let subs_column = (!subtitles.is_empty()).then(|| {
-        view! {
-            <div class="track-col track-col-subs">
-                <h2 class="track-heading">{move || t::player_subtitles()}</h2>
-                <ul class="track-list">
-                    <li>
-                        <button
-                            class="hero-btn track-option"
-                            class:active=active_sub.is_none()
-                            data-testid="subtitle-off"
-                            data-nav="sub-off"
-                            data-primary=active_sub.is_none().then_some("")
-                            on:click=move |_| on_sub.call(None)>
-                            {move || t::player_subtitles_off()}
-                        </button>
-                    </li>
-                    {subtitles.into_iter().map(|track| {
-                        let idx = track.index;
-                        let is_active = active_sub == Some(idx);
-                        let is_text = track.is_text;
-                        view! {
-                            <li>
-                                <button
-                                    class="hero-btn track-option"
-                                    class:active=is_active
-                                    data-testid=format!("subtitle-option-{idx}")
-                                    data-nav=format!("sub-{idx}")
-                                    data-primary=is_active.then_some("")
-                                    on:click=move |_| on_sub.call(Some(idx))>
-                                    {move || subtitle_label(&track)}
-                                    {(!is_text).then(|| view! {
-                                        <span class="subtitle-warning">
-                                            {move || t::player_burn_in_warning()}
-                                        </span>
-                                    })}
-                                </button>
-                            </li>
-                        }
-                    }).collect_view()}
-                </ul>
-            </div>
-        }
-    });
+    // Columns appear and disappear on these, not on every list refresh.
+    let show_audio = create_memo(move |_| audio_switchable(&audio.get()));
+    let show_subs = create_memo(move |_| !subtitles.get().is_empty());
+    let primary = |on: bool| on.then_some("");
     view! {
         <div class="overlay-panel track-panel" data-testid="track-panel">
-            {audio_column}
-            {subs_column}
+            {move || show_audio.get().then(|| view! {
+                <div class="track-col track-col-audio">
+                    <h2 class="track-heading">{move || t::player_audio()}</h2>
+                    <ul class="track-list">
+                        <For each=move || audio.get() key=|track| track.index
+                            children=move |track| {
+                                let idx = track.index;
+                                view! {
+                                    <li>
+                                        <button
+                                            class="hero-btn track-option"
+                                            class:active=move || active_audio.get() == Some(idx)
+                                            data-testid=format!("audio-option-{idx}")
+                                            data-nav=format!("audio-{idx}")
+                                            data-primary=move || primary(active_audio.get() == Some(idx))
+                                            on:click=move |_| on_audio.call(idx)>
+                                            {move || audio_label(&track)}
+                                        </button>
+                                    </li>
+                                }
+                            } />
+                    </ul>
+                </div>
+            })}
+            {move || show_subs.get().then(|| view! {
+                <div class="track-col track-col-subs">
+                    <h2 class="track-heading">{move || t::player_subtitles()}</h2>
+                    <ul class="track-list">
+                        <li>
+                            <button
+                                class="hero-btn track-option"
+                                class:active=move || active_sub.get().is_none()
+                                data-testid="subtitle-off"
+                                data-nav="sub-off"
+                                data-primary=move || primary(active_sub.get().is_none())
+                                on:click=move |_| on_sub.call(None)>
+                                {move || t::player_subtitles_off()}
+                            </button>
+                        </li>
+                        <For each=move || subtitles.get() key=|track| track.index
+                            children=move |track| {
+                                let idx = track.index;
+                                let is_text = track.is_text;
+                                view! {
+                                    <li>
+                                        <button
+                                            class="hero-btn track-option"
+                                            class:active=move || active_sub.get() == Some(idx)
+                                            data-testid=format!("subtitle-option-{idx}")
+                                            data-nav=format!("sub-{idx}")
+                                            data-primary=move || primary(active_sub.get() == Some(idx))
+                                            on:click=move |_| on_sub.call(Some(idx))>
+                                            {move || subtitle_label(&track)}
+                                            {(!is_text).then(|| view! {
+                                                <span class="subtitle-warning">
+                                                    {move || t::player_burn_in_warning()}
+                                                </span>
+                                            })}
+                                        </button>
+                                    </li>
+                                }
+                            } />
+                    </ul>
+                </div>
+            })}
         </div>
     }
 }

@@ -111,6 +111,11 @@ fn mount_panel(
     on_sub: Callback<Option<i64>>,
 ) {
     leptos::mount_to(container.clone(), move || {
+        use leptos::create_rw_signal;
+        let audio = create_rw_signal(audio).into();
+        let active_audio = create_rw_signal(active_audio).into();
+        let subtitles = create_rw_signal(subtitles).into();
+        let active_sub = create_rw_signal(active_sub).into();
         leptos::view! {
             <TrackPanel audio active_audio subtitles active_sub on_audio on_sub />
         }
@@ -451,6 +456,33 @@ mod wiring {
         let marked = c.query_selector(".track-panel .track-option.active").unwrap().unwrap();
         assert_eq!(marked.get_attribute("data-testid").as_deref(), Some("subtitle-option-10"));
         assert_eq!(focused_testid().as_deref(), Some("subtitle-option-10"), "focus survives the re-render");
+        c.remove();
+        unmock();
+    }
+
+    #[wasm_bindgen_test]
+    async fn ok_on_audio_keeps_focus_after_the_session_restarts() {
+        let (c, keys) = mount(2, 1).await;
+        press(keys, Direction::Menu);
+        TimeoutFuture::new(30).await;
+        let panel_before = c.query_selector("[data-testid='track-panel']").unwrap().unwrap();
+        press(keys, Direction::Left);
+        TimeoutFuture::new(10).await;
+        press(keys, Direction::Down);
+        TimeoutFuture::new(10).await;
+        assert_eq!(focused_testid().as_deref(), Some("audio-option-2"));
+        press(keys, Direction::Select);
+        // The restart renegotiates (mocked /play) and sets the lists again.
+        TimeoutFuture::new(200).await;
+        assert_eq!(focused_testid().as_deref(), Some("audio-option-2"), "focus survives the restart");
+        let panel_after = c.query_selector("[data-testid='track-panel']").unwrap().unwrap();
+        assert!(panel_before.is_same_node(Some(&panel_after)), "panel must not be rebuilt");
+        let marked = c.query_selector(".track-col-audio .track-option.active").unwrap().unwrap();
+        assert_eq!(marked.get_attribute("data-testid").as_deref(), Some("audio-option-2"));
+        // And the keys still work from there.
+        press(keys, Direction::Up);
+        TimeoutFuture::new(10).await;
+        assert_eq!(focused_testid().as_deref(), Some("audio-option-1"));
         c.remove();
         unmock();
     }

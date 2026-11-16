@@ -709,11 +709,6 @@ pub fn PlayerView(
             n
         });
     }
-    // The panel is redrawn with the new active choice after every pick; put
-    // focus back on the picked pill (the active one) in the same column.
-    let refocus = move |column: &'static str| {
-        dom_nav::after_render(move || dom_nav::enter(column, &panel_key()));
-    };
     let open_panel = move || {
         panel_gen.set(next_panel_gen());
         panel_open.set(true);
@@ -801,18 +796,12 @@ pub fn PlayerView(
             </div>
             {move || panel_open.get().then(|| view! {
                 <TrackPanel
-                    audio=audio_tracks.get()
-                    active_audio=chosen_audio.get().or(default_audio.get())
-                    subtitles=subtitles.get()
-                    active_sub=active_sub.get()
-                    on_audio=Callback::new(move |sel| {
-                        on_audio_select.call(sel);
-                        refocus(AUDIO_COLUMN);
-                    })
-                    on_sub=Callback::new(move |sel| {
-                        on_sub_select.call(sel);
-                        refocus(SUBS_COLUMN);
-                    }) />
+                    audio=audio_tracks.into()
+                    active_audio=Signal::derive(move || chosen_audio.get().or(default_audio.get()))
+                    subtitles=subtitles.into()
+                    active_sub=active_sub.into()
+                    on_audio=on_audio_select
+                    on_sub=on_sub_select />
             })}
         </div>
     }
