@@ -315,6 +315,8 @@ mod wiring {
     use home_player_web::components::player_view::PlayerView;
     use home_player_web::nav::Direction;
     use leptos::Callback;
+    use std::cell::Cell;
+    use std::rc::Rc;
     use wasm_bindgen::JsCast;
     use wasm_bindgen_test::*;
 
@@ -367,8 +369,13 @@ mod wiring {
     async fn mount(
         audio: usize,
         subs: usize,
-    ) -> (web_sys::HtmlElement, leptos::RwSignal<(u32, Direction)>) {
+    ) -> (web_sys::HtmlElement, leptos::RwSignal<(u32, Direction)>, Rc<Cell<u32>>) {
         mock_play(audio, subs);
+        let closes = Rc::new(Cell::new(0u32));
+        let on_close = {
+            let closes = closes.clone();
+            Callback::new(move |_| closes.set(closes.get() + 1))
+        };
         let doc = web_sys::window().unwrap().document().unwrap();
         let container = doc.create_element("div").unwrap().dyn_into::<web_sys::HtmlElement>().unwrap();
         doc.body().unwrap().append_child(&container).unwrap();
@@ -376,11 +383,11 @@ mod wiring {
         leptos::mount_to(container.clone(), move || {
             leptos::view! {
                 <PlayerView play_pause=leptos::create_rw_signal(0u32) url="/play/jellyfin/abc".to_string()
-                    base="http://127.0.0.1:9600".to_string() keys on_close=Callback::new(|_| {}) />
+                    base="http://127.0.0.1:9600".to_string() keys on_close />
             }
         });
         TimeoutFuture::new(80).await;
-        (container, keys)
+        (container, keys, closes)
     }
 
     fn focused_testid() -> Option<String> {
@@ -398,7 +405,7 @@ mod wiring {
 
     #[wasm_bindgen_test]
     async fn menu_key_opens_the_panel_on_subtitles_and_columns_switch() {
-        let (c, keys) = mount(2, 2).await;
+        let (c, keys, closes) = mount(2, 2).await;
         press(keys, Direction::Menu);
         TimeoutFuture::new(30).await;
         assert!(panel_open(&c));
@@ -418,6 +425,7 @@ mod wiring {
         press(keys, Direction::Back);
         TimeoutFuture::new(10).await;
         assert!(!panel_open(&c));
+        assert_eq!(closes.get(), 0, "Back closes the panel, not the film");
         c.remove();
         unmock();
     }
@@ -426,7 +434,7 @@ mod wiring {
     /// as the menu key does.
     #[wasm_bindgen_test]
     async fn capsule_tracks_pill_opens_the_panel_focused() {
-        let (c, keys) = mount(2, 2).await;
+        let (c, keys, _) = mount(2, 2).await;
         press(keys, Direction::Up);
         TimeoutFuture::new(10).await;
         press(keys, Direction::Right);
@@ -442,7 +450,7 @@ mod wiring {
 
     #[wasm_bindgen_test]
     async fn audio_only_film_opens_the_panel_on_audio() {
-        let (c, keys) = mount(2, 0).await;
+        let (c, keys, _) = mount(2, 0).await;
         press(keys, Direction::Menu);
         TimeoutFuture::new(30).await;
         assert!(panel_open(&c));
@@ -453,7 +461,7 @@ mod wiring {
 
     #[wasm_bindgen_test]
     async fn nothing_to_choose_means_no_panel() {
-        let (c, keys) = mount(1, 0).await;
+        let (c, keys, _) = mount(1, 0).await;
         press(keys, Direction::Menu);
         TimeoutFuture::new(30).await;
         assert!(!panel_open(&c));
@@ -463,7 +471,7 @@ mod wiring {
 
     #[wasm_bindgen_test]
     async fn ok_picks_and_keeps_the_panel_open_with_the_marker_moved() {
-        let (c, keys) = mount(1, 2).await;
+        let (c, keys, _) = mount(1, 2).await;
         press(keys, Direction::Menu);
         TimeoutFuture::new(30).await;
         press(keys, Direction::Down);
@@ -480,7 +488,7 @@ mod wiring {
 
     #[wasm_bindgen_test]
     async fn ok_on_audio_keeps_focus_after_the_session_restarts() {
-        let (c, keys) = mount(2, 1).await;
+        let (c, keys, _) = mount(2, 1).await;
         press(keys, Direction::Menu);
         TimeoutFuture::new(30).await;
         let panel_before = c.query_selector("[data-testid='track-panel']").unwrap().unwrap();
@@ -501,6 +509,194 @@ mod wiring {
         press(keys, Direction::Up);
         TimeoutFuture::new(10).await;
         assert_eq!(focused_testid().as_deref(), Some("audio-option-1"));
+        c.remove();
+        unmock();
+    }
+
+    fn focused_class_has(class: &str) -> bool {
+        web_sys::window()
+            .unwrap()
+            .document()
+            .unwrap()
+            .active_element()
+            .map(|e| e.class_list().contains(class))
+            .unwrap_or(false)
+    }
+
+    fn element(c: &web_sys::HtmlElement, selector: &str) -> web_sys::HtmlElement {
+        c.query_selector(selector)
+            .unwrap()
+            .unwrap_or_else(|| panic!("{selector} must be present"))
+            .dyn_into::<web_sys::HtmlElement>()
+            .unwrap()
+    }
+
+    fn blur_focus() {
+        if let Some(el) = web_sys::window()
+            .unwrap()
+            .document()
+            .unwrap()
+            .active_element()
+            .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok())
+        {
+            el.blur().unwrap();
+        }
+    }
+
+    /// Up always lands on play/pause, not on the button focused last time.
+    #[wasm_bindgen_test]
+    async fn up_always_lands_on_play_pause() {
+        let (c, keys, _) = mount(2, 2).await;
+        press(keys, Direction::Up);
+        TimeoutFuture::new(10).await;
+        assert!(focused_class_has("capsule-play"));
+        press(keys, Direction::Right);
+        TimeoutFuture::new(10).await;
+        assert_eq!(focused_testid().as_deref(), Some("player-tracks"));
+        press(keys, Direction::Down);
+        TimeoutFuture::new(10).await;
+        press(keys, Direction::Up);
+        TimeoutFuture::new(10).await;
+        assert!(focused_class_has("capsule-play"), "Up must land on play/pause again");
+        c.remove();
+        unmock();
+    }
+
+    /// The "Ljud & text" pill toggles, so a pointer can close what it opened.
+    #[wasm_bindgen_test]
+    async fn tracks_pill_toggles_the_panel() {
+        let (c, _keys, _) = mount(2, 2).await;
+        element(&c, "[data-testid='player-tracks']").click();
+        TimeoutFuture::new(30).await;
+        assert!(panel_open(&c));
+        element(&c, "[data-testid='player-tracks']").click();
+        TimeoutFuture::new(10).await;
+        assert!(!panel_open(&c), "a second click on the pill closes the panel");
+        c.remove();
+        unmock();
+    }
+
+    /// A click on the film closes the panel; one inside the panel does not.
+    #[wasm_bindgen_test]
+    async fn click_on_the_film_closes_the_panel() {
+        let (c, keys, closes) = mount(2, 2).await;
+        press(keys, Direction::Menu);
+        TimeoutFuture::new(30).await;
+        assert!(panel_open(&c));
+        element(&c, ".track-panel .track-heading").click();
+        TimeoutFuture::new(10).await;
+        assert!(panel_open(&c), "a click inside the panel keeps it");
+        element(&c, "video.player-video").click();
+        TimeoutFuture::new(10).await;
+        assert!(!panel_open(&c), "a click on the film closes the panel");
+        assert_eq!(closes.get(), 0, "and leaves the film playing");
+        c.remove();
+        unmock();
+    }
+
+    /// With focus taken out of the panel (a pointer click), Down still walks
+    /// the column there is: an audio-only film has no subtitle column.
+    #[wasm_bindgen_test]
+    async fn step_with_no_focus_uses_the_audio_column_when_alone() {
+        let (c, keys, _) = mount(2, 0).await;
+        press(keys, Direction::Menu);
+        TimeoutFuture::new(30).await;
+        assert_eq!(focused_testid().as_deref(), Some("audio-option-1"));
+        blur_focus();
+        press(keys, Direction::Down);
+        TimeoutFuture::new(10).await;
+        let id = focused_testid().unwrap_or_default();
+        assert!(id.starts_with("audio-option-"), "focus back in the audio column, got {id:?}");
+        c.remove();
+        unmock();
+    }
+
+    fn sub_track_mode(c: &web_sys::HtmlElement, index: i64) -> web_sys::TextTrackMode {
+        c.query_selector(&format!("track[data-sub-index='{index}']"))
+            .unwrap()
+            .unwrap_or_else(|| panic!("track {index} must be present"))
+            .dyn_into::<web_sys::HtmlTrackElement>()
+            .unwrap()
+            .track()
+            .expect("a <track> has a TextTrack")
+            .mode()
+    }
+
+    fn fire(el: &web_sys::EventTarget, name: &str) {
+        el.dispatch_event(&web_sys::Event::new(name).unwrap()).unwrap();
+    }
+
+    /// The chosen text subtitle is a Hidden track (the app draws it), across an
+    /// audio switch too: the restart clears the drawn lines, the new <track>
+    /// comes back Hidden on its loadedmetadata, and the capsule keeps the old
+    /// position while the new source sits at 0.
+    #[wasm_bindgen_test]
+    async fn chosen_subtitle_stays_hidden_across_an_audio_switch() {
+        let (c, keys, _) = mount(2, 1).await;
+        let video = element(&c, "video.player-video");
+        // Somewhere into the film, as the video reports it.
+        press(keys, Direction::Right);
+        fire(&video, "timeupdate");
+        assert_eq!(c.query_selector(".capsule-elapsed").unwrap().unwrap().text_content().as_deref(), Some("0:10"));
+        // Pick the subtitle from the panel.
+        press(keys, Direction::Menu);
+        TimeoutFuture::new(30).await;
+        press(keys, Direction::Down);
+        TimeoutFuture::new(10).await;
+        assert_eq!(focused_testid().as_deref(), Some("subtitle-option-10"));
+        press(keys, Direction::Select);
+        TimeoutFuture::new(10).await;
+        fire(&video, "loadedmetadata");
+        assert_eq!(sub_track_mode(&c, 10), web_sys::TextTrackMode::Hidden, "the app draws it, not WebKit");
+        // A cue on screen, as the selected track would give.
+        let track_el = c
+            .query_selector("track[data-sub-index='10']")
+            .unwrap()
+            .unwrap()
+            .dyn_into::<web_sys::HtmlTrackElement>()
+            .unwrap();
+        let track = track_el.track().unwrap();
+        track.add_cue(&web_sys::VttCue::new(0.0, 1.0e6, "Hello").unwrap());
+        // A source-less video never runs its cue timeline, so the track's
+        // cues stand in for its active ones.
+        js_sys::Reflect::set(&js_sys::global(), &"__track".into(), &track).unwrap();
+        js_sys::eval(
+            "Object.defineProperty(window.__track, 'activeCues', {get() { return this.cues; }}); delete window.__track;",
+        )
+        .unwrap();
+        fire(&track, "cuechange");
+        let drawn = c.query_selector_all(".subtitle-layer .subtitle-line").unwrap().length();
+        assert_eq!(drawn, 1, "the Hidden track's active cue is drawn by the app");
+        // Pick the other audio track: the session restarts.
+        press(keys, Direction::Left);
+        TimeoutFuture::new(10).await;
+        press(keys, Direction::Down);
+        TimeoutFuture::new(10).await;
+        assert_eq!(focused_testid().as_deref(), Some("audio-option-2"));
+        press(keys, Direction::Select);
+        assert_eq!(
+            c.query_selector_all(".subtitle-layer .subtitle-line").unwrap().length(),
+            0,
+            "the restart clears the drawn lines (had {drawn})"
+        );
+        // The new source starts out at 0; the capsule stays where the film was.
+        let media = video.clone().dyn_into::<web_sys::HtmlMediaElement>().unwrap();
+        media.set_current_time(0.0);
+        assert_eq!(media.current_time(), 0.0);
+        fire(&video, "timeupdate");
+        assert_eq!(
+            c.query_selector(".capsule-elapsed").unwrap().unwrap().text_content().as_deref(),
+            Some("0:10"),
+            "the bar must not jump to 0:00 during an audio switch"
+        );
+        // The renegotiated session brings fresh <track> elements.
+        TimeoutFuture::new(200).await;
+        fire(&video, "loadedmetadata");
+        assert_eq!(sub_track_mode(&c, 10), web_sys::TextTrackMode::Hidden, "the new track is Hidden too");
+        assert_eq!(
+            c.query_selector_all("track[data-sub-index='10']").unwrap().length(),
+            1
+        );
         c.remove();
         unmock();
     }

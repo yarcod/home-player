@@ -529,3 +529,81 @@ async fn holding_a_playing_film_pauses_it() {
     assert_eq!(js_sys::eval("window.__pauses").unwrap().as_f64(), Some(1.0), "held means not playing");
     remove_container(&container);
 }
+
+/// Negotiation that never answers: no source, so no stray `error` keeps the
+/// chrome up while a test drives the video's events by hand.
+fn stall_negotiation() {
+    js_sys::eval("window.__realFetch = window.fetch; window.fetch = () => new Promise(() => {})").unwrap();
+}
+
+fn unstall_negotiation() {
+    js_sys::eval("window.fetch = window.__realFetch; delete window.__realFetch").unwrap();
+}
+
+/// A held film starts clean: no capsule under the black, none between the
+/// release and `playing`, and none after it until someone touches something.
+#[wasm_bindgen_test]
+async fn held_start_never_flashes_the_capsule() {
+    use gloo_timers::future::TimeoutFuture;
+    stall_negotiation();
+    let held = leptos::create_rw_signal(true);
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <PlayerView play_pause=leptos::create_rw_signal(0u32) url="/play/jellyfin/x".to_string()
+                base="http://127.0.0.1:9600".to_string()
+                on_close=Callback::new(|_| {})
+                held=leptos::Signal::from(held) />
+        }
+    });
+    let video = video_of(&container);
+    let spy = js_sys::Function::new_no_args("return Promise.resolve();");
+    js_sys::Reflect::set(&video, &"play".into(), &spy).unwrap();
+    let scrim = container.query_selector("[data-testid='player']").unwrap().unwrap();
+    TimeoutFuture::new(20).await;
+    assert!(scrim.class_list().contains("player-idle"), "held: the capsule counts as hidden");
+    held.set(false);
+    assert!(scrim.class_list().contains("player-idle"), "released, not started: still no capsule");
+    TimeoutFuture::new(50).await;
+    assert!(scrim.class_list().contains("player-idle"), "loading after the release is no reason to show it");
+    fire(&video, "playing");
+    assert!(scrim.class_list().contains("player-idle"), "playing with no key pressed: no capsule");
+    // Input still brings it up.
+    let key = web_sys::KeyboardEvent::new("keydown").unwrap();
+    web_sys::window().unwrap().dispatch_event(&key).unwrap();
+    assert!(!scrim.class_list().contains("player-idle"), "a key brings the capsule up");
+    unstall_negotiation();
+    remove_container(&container);
+}
+
+/// The remote put focus on the capsule, then a pointer click on the film took
+/// it away: the capsule must idle out again rather than stay up for good.
+#[wasm_bindgen_test]
+async fn focus_leaving_the_capsule_lets_it_idle() {
+    use gloo_timers::future::TimeoutFuture;
+    use home_player_web::nav::Direction;
+    stall_negotiation();
+    let keys = leptos::create_rw_signal((0u32, Direction::Back));
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <PlayerView play_pause=leptos::create_rw_signal(0u32) url="/play/jellyfin/x".to_string()
+                base="http://127.0.0.1:9600".to_string() keys
+                on_close=Callback::new(|_| {}) />
+        }
+    });
+    let video = video_of(&container);
+    TimeoutFuture::new(20).await;
+    fire(&video, "playing");
+    press(keys, Direction::Up);
+    TimeoutFuture::new(10).await;
+    let active = web_sys::window().unwrap().document().unwrap().active_element().unwrap();
+    assert!(active.class_list().contains("capsule-play"));
+    // What a pointer press on the (unfocusable) film does to the focus.
+    active.dyn_into::<web_sys::HtmlElement>().unwrap().blur().unwrap();
+    let scrim = container.query_selector("[data-testid='player']").unwrap().unwrap();
+    TimeoutFuture::new(CHROME_IDLE_MS + 300).await;
+    assert!(scrim.class_list().contains("player-idle"), "focus gone from the capsule: it idles out");
+    unstall_negotiation();
+    remove_container(&container);
+}
