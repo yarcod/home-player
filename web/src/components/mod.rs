@@ -9,6 +9,7 @@ pub mod overlay;
 pub mod rail;
 pub mod series;
 pub mod settings;
+pub mod player_capsule;
 pub mod player_view;
 pub mod subtitle_layer;
 pub mod track_panel;

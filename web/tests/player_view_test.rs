@@ -76,10 +76,25 @@ fn dom_player_view_renders_video_element() {
     remove_container(&container);
 }
 
-/// PlayerView renders the close button with data-testid="player-close".
+/// There is no Close button: Back closes. The capsule is the only chrome.
 #[wasm_bindgen_test]
-fn dom_player_view_renders_close_button() {
-    home_player_web::i18n::init("http://127.0.0.1:1");
+fn dom_player_view_has_capsule_and_no_close_button() {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <PlayerView play_pause=leptos::create_rw_signal(0u32) url="http://example.com/video.mp4".to_string()
+                base="http://127.0.0.1:9600".to_string()
+                on_close=Callback::new(|_| {}) />
+        }
+    });
+    assert!(container.query_selector("[data-testid='player-capsule']").unwrap().is_some());
+    assert!(container.query_selector("[data-testid='player-close']").unwrap().is_none());
+    remove_container(&container);
+}
+
+/// The capsule's play button drives the video and is labelled for what it does.
+#[wasm_bindgen_test]
+fn dom_player_view_capsule_play_button_toggles() {
     home_player_web::i18n::set_language("en");
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
@@ -89,51 +104,25 @@ fn dom_player_view_renders_close_button() {
                 on_close=Callback::new(|_| {}) />
         }
     });
-
-    let btn = container
-        .query_selector("[data-testid='player-close']")
-        .unwrap()
-        .expect("[data-testid='player-close'] must be present");
-
-    assert_eq!(btn.text_content().unwrap_or_default(), "Close");
-    home_player_web::i18n::set_language("sv");
-    assert_eq!(btn.text_content().unwrap_or_default(), "Stäng");
-    home_player_web::i18n::set_language("en");
-
-    remove_container(&container);
-}
-
-/// PlayerView fires the on_close callback when the close button is clicked.
-#[wasm_bindgen_test]
-fn dom_player_view_close_callback_fires() {
-    let container = mount_container();
-    let close_fired = Rc::new(Cell::new(false));
-    let close_fired_clone = close_fired.clone();
-
-    leptos::mount_to(container.clone(), move || {
-        leptos::view! {
-            <PlayerView play_pause=leptos::create_rw_signal(0u32) url="http://example.com/video.mp4".to_string()
-                base="http://127.0.0.1:9600".to_string()
-                on_close=Callback::new(move |_| { close_fired_clone.set(true); }) />
-        }
+    let video = video_of(&container);
+    let played = Rc::new(Cell::new(false));
+    let p = played.clone();
+    let spy = wasm_bindgen::closure::Closure::<dyn FnMut() -> js_sys::Promise>::new(move || {
+        p.set(true);
+        js_sys::Promise::resolve(&wasm_bindgen::JsValue::UNDEFINED)
     });
-
-    let close_btn = container
-        .query_selector("[data-testid='player-close']")
+    js_sys::Reflect::set(&video, &"play".into(), spy.as_ref()).unwrap();
+    let play = container
+        .query_selector("button.capsule-play")
         .unwrap()
-        .expect("[data-testid='player-close'] must be present");
-
-    let html_elem = close_btn
+        .expect("capsule play button")
         .dyn_into::<web_sys::HtmlElement>()
-        .expect("close button must be an HtmlElement");
-
-    html_elem.click();
-
-    assert!(
-        close_fired.get(),
-        "on_close callback must fire when Close button is clicked"
-    );
-
+        .unwrap();
+    assert_eq!(play.get_attribute("aria-label").as_deref(), Some("Play"), "paused at mount");
+    play.click();
+    assert!(played.get(), "the play button must start a paused film");
+    fire(&video, "play");
+    assert_eq!(play.get_attribute("aria-label").as_deref(), Some("Pause"));
     remove_container(&container);
 }
 
@@ -156,9 +145,9 @@ fn dom_player_view_shows_spinner_while_loading() {
     remove_container(&container);
 }
 
-/// No subtitle button when the stream has no subtitle tracks.
+/// No "Ljud & text" pill when there is nothing to choose.
 #[wasm_bindgen_test]
-fn dom_player_view_hides_subtitle_button_without_tracks() {
+fn dom_player_view_hides_tracks_button_without_tracks() {
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
@@ -168,26 +157,8 @@ fn dom_player_view_hides_subtitle_button_without_tracks() {
         }
     });
     assert!(
-        container.query_selector("[data-testid='player-subtitles']").unwrap().is_none(),
-        "subtitle button must be hidden when there are no tracks"
-    );
-    remove_container(&container);
-}
-
-/// No audio button when the stream has no (or only one) audio track.
-#[wasm_bindgen_test]
-fn dom_player_view_hides_audio_button_without_switchable_tracks() {
-    let container = mount_container();
-    leptos::mount_to(container.clone(), move || {
-        leptos::view! {
-            <PlayerView play_pause=leptos::create_rw_signal(0u32) url="http://example.com/video.mp4".to_string()
-                base="http://127.0.0.1:9600".to_string()
-                on_close=Callback::new(|_| {}) />
-        }
-    });
-    assert!(
-        container.query_selector("[data-testid='player-audio']").unwrap().is_none(),
-        "audio button must be hidden when there is nothing to switch to"
+        container.query_selector("[data-testid='player-tracks']").unwrap().is_none(),
+        "the tracks pill must be hidden when there is nothing to switch"
     );
     remove_container(&container);
 }
@@ -458,8 +429,8 @@ async fn remote_back_closes_the_player() {
     remove_container(&container);
 }
 
-/// Up puts focus on the player's buttons, so the remote can reach them;
-/// Select then presses the focused one.
+/// Up puts focus on the capsule's play button; Select presses it. Back with
+/// it focused drops focus only, and the next Back closes the film.
 #[wasm_bindgen_test]
 async fn remote_up_reaches_the_buttons() {
     use home_player_web::nav::Direction;
@@ -476,15 +447,30 @@ async fn remote_up_reaches_the_buttons() {
             }
         });
     }
+    let video = video_of(&container);
+    let played = Rc::new(Cell::new(0));
+    let p = played.clone();
+    let spy = wasm_bindgen::closure::Closure::<dyn FnMut() -> js_sys::Promise>::new(move || {
+        p.set(p.get() + 1);
+        js_sys::Promise::resolve(&wasm_bindgen::JsValue::UNDEFINED)
+    });
+    js_sys::Reflect::set(&video, &"play".into(), spy.as_ref()).unwrap();
     tick().await;
     press(keys, Direction::Up);
     tick().await;
     let active = web_sys::window().unwrap().document().unwrap().active_element().unwrap();
-    assert_eq!(active.get_attribute("data-testid").as_deref(), Some("player-close"),
-        "with no tracks, Close is the only button");
+    assert!(active.class_list().contains("capsule-play"),
+        "with no tracks, play/pause is the only button");
     press(keys, Direction::Select);
     tick().await;
-    assert_eq!(closed.get(), 1);
+    assert_eq!(played.get(), 1, "Select presses play/pause");
+    assert_eq!(closed.get(), 0);
+    press(keys, Direction::Back);
+    tick().await;
+    assert_eq!(closed.get(), 0, "the first Back only drops focus");
+    press(keys, Direction::Back);
+    tick().await;
+    assert_eq!(closed.get(), 1, "the second Back closes the film");
     remove_container(&container);
 }
 

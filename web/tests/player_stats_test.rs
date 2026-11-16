@@ -80,7 +80,7 @@ async fn the_stats_keep_coming_after_an_audio_change() {
     let first = posts();
     assert!(first >= 2, "the loop posts while playing, posted {first}");
 
-    find(&container, "[data-testid='player-audio']").click();
+    find(&container, "[data-testid='player-tracks']").click();
     TimeoutFuture::new(20).await;
     find(&container, "[data-testid='audio-option-1']").click();
     TimeoutFuture::new(50).await;

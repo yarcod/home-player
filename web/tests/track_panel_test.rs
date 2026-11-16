@@ -422,6 +422,24 @@ mod wiring {
         unmock();
     }
 
+    /// The capsule's "Ljud & text" pill opens the panel and puts focus in it,
+    /// as the menu key does.
+    #[wasm_bindgen_test]
+    async fn capsule_tracks_pill_opens_the_panel_focused() {
+        let (c, keys) = mount(2, 2).await;
+        press(keys, Direction::Up);
+        TimeoutFuture::new(10).await;
+        press(keys, Direction::Right);
+        TimeoutFuture::new(10).await;
+        assert_eq!(focused_testid().as_deref(), Some("player-tracks"));
+        press(keys, Direction::Select);
+        TimeoutFuture::new(30).await;
+        assert!(panel_open(&c));
+        assert_eq!(focused_testid().as_deref(), Some("subtitle-off"));
+        c.remove();
+        unmock();
+    }
+
     #[wasm_bindgen_test]
     async fn audio_only_film_opens_the_panel_on_audio() {
         let (c, keys) = mount(2, 0).await;

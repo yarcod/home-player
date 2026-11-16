@@ -1,4 +1,5 @@
 use crate::api::{negotiate_play, AudioTrack, SubtitleTrack};
+use crate::components::player_capsule::PlayerCapsule;
 use crate::components::subtitle_layer::SubtitleLayer;
 use crate::components::track_panel::{audio_switchable, subtitle_label, TrackPanel};
 use crate::config::resolve_image_url;
@@ -9,7 +10,7 @@ use crate::player::{
 use crate::dom_nav;
 use crate::i18n::t;
 use crate::nav::Direction;
-use crate::player_fmt::{cue_lines, CueSpan};
+use crate::player_fmt::{cue_lines, now_minutes_of_day, CueSpan};
 use crate::player_keys::{player_key, seek_target, PlayerKey, AUDIO_COLUMN, CONTROLS_SCOPE, PANEL_SCOPE, SUBS_COLUMN};
 use crate::reporter::{resume_seconds, send_report, spawn_progress_loop, ReportContext};
 use leptos::*;
@@ -86,10 +87,22 @@ fn next_panel_gen() -> u32 {
     GEN.fetch_add(1, Ordering::Relaxed) + 1
 }
 
+/// The end of the buffered range the playhead is in (the playhead itself
+/// when nothing around it is loaded).
+fn buffered_end(el: &HtmlVideoElement) -> f64 {
+    let at = el.current_time();
+    let ranges = el.buffered();
+    (0..ranges.length())
+        .filter_map(|i| Some((ranges.start(i).ok()?, ranges.end(i).ok()?)))
+        .find(|(start, end)| *start <= at + 0.5 && at <= *end)
+        .map(|(_, end)| end)
+        .unwrap_or(at)
+}
+
 /// Whether the player's own buttons and the pointer are hidden. Only while
 /// the film is actually playing and nobody has touched anything for
 /// `CHROME_IDLE_MS`: paused, an open track panel, the spinner and an error all
-/// keep them up. The native video controls hide themselves on the same cue.
+/// keep them up. The capsule fades on the same cue.
 pub fn chrome_hidden(playing: bool, idle: bool, menu_open: bool, busy: bool) -> bool {
     playing && idle && !menu_open && !busy
 }
@@ -129,6 +142,12 @@ pub fn PlayerView(
     /// The film has played to its end.
     #[prop(optional)]
     on_ended: Option<Callback<()>>,
+    /// The playing item's title, for the capsule's top line.
+    #[prop(optional, into)]
+    title: MaybeSignal<Option<String>>,
+    /// The item's second line (an episode's "S1 E2 · …"), after the title.
+    #[prop(optional, into)]
+    subtitle: MaybeSignal<Option<String>>,
 ) -> impl IntoView {
     let video_ref: NodeRef<Video> = create_node_ref();
     let attach_handle: Rc<RefCell<Option<AttachHandle>>> = Rc::new(RefCell::new(None));
@@ -148,6 +167,12 @@ pub fn PlayerView(
     let status = create_rw_signal(PlayerStatus::Loading);
     // Whether the film is running, from the video's own events.
     let playing = create_rw_signal(false);
+    // What the capsule shows, from the video's own events (a seek key moves
+    // `position` at once, before `seeked`).
+    let position = create_rw_signal(0.0_f64);
+    let duration = create_rw_signal(f64::NAN);
+    let buffered = create_rw_signal(0.0_f64);
+    let paused = create_rw_signal(true);
     let subtitles = create_rw_signal(Vec::<SubtitleTrack>::new());
     // Selected subtitle stream index (None = off). Text tracks toggle
     // locally; a bitmap index means the server is burning it in.
@@ -423,7 +448,23 @@ pub fn PlayerView(
                 if t.is_finite() && t > 0.0 {
                     last_position.set(t);
                 }
+                if t.is_finite() {
+                    position.set(t);
+                }
             }
+        }
+    };
+    // Unknown (NaN) or a live stream (Infinity) both come through as is; the
+    // capsule then shows no remaining time and no end.
+    let on_durationchange = move |_| {
+        if let Some(el) = video_ref.get_untracked() {
+            duration.set(el.duration());
+        }
+    };
+    // The end of the buffered range the playhead is in.
+    let on_progress = move |_| {
+        if let Some(el) = video_ref.get_untracked() {
+            buffered.set(buffered_end(&el));
         }
     };
 
@@ -547,14 +588,27 @@ pub fn PlayerView(
         let progress_now = progress_now.clone();
         move |_| {
             playing.set(false);
+            paused.set(true);
             progress_now()
         }
     };
     let on_play = {
         let progress_now = progress_now.clone();
-        move |_| progress_now()
+        move |_| {
+            paused.set(false);
+            progress_now()
+        }
     };
-    let on_seeked = move |_| progress_now();
+    let on_seeked = move |_| {
+        if let Some(el) = video_ref.get_untracked() {
+            let t = el.current_time();
+            if t.is_finite() {
+                position.set(t);
+            }
+            buffered.set(buffered_end(&el));
+        }
+        progress_now()
+    };
 
     // Transport keys go through the app's single input handler like
     // everything else, arriving here as a signal rather than as a second
@@ -576,9 +630,12 @@ pub fn PlayerView(
 
     // Auto-hide. `playing` follows the video's own events; `idle` turns on
     // CHROME_IDLE_MS after the last pointer move or key, so a remote switched
-    // from air mouse to d-pad mid-film no longer leaves the pointer and Close
+    // from air mouse to d-pad mid-film no longer leaves the pointer and capsule
     // on top of it.
     let idle = create_rw_signal(false);
+    // The pointer resting on the capsule holds it up; a remote key means the
+    // pointer is parked, not pointing, so it lets go.
+    let hovering = create_rw_signal(false);
     let idle_timer: Rc<RefCell<Option<leptos::leptos_dom::helpers::TimeoutHandle>>> =
         Rc::new(RefCell::new(None));
     let wake: Rc<dyn Fn()> = {
@@ -599,7 +656,10 @@ pub fn PlayerView(
     wake();
     let key_listener = {
         let wake = wake.clone();
-        window_event_listener(ev::keydown, move |_| wake())
+        window_event_listener(ev::keydown, move |_| {
+            hovering.set(false);
+            wake()
+        })
     };
     // Same-position moves are the browser re-announcing a pointer nobody
     // touched; they must not keep the chrome up.
@@ -627,6 +687,34 @@ pub fn PlayerView(
     // Focus on the player's own buttons, from the remote: they must not
     // fade out from under it.
     let on_controls = create_rw_signal(false);
+    let toggle_pause = move || {
+        if let Some(video) = video_ref.get_untracked() {
+            if video.paused() {
+                let _ = video.play();
+            } else {
+                let _ = video.pause();
+            }
+        }
+    };
+    // The capsule moves with the press, not when the video gets round to `seeked`.
+    let seek_to = move |to: f64| {
+        if let Some(video) = video_ref.get_untracked() {
+            video.set_current_time(to);
+            position.set(to);
+        }
+    };
+    // Opens the "Ljud & text" panel and puts focus in it, subtitles first when
+    // there are any, else audio. Nothing to choose: no panel.
+    let open_panel = move || {
+        if audio_switchable(&audio_tracks.get_untracked()) || !subtitles.get_untracked().is_empty() {
+            panel_gen.set(next_panel_gen());
+            panel_open.set(true);
+            dom_nav::after_render(move || {
+                let column = if dom_nav::has_controls(SUBS_COLUMN) { SUBS_COLUMN } else { AUDIO_COLUMN };
+                dom_nav::enter(column, &panel_key());
+            });
+        }
+    };
     if let Some(keys) = keys {
         let wake = wake.clone();
         create_effect(move |prev: Option<u32>| {
@@ -634,6 +722,7 @@ pub fn PlayerView(
             if prev.is_none() || prev == Some(n) {
                 return n;
             }
+            hovering.set(false);
             wake();
             let menu = panel_open.get_untracked();
             let on_buttons = dom_nav::has_focus(CONTROLS_SCOPE);
@@ -641,46 +730,24 @@ pub fn PlayerView(
             match player_key(dir, menu, on_buttons) {
                 PlayerKey::Seek(by) => {
                     if let Some(video) = video_ref.get_untracked() {
-                        video.set_current_time(seek_target(video.current_time(), by, video.duration()));
+                        seek_to(seek_target(video.current_time(), by, video.duration()));
                     }
                 }
-                PlayerKey::TogglePause => {
-                    if let Some(video) = video_ref.get_untracked() {
-                        if video.paused() {
-                            let _ = video.play();
-                        } else {
-                            let _ = video.pause();
-                        }
-                    }
-                }
+                PlayerKey::TogglePause => toggle_pause(),
                 PlayerKey::EnterControls => {
                     dom_nav::enter(CONTROLS_SCOPE, "player-controls");
                     on_controls.set(dom_nav::has_focus(CONTROLS_SCOPE));
                 }
                 PlayerKey::StepControls(d) => dom_nav::step(CONTROLS_SCOPE, d),
+                // "Ljud & text" focuses the panel it opens itself (open_panel).
                 PlayerKey::ActivateControl => {
                     dom_nav::activate(CONTROLS_SCOPE);
-                    // A menu it opened takes focus once it is drawn.
-                    dom_nav::after_render(move || {
-                        let column = if dom_nav::has_controls(SUBS_COLUMN) { SUBS_COLUMN } else { AUDIO_COLUMN };
-                        dom_nav::enter(column, &panel_key());
-                    });
                 }
                 PlayerKey::LeaveControls => {
                     dom_nav::release(CONTROLS_SCOPE);
                     on_controls.set(false);
                 }
-                PlayerKey::OpenPanel => {
-                    if audio_switchable(&audio_tracks.get_untracked()) || !subtitles.get_untracked().is_empty() {
-                        panel_gen.set(next_panel_gen());
-                        panel_open.set(true);
-                        dom_nav::after_render(move || {
-                            // Subtitles first when there are any, else audio.
-                            let column = if dom_nav::has_controls(SUBS_COLUMN) { SUBS_COLUMN } else { AUDIO_COLUMN };
-                            dom_nav::enter(column, &panel_key());
-                        });
-                    }
-                }
+                PlayerKey::OpenPanel => open_panel(),
                 PlayerKey::StepMenu(d) => {
                     let column = if dom_nav::has_focus(AUDIO_COLUMN) { AUDIO_COLUMN } else { SUBS_COLUMN };
                     dom_nav::step(column, d);
@@ -709,25 +776,70 @@ pub fn PlayerView(
             n
         });
     }
-    let open_panel = move || {
-        panel_gen.set(next_panel_gen());
-        panel_open.set(true);
-    };
     let hide_chrome = move || {
         chrome_hidden(
             playing.get(),
             idle.get(),
-            panel_open.get() || on_controls.get(),
+            panel_open.get() || on_controls.get() || hovering.get(),
             status.get() != PlayerStatus::Ready,
         )
     };
+    let capsule_up = create_memo(move |_| !hide_chrome());
+
+    // "slutar" follows the wall clock while the capsule is up, paused included.
+    let clock = create_rw_signal(now_minutes_of_day());
+    let clock_timer: Rc<RefCell<Option<leptos::leptos_dom::helpers::IntervalHandle>>> =
+        Rc::new(RefCell::new(None));
+    {
+        let clock_timer = clock_timer.clone();
+        create_effect(move |_| {
+            let up = capsule_up.get();
+            if let Some(old) = clock_timer.borrow_mut().take() {
+                old.clear();
+            }
+            if up {
+                clock.set(now_minutes_of_day());
+                if let Ok(handle) = leptos::leptos_dom::helpers::set_interval_with_handle(
+                    move || clock.set(now_minutes_of_day()),
+                    std::time::Duration::from_secs(1),
+                ) {
+                    *clock_timer.borrow_mut() = Some(handle);
+                }
+            }
+        });
+    }
+    on_cleanup(move || {
+        if let Some(handle) = clock_timer.borrow_mut().take() {
+            handle.clear();
+        }
+    });
+    let on_hover = {
+        let wake = wake.clone();
+        Callback::new(move |over: bool| {
+            hovering.set(over);
+            // Leaving starts the idle countdown afresh.
+            if !over {
+                wake();
+            }
+        })
+    };
+    // A click on the film only brings the capsule up; it never pauses, so a
+    // wobbly air mouse can't stop the film by accident.
+    let on_scrim_click = {
+        let wake = wake.clone();
+        move |_| wake()
+    };
+    let show_tracks = Signal::derive(move || {
+        audio_switchable(&audio_tracks.get()) || !subtitles.get().is_empty()
+    });
 
     let base_for_tracks = base.clone();
     view! {
         <div class="player-scrim" class:held=move || held.map(|h| h.get()).unwrap_or(false)
             class:player-idle=hide_chrome
-            data-testid="player">
-            <video node_ref=video_ref class="player-video" controls
+            data-testid="player"
+            on:click=on_scrim_click>
+            <video node_ref=video_ref class="player-video"
                 autoplay=move || !held.map(|h| h.get_untracked()).unwrap_or(false)
                 playsinline=true
                 crossorigin="anonymous"
@@ -740,6 +852,8 @@ pub fn PlayerView(
                 on:play=on_play
                 on:seeked=on_seeked
                 on:timeupdate=on_timeupdate
+                on:durationchange=on_durationchange
+                on:progress=on_progress
                 on:ended=move |_| {
                     if let Some(cb) = on_ended {
                         cb.call(());
@@ -763,7 +877,7 @@ pub fn PlayerView(
                         .collect_view()
                 }}
             </video>
-            <SubtitleLayer lines=cue_text.into() raised=Signal::derive(move || !hide_chrome()) />
+            <SubtitleLayer lines=cue_text.into() raised=capsule_up.into() />
             {move || (status.get() == PlayerStatus::Loading).then(|| view! {
                 <div class="player-spinner" data-testid="player-spinner"></div>
             })}
@@ -782,18 +896,19 @@ pub fn PlayerView(
                 }),
                 _ => None,
             }}
-            <div class="player-controls-top">
-                {move || audio_switchable(&audio_tracks.get()).then(|| view! {
-                    <button class="player-audio" data-testid="player-audio" data-nav="audio"
-                        on:click=move |_| open_panel()>{move || t::player_audio()}</button>
-                })}
-                {move || (!subtitles.get().is_empty()).then(|| view! {
-                    <button class="player-subtitles" data-testid="player-subtitles" data-nav="subtitles" data-primary=""
-                        on:click=move |_| open_panel()>{move || t::player_subtitles()}</button>
-                })}
-                <button class="player-close" data-testid="player-close" data-nav="close"
-                    on:click=move |_| on_close.call(())>{move || t::player_close()}</button>
-            </div>
+            <PlayerCapsule
+                title=Signal::derive(move || title.get())
+                subtitle=Signal::derive(move || subtitle.get())
+                position=position.into()
+                duration=duration.into()
+                buffered=buffered.into()
+                paused=paused.into()
+                show_tracks=show_tracks
+                clock=clock.into()
+                on_toggle=Callback::new(move |_| toggle_pause())
+                on_seek_to=Callback::new(move |to: f64| seek_to(seek_target(to, 0.0, duration.get_untracked())))
+                on_tracks=Callback::new(move |_| open_panel())
+                on_hover=on_hover />
             {move || panel_open.get().then(|| view! {
                 <TrackPanel
                     audio=audio_tracks.into()

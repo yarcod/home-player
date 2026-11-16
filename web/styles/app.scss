@@ -129,8 +129,8 @@ body.keys .browse-grid, body.keys .alpha-rail, body.keys .series-body, body.keys
 // Pointing is focusing: whatever a click would do looks the same either way. Not
 // once the remote has taken over, when a parked pointer means nothing.
 .hero-btn.focused, .hero-btn:focus, .gpu-profile-btn:focus, .browse-chip:focus, .filter-chip:focus, .filter-option:focus,
-.launch-confirm:focus, .launch-cancel:focus, .overlay-source:focus, .series-season:focus, .player-close:focus,
-.player-subtitles:focus, .player-audio:focus,
+.launch-confirm:focus, .launch-cancel:focus, .overlay-source:focus, .series-season:focus, .capsule-play:focus,
+.capsule-tracks:focus,
 body:not(.keys) .hero-btn:hover,
 body:not(.keys) .gpu-profile-btn:hover,
 body:not(.keys) .browse-chip:hover,
@@ -140,9 +140,8 @@ body:not(.keys) .launch-confirm:hover,
 body:not(.keys) .launch-cancel:hover,
 body:not(.keys) .overlay-source:hover,
 body:not(.keys) .series-season:hover,
-body:not(.keys) .player-close:hover,
-body:not(.keys) .player-subtitles:hover,
-body:not(.keys) .player-audio:hover {
+body:not(.keys) .capsule-play:hover,
+body:not(.keys) .capsule-tracks:hover {
   outline: none; background: var(--paper); color: var(--ink); border-color: var(--paper); transform: scale(1.05);
   box-shadow: 0 0 0 .5rem color-mix(in oklab, var(--paper) 35%, transparent), 0 1.2rem 5rem var(--glow); }
 
@@ -453,14 +452,45 @@ body:not(.keys) .overlay-panel .hero-btn:hover, body:not(.keys) .overlay-panel .
   transition: bottom .4s ease;
   &.raised { bottom: 20rem; }
 }
-.player-controls-top { position: absolute; top: 2.4rem; right: 2.4rem; display: flex; gap: 1.2rem;
-                       transition: opacity .25s ease; }
-// Playing and left alone: the buttons fade and the pointer goes (see
+// The glass capsule along the bottom (see components/player_capsule.rs): play/pause,
+// elapsed, title over the bar, remaining, "Ljud & text". No scrim over the film, so
+// the glass has to read on its own when the webview draws no blur.
+.player-capsule { position: absolute; left: 8rem; right: 8rem; bottom: 5rem; z-index: 3; height: 11rem;
+                  display: flex; align-items: center; gap: 3rem; padding: 0 2.2rem; border-radius: 99rem;
+                  background: rgba(24,18,28,.55); @include frosted(2.6rem);
+                  box-shadow: inset 0 0 0 .2rem color-mix(in oklab, var(--paper) 18%, transparent), 0 2rem 6rem #0008;
+                  transition: opacity .4s ease; }
+// Playing and left alone: the capsule fades and the pointer goes (see
 // chrome_hidden in player_view.rs).
-.player-idle .player-controls-top { opacity: 0; pointer-events: none; transition-duration: .6s; }
+.player-idle .player-capsule { opacity: 0; pointer-events: none; }
 .player-idle, .player-idle * { cursor: none !important; }
-.player-close, .player-subtitles, .player-audio { padding: 1rem 2.4rem; border: .15rem solid rgba(255,255,255,.3); border-radius: 99rem;
-                                                  font-weight: 600; background: rgba(40,40,40,.7); color: var(--paper); outline: none; }
+.capsule-play, .capsule-tracks { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 1.2rem;
+                                 height: 6.4rem; padding: 0 2.8rem; border: .15rem solid transparent; border-radius: 99rem;
+                                 font-size: 2.4rem; font-weight: 600; white-space: nowrap; color: var(--paper); outline: none;
+                                 background: color-mix(in oklab, var(--paper) 14%, rgba(20,16,24,.55));
+                                 box-shadow: inset 0 0 0 .2rem color-mix(in oklab, var(--paper) 22%, transparent);
+                                 transition: transform .18s ease, background .18s ease, box-shadow .18s ease; }
+.capsule-play { width: 6.4rem; padding: 0; }
+.capsule-play svg, .capsule-tracks svg { width: 2.6rem; height: 2.6rem; flex: none; }
+.capsule-time { flex: none; white-space: nowrap; font-size: 2.2rem; font-variant-numeric: tabular-nums;
+                color: color-mix(in oklab, var(--paper) 80%, transparent); }
+.capsule-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+// Holds its height with no title, so the bar never jumps up.
+.capsule-row { display: flex; align-items: baseline; gap: 2rem; min-height: 3.1rem; margin-bottom: 1rem; }
+.capsule-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.capsule-title { font-size: 2.8rem; font-weight: 600; line-height: 1.1; }
+.capsule-subtitle { margin-left: 1.4rem; font-size: 2.1rem; color: var(--text-dim); }
+.capsule-ends { flex: none; margin-left: auto; white-space: nowrap; font-size: 2.1rem; font-variant-numeric: tabular-nums;
+                color: var(--text-dim); }
+.capsule-bar { position: relative; height: .8rem; border-radius: 99rem; background: color-mix(in oklab, var(--paper) 28%, transparent); }
+// A taller target than the line itself, for an air mouse.
+.capsule-bar::before { content: ""; position: absolute; inset: -1.6rem 0; }
+.capsule-buffered, .capsule-fill { position: absolute; inset: 0 auto 0 0; border-radius: inherit; pointer-events: none; }
+.capsule-buffered { background: color-mix(in oklab, var(--paper) 42%, transparent); }
+.capsule-fill { background: var(--paper); box-shadow: 0 0 1.4rem var(--glow); }
+.capsule-head { position: absolute; top: 50%; width: 2rem; height: 2rem; margin: -1rem 0 0 -1rem; border-radius: 50%;
+                background: var(--paper); pointer-events: none;
+                box-shadow: 0 0 0 .5rem color-mix(in oklab, var(--paper) 35%, transparent), 0 0 3rem var(--glow); }
 .player-spinner, .launch-spinner { width: 8rem; height: 8rem; border-radius: 50%; border: .5rem solid rgba(255,255,255,.2);
                                    border-top-color: var(--paper); animation: player-spin .9s linear infinite; }
 .player-spinner { position: absolute; top: 50%; left: 50%; margin: -4rem 0 0 -4rem; pointer-events: none; }
