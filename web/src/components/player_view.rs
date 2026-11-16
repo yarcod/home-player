@@ -37,10 +37,12 @@ impl CueBinding {
 }
 
 /// The text of a track's active cues, one cue after another, as cleaned lines.
-fn active_cue_lines(track: &TextTrack) -> Vec<Vec<CueSpan>> {
-    let Some(cues) = track.active_cues() else {
-        return Vec::new();
-    };
+pub fn active_cue_lines(track: &TextTrack) -> Vec<Vec<CueSpan>> {
+    track.active_cues().map(|c| cue_list_lines(&c)).unwrap_or_default()
+}
+
+/// Cue texts of a cue list, joined by newlines and cleaned into lines.
+pub fn cue_list_lines(cues: &web_sys::TextTrackCueList) -> Vec<Vec<CueSpan>> {
     let texts: Vec<String> = (0..cues.length())
         .filter_map(|i| cues.get(i))
         .filter_map(|c| c.dyn_into::<web_sys::VttCue>().ok())
@@ -424,6 +426,7 @@ pub fn PlayerView(
         let attach_handle = attach_handle.clone();
         let last_position = last_position.clone();
         let negotiate_and_attach = negotiate_and_attach.clone();
+        let cue_binding = cue_binding.clone();
         Rc::new(move |burn_in, audio| {
             let position = last_position.get();
             // Pin the source we were playing: Jellyfin only honors an
@@ -447,6 +450,10 @@ pub fn PlayerView(
             if let Some(handle) = attach_handle.borrow_mut().take() {
                 let el = video_ref.get_untracked();
                 handle.detach(el.as_deref());
+            }
+            // Unbind first so the old track cannot refill the layer.
+            if let Some(old) = cue_binding.borrow_mut().take() {
+                old.unbind();
             }
             cue_text.set(Vec::new());
             status.set(PlayerStatus::Loading);

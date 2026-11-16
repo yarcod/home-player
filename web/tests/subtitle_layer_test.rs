@@ -53,7 +53,7 @@ fn subtitle_layer_raised_class_follows_signal() {
 }
 
 #[wasm_bindgen_test]
-fn player_view_never_shows_native_cues() {
+fn apply_text_modes_hides_the_active_track() {
     let doc = web_sys::window().unwrap().document().unwrap();
     let video = doc.create_element("video").unwrap();
     let mk = |idx: i64| {
@@ -72,5 +72,21 @@ fn player_view_never_shows_native_cues() {
     assert_eq!(active.mode(), web_sys::TextTrackMode::Hidden);
     assert_eq!(t2.track().unwrap().mode(), web_sys::TextTrackMode::Hidden);
     assert_eq!(t1.track().unwrap().mode(), web_sys::TextTrackMode::Disabled);
+    video.remove();
+}
+
+#[wasm_bindgen_test]
+fn cue_list_lines_reads_cue_text() {
+    let doc = web_sys::window().unwrap().document().unwrap();
+    let video: web_sys::HtmlVideoElement = doc.create_element("video").unwrap().dyn_into().unwrap();
+    doc.body().unwrap().append_child(&video).unwrap();
+    let track = video.add_text_track(web_sys::TextTrackKind::Subtitles);
+    track.set_mode(web_sys::TextTrackMode::Hidden);
+    let cue = web_sys::VttCue::new(0.0, 100.0, "<i>Run</i>, Frodo\nnow").unwrap();
+    track.add_cue(&cue);
+    let lines = home_player_web::components::player_view::cue_list_lines(&track.cues().unwrap());
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0][0], span("Run", true));
+    assert_eq!(lines[1][0], span("now", false));
     video.remove();
 }
