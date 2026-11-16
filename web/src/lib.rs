@@ -748,7 +748,7 @@ fn activate_item(
     spawn_local(async move {
         match dispatch(&action).await {
             Ok(DispatchOutcome::Play(url)) => {
-                launcher.now_playing.set(Some((item.title.clone(), item.subtitle.clone())));
+                launcher.set_now_playing(&item);
                 playing.set(Some(url));
             }
             // Spec R5: `details` opens the detail overlay for the item.
@@ -2161,11 +2161,11 @@ pub fn App() -> impl IntoView {
                                     let started_game_launch = play_hero_game(&hi_for_play);
                                     if !started_game_launch {
                                         let action = hi_for_play.action.clone();
-                                        let (hi_title, hi_subtitle) = (hi_for_play.title.clone(), hi_for_play.subtitle.clone());
+                                        let hi_item = hi_for_play.clone();
                                         spawn_local(async move {
                                             match dispatch(&action).await {
                                                 Ok(DispatchOutcome::Play(url)) => {
-                                                    launcher.now_playing.set(Some((hi_title, hi_subtitle)));
+                                                    launcher.set_now_playing(&hi_item);
                                                     playing.set(Some(url));
                                                 }
                                                 // Unreachable from the hero: HeroBanner hides its
@@ -2382,7 +2382,7 @@ pub fn App() -> impl IntoView {
                             spawn_local(async move {
                                 match dispatch(&action).await {
                                     Ok(DispatchOutcome::Play(url)) => {
-                                        launcher.now_playing.set(Some((item.title.clone(), item.subtitle.clone())));
+                                        launcher.set_now_playing(&item);
                                         playing.set(Some(url));
                                     }
                                     Ok(_) => {}
@@ -2413,7 +2413,7 @@ pub fn App() -> impl IntoView {
                                 spawn_local(async move {
                                     match dispatch(&action).await {
                                         Ok(DispatchOutcome::Play(url)) => {
-                                            launcher.now_playing.set(Some((it.title.clone(), it.subtitle.clone())));
+                                            launcher.set_now_playing(&it);
                                             playing.set(Some(url));
                                             overlay.set(None);
                                         }

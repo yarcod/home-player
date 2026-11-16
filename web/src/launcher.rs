@@ -226,6 +226,11 @@ impl Launcher {
         self.stream_stopped.set_value(Some(Rc::new(f)));
     }
 
+    /// Remember what is playing, for the player's capsule.
+    pub fn set_now_playing(&self, item: &Item) {
+        self.now_playing.set(Some((item.title.clone(), item.subtitle.clone())));
+    }
+
     /// A launch is on screen and owns the remote: Back abandons it.
     pub fn active(&self) -> bool {
         !matches!(self.phase.get_untracked(), Phase::Idle | Phase::Content)
@@ -254,7 +259,7 @@ impl Launcher {
             wait,
         }));
         self.frame_rate.set_value(None);
-        self.now_playing.set(Some((item.title.clone(), item.subtitle.clone())));
+        self.set_now_playing(item);
         self.run.update_value(|r| *r = r.wrapping_add(1));
         self.send(Event::Pressed(Kind::Film));
     }
@@ -780,9 +785,9 @@ impl Launcher {
                 self.run.update_value(|r| *r = r.wrapping_add(1));
                 let run = self.run.get_value();
                 // After a timeout nothing aborted the load.
+                self.now_playing.set(None);
                 if self.held.get_untracked() {
                     self.playing.set(None);
-                    self.now_playing.set(None);
                     self.held.set(false);
                 }
                 self.from_start.set(false);

@@ -306,21 +306,97 @@ fn a_failure_says_how_to_get_out_in_swedish() {
     home_player_web::i18n::set_language("en");
 }
 
-#[wasm_bindgen_test]
-fn the_playing_film_s_title_reaches_the_player_and_goes_with_it() {
-    let playing = create_rw_signal(None::<String>);
-    let launcher = Launcher::new(playing, create_rw_signal(None::<Opening>));
-    let item: Item = serde_json::from_str(
+fn titled_film() -> Item {
+    serde_json::from_str(
         r#"{"id":"jellyfin:ep:e","title":"Test Film","subtitle":"S1 E2","type":"movie","action":{"type":"url","value":"/play/jellyfin/e"}}"#,
     )
+    .unwrap()
+}
+
+fn mount_div() -> web_sys::HtmlElement {
+    use wasm_bindgen::JsCast;
+    let doc = web_sys::window().unwrap().document().unwrap();
+    let c = doc.create_element("div").unwrap().dyn_into::<web_sys::HtmlElement>().unwrap();
+    doc.body().unwrap().append_child(&c).unwrap();
+    c
+}
+
+fn text_of(c: &web_sys::HtmlElement, sel: &str) -> Option<String> {
+    c.query_selector(sel).unwrap().and_then(|e| e.text_content())
+}
+
+/// The wiring lib.rs uses: the capsule's title and subtitle derive from the launcher.
+#[wasm_bindgen_test]
+fn playing_a_film_shows_its_title_in_the_capsule() {
+    use home_player_web::components::player_view::PlayerView;
+    let launcher = Launcher::new(create_rw_signal(None::<String>), create_rw_signal(None::<Opening>));
+    let c = mount_div();
+    leptos::mount_to(c.clone(), move || {
+        view! {
+            <PlayerView play_pause=create_rw_signal(0u32) url="http://example.com/video.mp4".to_string()
+                base="http://example.com".to_string()
+                title=Signal::derive(move || launcher.now_playing.get().map(|n| n.0))
+                subtitle=Signal::derive(move || launcher.now_playing.get().and_then(|n| n.1))
+                on_close=Callback::new(|_| {}) />
+        }
+    });
+    assert_eq!(text_of(&c, ".capsule-title"), None);
+    launcher.play_film(&titled_film(), PlayFrom::Start, Source::default());
+    assert_eq!(text_of(&c, ".capsule-title").as_deref(), Some("Test Film"));
+    assert_eq!(text_of(&c, ".capsule-subtitle").as_deref(), Some("S1 E2"));
+    c.remove();
+}
+
+/// A film that actually started (matched, settled) clears its title when it leaves.
+#[wasm_bindgen_test]
+async fn a_film_that_played_clears_its_title_on_leaving() {
+    use gloo_timers::future::TimeoutFuture;
+    use home_player_web::transition::Event;
+    use wasm_bindgen::JsCast;
+    js_sys::eval(
+        r#"
+        window.__settles = [];
+        window.__HOMEPLAYER_BRIDGE__ = {
+            capabilities: () => [],
+            launch: () => Promise.resolve(),
+            setRefresh: () => new Promise((resolve) => window.__settles.push(resolve)),
+        };
+        "#,
+    )
     .unwrap();
-    assert_eq!(launcher.now_playing.get_untracked(), None);
-    launcher.play_film(&item, PlayFrom::Start, Source::default());
-    assert_eq!(
-        launcher.now_playing.get_untracked(),
-        Some(("Test Film".to_string(), Some("S1 E2".to_string())))
-    );
+    let container = mount_div();
+    let playing = create_rw_signal(None::<String>);
+    let launcher = Launcher::new(playing, create_rw_signal(None::<Opening>));
+    leptos::mount_to(container.clone(), move || view! { <LaunchStage launcher /> });
+    let black: web_sys::HtmlElement = container.query_selector(".launch-black").unwrap().unwrap().dyn_into().unwrap();
+    black.style().set_property("opacity", "0").unwrap();
+    launcher.play_film(&titled_film(), PlayFrom::Start, Source::default());
+    launcher.note_frame_rate(Some(24.0));
+    launcher.send(Event::Ready);
+    launcher.send(Event::LiftDone);
+    let mut waited = 0;
+    while launcher.phase.get_untracked() != Phase::Content && waited < 3_000 {
+        TimeoutFuture::new(20).await;
+        waited += 20;
+    }
+    assert_eq!(launcher.phase.get_untracked(), Phase::Content);
+    let settle = || js_sys::eval("window.__settles.splice(0).forEach(r => r())").unwrap();
+    TimeoutFuture::new(30).await;
+    settle();
+    TimeoutFuture::new(400).await;
+    assert!(playing.get_untracked().is_some());
+    assert!(launcher.now_playing.get_untracked().is_some());
+
     launcher.player_closed();
+    TimeoutFuture::new(400).await;
+    settle();
+    let mut waited = 0;
+    while playing.get_untracked().is_some() && waited < 3_000 {
+        TimeoutFuture::new(20).await;
+        waited += 20;
+    }
     assert_eq!(playing.get_untracked(), None);
     assert_eq!(launcher.now_playing.get_untracked(), None);
+    js_sys::eval("delete window.__HOMEPLAYER_BRIDGE__").unwrap();
+    container.remove();
 }
