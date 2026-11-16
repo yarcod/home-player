@@ -17,7 +17,7 @@ web-sys = { version = "0.3", features = [
   "Event", "KeyboardEvent", "EventTarget", "DomRect", "NodeList",
   "WebSocket", "MessageEvent", "CloseEvent",
   "MediaSource",
-  "HtmlTrackElement", "TextTrack", "TextTrackMode", "NodeList",
+  "HtmlTrackElement", "TextTrack", "TextTrackMode", "TextTrackCue", "TextTrackCueList", "VttCue", "NodeList",
   "ScrollIntoViewOptions", "ScrollBehavior", "ScrollLogicalPosition", "ScrollToOptions",
   "MouseEvent", "Performance", "VisibilityState", "DomTokenList",
   "PopStateEvent",

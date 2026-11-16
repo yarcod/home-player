@@ -163,13 +163,14 @@ fn add_track(video: &web_sys::HtmlVideoElement, sub_index: i64) -> web_sys::Html
 }
 
 #[wasm_bindgen_test]
-fn apply_text_modes_shows_only_the_active_track() {
+fn apply_text_modes_selects_only_the_active_track() {
     let video = make_video();
     let t2 = add_track(&video, 2);
     let t3 = add_track(&video, 3);
     apply_text_modes(&video, Some(3));
     assert_eq!(t2.track().unwrap().mode(), web_sys::TextTrackMode::Disabled);
-    assert_eq!(t3.track().unwrap().mode(), web_sys::TextTrackMode::Showing);
+    // Hidden: cues still load and fire cuechange, the app draws them.
+    assert_eq!(t3.track().unwrap().mode(), web_sys::TextTrackMode::Hidden);
     video.remove();
 }
 

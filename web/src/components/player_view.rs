@@ -1,5 +1,6 @@
 use crate::api::{negotiate_play, AudioTrack, SubtitleTrack};
 use crate::components::audio_menu::{audio_switchable, AudioMenu};
+use crate::components::subtitle_layer::SubtitleLayer;
 use crate::components::subtitle_menu::{subtitle_label, SubtitleMenu};
 use crate::config::resolve_image_url;
 use crate::player::{
@@ -9,13 +10,44 @@ use crate::player::{
 use crate::dom_nav;
 use crate::i18n::t;
 use crate::nav::Direction;
+use crate::player_fmt::{cue_lines, CueSpan};
 use crate::player_keys::{player_key, seek_target, PlayerKey, CONTROLS_SCOPE, PANEL_SCOPE};
 use crate::reporter::{resume_seconds, send_report, spawn_progress_loop, ReportContext};
 use leptos::*;
 use leptos::html::Video;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use web_sys::HtmlVideoElement;
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::JsCast;
+use web_sys::{HtmlVideoElement, TextTrack};
+
+/// A `cuechange` listener on the selected text track. Dropping it (or calling
+/// `unbind`) removes the listener, so a track change never leaves a stale one.
+struct CueBinding {
+    track: TextTrack,
+    listener: Closure<dyn FnMut()>,
+}
+
+impl CueBinding {
+    fn unbind(self) {
+        let _ = self
+            .track
+            .remove_event_listener_with_callback("cuechange", self.listener.as_ref().unchecked_ref());
+    }
+}
+
+/// The text of a track's active cues, one cue after another, as cleaned lines.
+fn active_cue_lines(track: &TextTrack) -> Vec<Vec<CueSpan>> {
+    let Some(cues) = track.active_cues() else {
+        return Vec::new();
+    };
+    let texts: Vec<String> = (0..cues.length())
+        .filter_map(|i| cues.get(i))
+        .filter_map(|c| c.dyn_into::<web_sys::VttCue>().ok())
+        .map(|c| c.text())
+        .collect();
+    cue_lines(&texts.join("\n"))
+}
 
 /// Player lifecycle surfaced to the user: spinner while negotiating or
 /// buffering, a message instead of a silent black screen on failure.
@@ -110,6 +142,33 @@ pub fn PlayerView(
     // Selected subtitle stream index (None = off). Text tracks toggle
     // locally; a bitmap index means the server is burning it in.
     let active_sub = create_rw_signal(None::<i64>);
+    // Subtitles are drawn by SubtitleLayer from the selected (Hidden) track's
+    // active cues; the binding keeps that track's cuechange listener so it is
+    // replaced when the track changes and removed on cleanup.
+    let cue_text = create_rw_signal(Vec::<Vec<CueSpan>>::new());
+    let cue_binding: Rc<RefCell<Option<CueBinding>>> = Rc::new(RefCell::new(None));
+    let select_text: Rc<dyn Fn(&HtmlVideoElement, Option<i64>)> = {
+        let cue_binding = cue_binding.clone();
+        Rc::new(move |el, sel| {
+            let track = apply_text_modes(el, sel);
+            if let Some(old) = cue_binding.borrow_mut().take() {
+                old.unbind();
+            }
+            cue_text.set(Vec::new());
+            if let Some(track) = track {
+                let reader = track.clone();
+                let listener = Closure::<dyn FnMut()>::new(move || {
+                    cue_text.set(active_cue_lines(&reader));
+                });
+                let _ = track.add_event_listener_with_callback(
+                    "cuechange",
+                    listener.as_ref().unchecked_ref(),
+                );
+                cue_text.set(active_cue_lines(&track));
+                *cue_binding.borrow_mut() = Some(CueBinding { track, listener });
+            }
+        })
+    };
     let menu_open = create_rw_signal(false);
 
     let audio_tracks = create_rw_signal(Vec::<AudioTrack>::new());
@@ -225,12 +284,13 @@ pub fn PlayerView(
     // elements are freshly created and default to disabled.
     let on_loadedmetadata = {
         let resume_to = resume_to.clone();
+        let select_text = select_text.clone();
         move |_| {
             if let Some(el) = video_ref.get_untracked() {
                 if let Some(secs) = resume_to.take() {
                     el.set_current_time(secs);
                 }
-                apply_text_modes(&el, active_sub.get_untracked());
+                select_text(&el, active_sub.get_untracked());
             }
         }
     };
@@ -388,6 +448,7 @@ pub fn PlayerView(
                 let el = video_ref.get_untracked();
                 handle.detach(el.as_deref());
             }
+            cue_text.set(Vec::new());
             status.set(PlayerStatus::Loading);
             negotiate_and_attach(burn_in, audio, source_id, Some(position));
         })
@@ -397,6 +458,7 @@ pub fn PlayerView(
     // burn-in state (bitmap picked, or dropped) restarts the session.
     let on_sub_select = {
         let restart_session = restart_session.clone();
+        let select_text = select_text.clone();
         Callback::new(move |sel: Option<i64>| {
             menu_open.set(false);
             let subs = subtitles.get_untracked();
@@ -405,7 +467,7 @@ pub fn PlayerView(
             let new_burn = sel.filter(|i| is_burn(i));
             active_sub.set(sel);
             if let Some(el) = video_ref.get_untracked() {
-                apply_text_modes(&el, sel);
+                select_text(&el, sel);
             }
             if new_burn == prev_burn {
                 return;
@@ -441,8 +503,12 @@ pub fn PlayerView(
         let attach_handle = attach_handle.clone();
         let last_position = last_position.clone();
         let session_alive = session_alive.clone();
+        let cue_binding = cue_binding.clone();
         on_cleanup(move || {
             alive.set(false);
+            if let Some(b) = cue_binding.borrow_mut().take() {
+                b.unbind();
+            }
             session_alive.borrow().set(false);
             if started_sent.get() {
                 if let Some(ctx) = report_ctx.borrow().clone() {
@@ -659,6 +725,7 @@ pub fn PlayerView(
                         .collect_view()
                 }}
             </video>
+            <SubtitleLayer lines=cue_text.into() raised=Signal::derive(move || !hide_chrome()) />
             {move || (status.get() == PlayerStatus::Loading).then(|| view! {
                 <div class="player-spinner" data-testid="player-spinner"></div>
             })}

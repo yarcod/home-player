@@ -1,6 +1,6 @@
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use web_sys::{HtmlTrackElement, HtmlVideoElement, TextTrackMode};
+use web_sys::{HtmlTrackElement, HtmlVideoElement, TextTrack, TextTrackMode};
 use js_sys::Reflect;
 
 /// True if the URL points at an HLS playlist.
@@ -90,14 +90,15 @@ pub fn detect_audio_codecs() -> Vec<String> {
     codecs
 }
 
-/// Show exactly the text track whose data-sub-index matches `active`,
-/// disable the rest. Matching by our own attribute (not TextTrack list
+/// Select exactly the text track whose data-sub-index matches `active`,
+/// disable the rest. The active track is Hidden, not Showing: its cues load and
+/// fire `cuechange`, but the app draws them itself (SubtitleLayer). Returns
+/// it. Matching by our own attribute (not TextTrack list
 /// position) keeps inband tracks hls.js may add out of the equation; a
 /// bitmap/burn-in index simply matches nothing and turns all text off.
-pub fn apply_text_modes(video: &HtmlVideoElement, active: Option<i64>) {
-    let Ok(nodes) = video.query_selector_all("track") else {
-        return;
-    };
+pub fn apply_text_modes(video: &HtmlVideoElement, active: Option<i64>) -> Option<TextTrack> {
+    let nodes = video.query_selector_all("track").ok()?;
+    let mut found = None;
     for i in 0..nodes.length() {
         let Some(track_el) = nodes.item(i).and_then(|n| n.dyn_into::<HtmlTrackElement>().ok())
         else {
@@ -106,14 +107,20 @@ pub fn apply_text_modes(video: &HtmlVideoElement, active: Option<i64>) {
         let idx = track_el
             .get_attribute("data-sub-index")
             .and_then(|s| s.parse::<i64>().ok());
-        let mode = match (idx, active) {
-            (Some(i), Some(a)) if i == a => TextTrackMode::Showing,
-            _ => TextTrackMode::Disabled,
+        let is_active = matches!((idx, active), (Some(i), Some(a)) if i == a);
+        let mode = if is_active {
+            TextTrackMode::Hidden
+        } else {
+            TextTrackMode::Disabled
         };
         if let Some(track) = track_el.track() {
             track.set_mode(mode);
+            if is_active {
+                found = Some(track);
+            }
         }
     }
+    found
 }
 
 #[wasm_bindgen]
