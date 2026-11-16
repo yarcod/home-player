@@ -23,6 +23,7 @@ pub mod model;
 pub mod nav;
 pub mod pads;
 pub mod player;
+pub mod player_fmt;
 pub mod player_keys;
 pub mod reporter;
 pub mod scroll;
