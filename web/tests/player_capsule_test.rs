@@ -129,7 +129,7 @@ fn mount_player(keys: leptos::RwSignal<(u32, Direction)>) -> web_sys::HtmlElemen
         leptos::view! {
             <PlayerView play_pause=leptos::create_rw_signal(0u32) url="http://example.com/video.mp4".to_string()
                 base="http://127.0.0.1:9600".to_string() keys
-                title=Some("Fellowship".to_string())
+                title=Signal::derive(|| Some("Fellowship".to_string()))
                 on_close=Callback::new(|_| {}) />
         }
     });
@@ -167,5 +167,69 @@ async fn seek_key_moves_the_time_at_once() {
     assert_eq!(text(&c, ".capsule-elapsed"), "0:00");
     press(keys, Direction::Right);
     assert_eq!(text(&c, ".capsule-elapsed"), "0:10");
+    c.remove();
+}
+
+/// An air-mouse click on a capsule button must not leave focus on it: with
+/// nothing focused, the next Right seeks rather than walking the buttons.
+#[wasm_bindgen_test]
+async fn pointer_click_leaves_no_focus_so_right_still_seeks() {
+    let keys = leptos::create_rw_signal((0u32, Direction::Back));
+    let c = mount_player(keys);
+    TimeoutFuture::new(10).await;
+    let play = c
+        .query_selector("button.capsule-play")
+        .unwrap()
+        .expect("play")
+        .dyn_into::<web_sys::HtmlElement>()
+        .unwrap();
+    // A real pointer press focuses the button on mousedown; a dispatched one
+    // can't, so focus it by hand, then send the pointer's click (detail 1).
+    play.focus().unwrap();
+    js_sys::Reflect::set(&js_sys::global(), &"__play".into(), &play).unwrap();
+    js_sys::eval(
+        "window.__play.dispatchEvent(new MouseEvent('click', {bubbles: true, detail: 1})); delete window.__play;",
+    )
+    .unwrap();
+    assert!(!dom_nav::has_focus(CONTROLS_SCOPE), "a pointer click leaves no focus in the capsule");
+    press(keys, Direction::Right);
+    TimeoutFuture::new(10).await;
+    assert!(!dom_nav::has_focus(CONTROLS_SCOPE), "Right must seek, not walk the buttons");
+    assert_eq!(text(&c, ".capsule-elapsed"), "0:10");
+    let video = c
+        .query_selector("video.player-video")
+        .unwrap()
+        .unwrap()
+        .dyn_into::<web_sys::HtmlMediaElement>()
+        .unwrap();
+    assert_eq!(video.current_time(), 10.0, "the video moved by one seek step");
+    c.remove();
+}
+
+/// The pointer resting on the capsule keeps it up past the idle delay while
+/// the film plays; leaving lets it fade again.
+#[wasm_bindgen_test]
+async fn hovering_the_capsule_keeps_it_up() {
+    use home_player_web::components::player_view::CHROME_IDLE_MS;
+    // A source that fails at once, so its `error` is over before the film
+    // "plays" (an error would keep the chrome up on its own).
+    let c = mount_container();
+    leptos::mount_to(c.clone(), move || {
+        leptos::view! {
+            <PlayerView play_pause=leptos::create_rw_signal(0u32) url="http://127.0.0.1:1/v.mp4".to_string()
+                base="http://127.0.0.1:1".to_string() on_close=Callback::new(|_| {}) />
+        }
+    });
+    TimeoutFuture::new(300).await;
+    let video = c.query_selector("video.player-video").unwrap().unwrap();
+    video.dispatch_event(&web_sys::Event::new("playing").unwrap()).unwrap();
+    let capsule = c.query_selector(".player-capsule").unwrap().unwrap();
+    capsule.dispatch_event(&web_sys::Event::new("mouseenter").unwrap()).unwrap();
+    let scrim = c.query_selector("[data-testid='player']").unwrap().unwrap();
+    TimeoutFuture::new(CHROME_IDLE_MS + 300).await;
+    assert!(!scrim.class_list().contains("player-idle"), "hovered capsule must not idle out");
+    capsule.dispatch_event(&web_sys::Event::new("mouseleave").unwrap()).unwrap();
+    TimeoutFuture::new(CHROME_IDLE_MS + 300).await;
+    assert!(scrim.class_list().contains("player-idle"), "after leaving, it idles out as usual");
     c.remove();
 }

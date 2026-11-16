@@ -6,6 +6,23 @@
 use crate::i18n::t;
 use crate::player_fmt::{ends_at, format_clock, format_remaining, now_minutes_of_day};
 use leptos::*;
+use wasm_bindgen::JsCast;
+
+/// A pointer click (detail > 0; the remote's `click()` has 0) must not leave
+/// focus on the button, or the next Left/Right would walk the capsule instead
+/// of seeking.
+fn drop_pointer_focus(ev: &ev::MouseEvent) {
+    if ev.detail() > 0 {
+        if let Some(el) = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+            .and_then(|el| el.closest("button").ok().flatten())
+            .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok())
+        {
+            let _ = el.blur();
+        }
+    }
+}
 
 /// How far along `at` is in a film of `duration`, 0–1; 0 while the length is unknown.
 pub fn fraction(at: f64, duration: f64) -> f64 {
@@ -65,7 +82,10 @@ pub fn PlayerCapsule(
             on:mouseleave=move |_| on_hover.call(false)>
             <button class="capsule-play" data-nav="play" data-primary=""
                 aria-label=move || if paused.get() { t::player_play() } else { t::player_pause() }
-                on:click=move |_| on_toggle.call(())>
+                on:click=move |ev| {
+                    drop_pointer_focus(&ev);
+                    on_toggle.call(())
+                }>
                 {move || if paused.get() {
                     view! {
                         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -107,7 +127,10 @@ pub fn PlayerCapsule(
             </span>
             {move || show_tracks.get().then(|| view! {
                 <button class="capsule-tracks" data-nav="tracks" data-testid="player-tracks"
-                    on:click=move |_| on_tracks.call(())>
+                    on:click=move |ev| {
+                        drop_pointer_focus(&ev);
+                        on_tracks.call(())
+                    }>
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                         <rect x="3" y="6" width="18" height="12" rx="2"/>
                         <path d="M7 12h4M13 12h4M7 15h7"/>

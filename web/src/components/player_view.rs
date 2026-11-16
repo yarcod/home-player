@@ -144,10 +144,10 @@ pub fn PlayerView(
     on_ended: Option<Callback<()>>,
     /// The playing item's title, for the capsule's top line.
     #[prop(optional, into)]
-    title: MaybeSignal<Option<String>>,
+    title: Signal<Option<String>>,
     /// The item's second line (an episode's "S1 E2 · …"), after the title.
     #[prop(optional, into)]
-    subtitle: MaybeSignal<Option<String>>,
+    subtitle: Signal<Option<String>>,
 ) -> impl IntoView {
     let video_ref: NodeRef<Video> = create_node_ref();
     let attach_handle: Rc<RefCell<Option<AttachHandle>>> = Rc::new(RefCell::new(None));
@@ -633,8 +633,9 @@ pub fn PlayerView(
     // from air mouse to d-pad mid-film no longer leaves the pointer and capsule
     // on top of it.
     let idle = create_rw_signal(false);
-    // The pointer resting on the capsule holds it up; a remote key means the
-    // pointer is parked, not pointing, so it lets go.
+    // The pointer resting on the capsule holds it up; a remote key (cleared in
+    // the `keys` effect, which every remote press reaches) means the pointer
+    // is parked, not pointing, so it lets go.
     let hovering = create_rw_signal(false);
     let idle_timer: Rc<RefCell<Option<leptos::leptos_dom::helpers::TimeoutHandle>>> =
         Rc::new(RefCell::new(None));
@@ -656,10 +657,7 @@ pub fn PlayerView(
     wake();
     let key_listener = {
         let wake = wake.clone();
-        window_event_listener(ev::keydown, move |_| {
-            hovering.set(false);
-            wake()
-        })
+        window_event_listener(ev::keydown, move |_| wake())
     };
     // Same-position moves are the browser re-announcing a pointer nobody
     // touched; they must not keep the chrome up.
@@ -897,8 +895,8 @@ pub fn PlayerView(
                 _ => None,
             }}
             <PlayerCapsule
-                title=Signal::derive(move || title.get())
-                subtitle=Signal::derive(move || subtitle.get())
+                title=title
+                subtitle=subtitle
                 position=position.into()
                 duration=duration.into()
                 buffered=buffered.into()
@@ -906,6 +904,7 @@ pub fn PlayerView(
                 show_tracks=show_tracks
                 clock=clock.into()
                 on_toggle=Callback::new(move |_| toggle_pause())
+                // A zero-length seek_target only clamps: never past the end.
                 on_seek_to=Callback::new(move |to: f64| seek_to(seek_target(to, 0.0, duration.get_untracked())))
                 on_tracks=Callback::new(move |_| open_panel())
                 on_hover=on_hover />
