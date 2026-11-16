@@ -102,9 +102,14 @@ pub fn flash_volume(app: &AppHandle) {
     if !VOLUME_ONLY.swap(true, Ordering::SeqCst) {
         // Neither focus nor clicks: the game keeps both.
         let _ = w.set_focusable(false);
-        let _ = w.set_ignore_cursor_events(true);
         let _ = w.eval(&overlay_js(OverlayMode::Volume));
         let _ = w.show();
+        // Only after show: the overlay is built hidden, and until it is first
+        // shown GTK has no window to make click-through. tao unwraps that
+        // window, so asking earlier aborts the whole shell (and its stream)
+        // on the first volume press over a game. Requests run in order, so
+        // this one finds the window show has just made.
+        let _ = w.set_ignore_cursor_events(true);
     }
     let press = VOLUME_PRESSES.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app.clone();
