@@ -1,7 +1,6 @@
 use crate::api::{negotiate_play, AudioTrack, SubtitleTrack};
-use crate::components::audio_menu::{audio_switchable, AudioMenu};
 use crate::components::subtitle_layer::SubtitleLayer;
-use crate::components::subtitle_menu::{subtitle_label, SubtitleMenu};
+use crate::components::track_panel::{audio_switchable, subtitle_label, TrackPanel};
 use crate::config::resolve_image_url;
 use crate::player::{
     apply_text_modes, attach_source, detect_audio_codecs, detect_video_codecs,
@@ -11,7 +10,7 @@ use crate::dom_nav;
 use crate::i18n::t;
 use crate::nav::Direction;
 use crate::player_fmt::{cue_lines, CueSpan};
-use crate::player_keys::{player_key, seek_target, PlayerKey, CONTROLS_SCOPE, PANEL_SCOPE};
+use crate::player_keys::{player_key, seek_target, PlayerKey, AUDIO_COLUMN, CONTROLS_SCOPE, PANEL_SCOPE, SUBS_COLUMN};
 use crate::reporter::{resume_seconds, send_report, spawn_progress_loop, ReportContext};
 use leptos::*;
 use leptos::html::Video;
@@ -78,9 +77,18 @@ pub fn start_position(
 /// pointer get out of the film.
 pub const CHROME_IDLE_MS: u32 = 3_000;
 
+/// A fresh number for each opening of the track panel, shared by all players:
+/// `dom_nav` remembers its position per key, and a reused key would bring back
+/// the last film's choice.
+fn next_panel_gen() -> u32 {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static GEN: AtomicU32 = AtomicU32::new(0);
+    GEN.fetch_add(1, Ordering::Relaxed) + 1
+}
+
 /// Whether the player's own buttons and the pointer are hidden. Only while
 /// the film is actually playing and nobody has touched anything for
-/// `CHROME_IDLE_MS`: paused, an open track menu, the spinner and an error all
+/// `CHROME_IDLE_MS`: paused, an open track panel, the spinner and an error all
 /// keep them up. The native video controls hide themselves on the same cue.
 pub fn chrome_hidden(playing: bool, idle: bool, menu_open: bool, busy: bool) -> bool {
     playing && idle && !menu_open && !busy
@@ -171,7 +179,11 @@ pub fn PlayerView(
             }
         })
     };
-    let menu_open = create_rw_signal(false);
+    // The combined "Ljud & text" panel. `panel_gen` is unique per opening (across
+    // films too) so each one lands on the active choice, not a stale remembered position.
+    let panel_open = create_rw_signal(false);
+    let panel_gen = create_rw_signal(0u32);
+    let panel_key = move || format!("player-panel-{}", panel_gen.get_untracked());
 
     let audio_tracks = create_rw_signal(Vec::<AudioTrack>::new());
     // What the server picked for the current session vs. what the user chose.
@@ -179,7 +191,6 @@ pub fn PlayerView(
     // the server default would needlessly force direct play off.
     let default_audio = create_rw_signal(None::<i64>);
     let chosen_audio = create_rw_signal(None::<i64>);
-    let audio_menu_open = create_rw_signal(false);
 
     // Negotiate against the backend and attach the resulting stream.
     // `burn_in` opts into server-side encoding of a bitmap subtitle;
@@ -467,7 +478,6 @@ pub fn PlayerView(
         let restart_session = restart_session.clone();
         let select_text = select_text.clone();
         Callback::new(move |sel: Option<i64>| {
-            menu_open.set(false);
             let subs = subtitles.get_untracked();
             let is_burn = |i: &i64| subs.iter().any(|t| t.index == *i && !t.is_text);
             let prev_burn = active_sub.get_untracked().filter(|i| is_burn(i));
@@ -489,7 +499,6 @@ pub fn PlayerView(
     let on_audio_select = {
         let restart_session = restart_session.clone();
         Callback::new(move |sel: i64| {
-            audio_menu_open.set(false);
             let current = chosen_audio.get_untracked().or(default_audio.get_untracked());
             if current == Some(sel) {
                 return;
@@ -626,7 +635,7 @@ pub fn PlayerView(
                 return n;
             }
             wake();
-            let menu = menu_open.get_untracked() || audio_menu_open.get_untracked();
+            let menu = panel_open.get_untracked();
             let on_buttons = dom_nav::has_focus(CONTROLS_SCOPE);
             on_controls.set(on_buttons);
             match player_key(dir, menu, on_buttons) {
@@ -652,28 +661,46 @@ pub fn PlayerView(
                 PlayerKey::ActivateControl => {
                     dom_nav::activate(CONTROLS_SCOPE);
                     // A menu it opened takes focus once it is drawn.
-                    dom_nav::after_render(|| dom_nav::enter(PANEL_SCOPE, "player-menu"));
+                    dom_nav::after_render(move || {
+                        let column = if dom_nav::has_controls(SUBS_COLUMN) { SUBS_COLUMN } else { AUDIO_COLUMN };
+                        dom_nav::enter(column, &panel_key());
+                    });
                 }
                 PlayerKey::LeaveControls => {
                     dom_nav::release(CONTROLS_SCOPE);
                     on_controls.set(false);
                 }
                 PlayerKey::OpenPanel => {
-                    if !subtitles.get_untracked().is_empty() {
-                        menu_open.set(true);
-                        dom_nav::after_render(|| dom_nav::enter(PANEL_SCOPE, "player-menu"));
+                    if audio_switchable(&audio_tracks.get_untracked()) || !subtitles.get_untracked().is_empty() {
+                        panel_gen.set(next_panel_gen());
+                        panel_open.set(true);
+                        dom_nav::after_render(move || {
+                            // Subtitles first when there are any, else audio.
+                            let column = if dom_nav::has_controls(SUBS_COLUMN) { SUBS_COLUMN } else { AUDIO_COLUMN };
+                            dom_nav::enter(column, &panel_key());
+                        });
                     }
                 }
-                PlayerKey::StepMenu(d) => dom_nav::step(PANEL_SCOPE, d),
-                // Wired to the panel's two columns in a later task.
-                PlayerKey::SwitchColumn(_) => {}
+                PlayerKey::StepMenu(d) => {
+                    let column = if dom_nav::has_focus(AUDIO_COLUMN) { AUDIO_COLUMN } else { SUBS_COLUMN };
+                    dom_nav::step(column, d);
+                }
+                // Ljud is the left column, Undertexter the right one.
+                PlayerKey::SwitchColumn(d) => {
+                    let target = match d {
+                        Direction::Left => AUDIO_COLUMN,
+                        _ => SUBS_COLUMN,
+                    };
+                    if dom_nav::has_controls(target) && !dom_nav::has_focus(target) {
+                        dom_nav::enter(target, &panel_key());
+                    }
+                }
                 PlayerKey::ActivateMenu => {
                     dom_nav::activate(PANEL_SCOPE);
                     on_controls.set(false);
                 }
                 PlayerKey::CloseMenu => {
-                    menu_open.set(false);
-                    audio_menu_open.set(false);
+                    panel_open.set(false);
                     on_controls.set(false);
                 }
                 PlayerKey::Close => on_close.call(()),
@@ -682,11 +709,20 @@ pub fn PlayerView(
             n
         });
     }
+    // The panel is redrawn with the new active choice after every pick; put
+    // focus back on the picked pill (the active one) in the same column.
+    let refocus = move |column: &'static str| {
+        dom_nav::after_render(move || dom_nav::enter(column, &panel_key()));
+    };
+    let open_panel = move || {
+        panel_gen.set(next_panel_gen());
+        panel_open.set(true);
+    };
     let hide_chrome = move || {
         chrome_hidden(
             playing.get(),
             idle.get(),
-            menu_open.get() || audio_menu_open.get() || on_controls.get(),
+            panel_open.get() || on_controls.get(),
             status.get() != PlayerStatus::Ready,
         )
     };
@@ -754,28 +790,29 @@ pub fn PlayerView(
             <div class="player-controls-top">
                 {move || audio_switchable(&audio_tracks.get()).then(|| view! {
                     <button class="player-audio" data-testid="player-audio" data-nav="audio"
-                        on:click=move |_| audio_menu_open.set(true)>{move || t::player_audio()}</button>
+                        on:click=move |_| open_panel()>{move || t::player_audio()}</button>
                 })}
                 {move || (!subtitles.get().is_empty()).then(|| view! {
                     <button class="player-subtitles" data-testid="player-subtitles" data-nav="subtitles" data-primary=""
-                        on:click=move |_| menu_open.set(true)>{move || t::player_subtitles()}</button>
+                        on:click=move |_| open_panel()>{move || t::player_subtitles()}</button>
                 })}
                 <button class="player-close" data-testid="player-close" data-nav="close"
                     on:click=move |_| on_close.call(())>{move || t::player_close()}</button>
             </div>
-            {move || menu_open.get().then(|| view! {
-                <SubtitleMenu
+            {move || panel_open.get().then(|| view! {
+                <TrackPanel
+                    audio=audio_tracks.get()
+                    active_audio=chosen_audio.get().or(default_audio.get())
                     subtitles=subtitles.get()
-                    active=active_sub.get()
-                    on_select=on_sub_select
-                    on_close=Callback::new(move |_| menu_open.set(false)) />
-            })}
-            {move || audio_menu_open.get().then(|| view! {
-                <AudioMenu
-                    tracks=audio_tracks.get()
-                    active=chosen_audio.get().or(default_audio.get())
-                    on_select=on_audio_select
-                    on_close=Callback::new(move |_| audio_menu_open.set(false)) />
+                    active_sub=active_sub.get()
+                    on_audio=Callback::new(move |sel| {
+                        on_audio_select.call(sel);
+                        refocus(AUDIO_COLUMN);
+                    })
+                    on_sub=Callback::new(move |sel| {
+                        on_sub_select.call(sel);
+                        refocus(SUBS_COLUMN);
+                    }) />
             })}
         </div>
     }

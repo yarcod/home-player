@@ -336,7 +336,7 @@ fn requests_url_carries_media_and_paging() {
 fn scrollers_of_glowing_controls_leave_room_for_the_glow() {
     const SCSS: &str = include_str!("../styles/app.scss");
     assert!(SCSS.contains("@mixin glow-room"));
-    for selector in [".browse-chips {", ".series-seasons {", ".subtitle-options, .audio-options {"] {
+    for selector in [".browse-chips {", ".series-seasons {"] {
         let rule = SCSS.split(selector).nth(1).expect(selector).split('}').next().unwrap();
         assert!(rule.contains("@include glow-room"), "{selector}");
     }
@@ -346,8 +346,6 @@ fn scrollers_of_glowing_controls_leave_room_for_the_glow() {
 fn glow_room_survives_the_box_sizing_and_panel_clip() {
     const SCSS: &str = include_str!("../styles/app.scss");
     let rule = |sel: &str| SCSS.split(sel).nth(1).expect(sel).split('}').next().unwrap().to_string();
-    // border-box: the 14rem of padding must not eat the 50vh cap.
-    assert!(rule(".subtitle-options, .audio-options {").contains("calc(50vh + 14rem)"));
     // chips and episodes get inline room too.
     assert!(rule(".browse-chips {").contains("glow-room(true)"));
     assert!(rule(".series-episodes {").contains("padding: 4rem 5rem 8rem 4rem"));
