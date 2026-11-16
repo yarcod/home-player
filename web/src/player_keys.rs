@@ -1,19 +1,24 @@
 //! What a remote key does while a film is playing.
 //!
 //! The film itself takes the arrows: Left and Right seek, Select pauses. Up or
-//! Down puts focus on the player's own buttons (Audio, Subtitles, Close), where
-//! the arrows walk them and Down leaves again. An open track menu takes every
-//! key. ≡ goes straight to the subtitles.
+//! Down puts focus on the glass capsule's buttons, where the arrows walk them
+//! and Down leaves again. The open "Ljud & text" panel takes every key: Up and
+//! Down walk a column, Left and Right switch between the audio and subtitle
+//! columns. ≡ opens the panel from anywhere.
 
 use crate::nav::Direction;
 
 /// How far one Left or Right press moves the film. A held key repeats.
 pub const SEEK_STEP_S: f64 = 10.0;
 
-/// The player's buttons, for `dom_nav`.
-pub const CONTROLS_SCOPE: &str = ".player-controls-top";
-/// An open subtitle or audio menu, for `dom_nav`.
-pub const MENU_SCOPE: &str = ".player-scrim .overlay-scrim";
+/// The capsule's buttons, for `dom_nav`.
+pub const CONTROLS_SCOPE: &str = ".player-capsule";
+/// The open audio & subtitles panel, for `dom_nav`.
+pub const PANEL_SCOPE: &str = ".track-panel";
+/// The panel's audio column, for `dom_nav`.
+pub const AUDIO_COLUMN: &str = ".track-panel .track-col-audio";
+/// The panel's subtitles column, for `dom_nav`.
+pub const SUBS_COLUMN: &str = ".track-panel .track-col-subs";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PlayerKey {
@@ -23,21 +28,23 @@ pub enum PlayerKey {
     StepControls(Direction),
     ActivateControl,
     LeaveControls,
-    OpenSubtitles,
+    OpenPanel,
     StepMenu(Direction),
+    SwitchColumn(Direction),
     ActivateMenu,
     CloseMenu,
     Close,
     Nothing,
 }
 
-/// `menu_open`: a subtitle or audio menu is up. `on_controls`: focus is on one
-/// of the player's buttons.
+/// `menu_open`: the track panel is up. `on_controls`: focus is on one
+/// of the capsule's buttons.
 pub fn player_key(dir: Direction, menu_open: bool, on_controls: bool) -> PlayerKey {
     use Direction::*;
     if menu_open {
         return match dir {
-            Up | Down | Left | Right => PlayerKey::StepMenu(dir),
+            Up | Down => PlayerKey::StepMenu(dir),
+            Left | Right => PlayerKey::SwitchColumn(dir),
             Select => PlayerKey::ActivateMenu,
             Back | Menu => PlayerKey::CloseMenu,
             _ => PlayerKey::Nothing,
@@ -48,7 +55,7 @@ pub fn player_key(dir: Direction, menu_open: bool, on_controls: bool) -> PlayerK
             Left | Right => PlayerKey::StepControls(dir),
             Select => PlayerKey::ActivateControl,
             Down | Back => PlayerKey::LeaveControls,
-            Menu => PlayerKey::OpenSubtitles,
+            Menu => PlayerKey::OpenPanel,
             _ => PlayerKey::Nothing,
         };
     }
@@ -57,7 +64,7 @@ pub fn player_key(dir: Direction, menu_open: bool, on_controls: bool) -> PlayerK
         Right => PlayerKey::Seek(SEEK_STEP_S),
         Select => PlayerKey::TogglePause,
         Up | Down | Info => PlayerKey::EnterControls,
-        Menu => PlayerKey::OpenSubtitles,
+        Menu => PlayerKey::OpenPanel,
         Back => PlayerKey::Close,
         _ => PlayerKey::Nothing,
     }

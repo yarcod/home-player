@@ -9,7 +9,7 @@ use crate::player::{
 use crate::dom_nav;
 use crate::i18n::t;
 use crate::nav::Direction;
-use crate::player_keys::{player_key, seek_target, PlayerKey, CONTROLS_SCOPE, MENU_SCOPE};
+use crate::player_keys::{player_key, seek_target, PlayerKey, CONTROLS_SCOPE, PANEL_SCOPE};
 use crate::reporter::{resume_seconds, send_report, spawn_progress_loop, ReportContext};
 use leptos::*;
 use leptos::html::Video;
@@ -579,21 +579,23 @@ pub fn PlayerView(
                 PlayerKey::ActivateControl => {
                     dom_nav::activate(CONTROLS_SCOPE);
                     // A menu it opened takes focus once it is drawn.
-                    dom_nav::after_render(|| dom_nav::enter(MENU_SCOPE, "player-menu"));
+                    dom_nav::after_render(|| dom_nav::enter(PANEL_SCOPE, "player-menu"));
                 }
                 PlayerKey::LeaveControls => {
                     dom_nav::release(CONTROLS_SCOPE);
                     on_controls.set(false);
                 }
-                PlayerKey::OpenSubtitles => {
+                PlayerKey::OpenPanel => {
                     if !subtitles.get_untracked().is_empty() {
                         menu_open.set(true);
-                        dom_nav::after_render(|| dom_nav::enter(MENU_SCOPE, "player-menu"));
+                        dom_nav::after_render(|| dom_nav::enter(PANEL_SCOPE, "player-menu"));
                     }
                 }
-                PlayerKey::StepMenu(d) => dom_nav::step(MENU_SCOPE, d),
+                PlayerKey::StepMenu(d) => dom_nav::step(PANEL_SCOPE, d),
+                // Wired to the panel's two columns in a later task.
+                PlayerKey::SwitchColumn(_) => {}
                 PlayerKey::ActivateMenu => {
-                    dom_nav::activate(MENU_SCOPE);
+                    dom_nav::activate(PANEL_SCOPE);
                     on_controls.set(false);
                 }
                 PlayerKey::CloseMenu => {
