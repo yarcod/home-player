@@ -138,6 +138,8 @@ pub struct Launcher {
     /// The film loading out of sight under the transition.
     pub held: RwSignal<bool>,
     pub from_start: RwSignal<bool>,
+    /// The playing film's title and subtitle, for the player's capsule.
+    pub now_playing: RwSignal<Option<(String, Option<String>)>>,
     details: RwSignal<Option<Opening>>,
     pub note: RwSignal<Option<Note>>,
     flight: StoredValue<Option<Flight>>,
@@ -182,6 +184,7 @@ impl Launcher {
             playing,
             held: create_rw_signal(false),
             from_start: create_rw_signal(false),
+            now_playing: create_rw_signal(None),
             details,
             note: create_rw_signal(None),
             flight: store_value(None),
@@ -251,6 +254,7 @@ impl Launcher {
             wait,
         }));
         self.frame_rate.set_value(None);
+        self.now_playing.set(Some((item.title.clone(), item.subtitle.clone())));
         self.run.update_value(|r| *r = r.wrapping_add(1));
         self.send(Event::Pressed(Kind::Film));
     }
@@ -607,6 +611,7 @@ impl Launcher {
             self.send(Event::Back);
         } else if !self.matched.get_value() {
             self.playing.set(None);
+            self.now_playing.set(None);
         } else if !self.leaving.get_value() {
             self.leaving.set_value(true);
             if !self.settling.get_value() {
@@ -754,6 +759,7 @@ impl Launcher {
             }
             Effect::AbortLoad => {
                 self.playing.set(None);
+                self.now_playing.set(None);
                 self.held.set(false);
                 self.from_start.set(false);
             }
@@ -776,6 +782,7 @@ impl Launcher {
                 // After a timeout nothing aborted the load.
                 if self.held.get_untracked() {
                     self.playing.set(None);
+                    self.now_playing.set(None);
                     self.held.set(false);
                 }
                 self.from_start.set(false);
@@ -930,6 +937,7 @@ impl Launcher {
         self.matched.set_value(false);
         self.leaving.set_value(false);
         self.playing.set(None);
+        self.now_playing.set(None);
         self.held.set(false);
         if let Some(black) = black {
             let run = self.run.get_value();

@@ -747,7 +747,10 @@ fn activate_item(
     let action = item.action.clone();
     spawn_local(async move {
         match dispatch(&action).await {
-            Ok(DispatchOutcome::Play(url)) => playing.set(Some(url)),
+            Ok(DispatchOutcome::Play(url)) => {
+                launcher.now_playing.set(Some((item.title.clone(), item.subtitle.clone())));
+                playing.set(Some(url));
+            }
             // Spec R5: `details` opens the detail overlay for the item.
             Ok(DispatchOutcome::Details(_id)) => overlay.set(Some(item)),
             Ok(DispatchOutcome::Launched) => {}
@@ -2158,9 +2161,13 @@ pub fn App() -> impl IntoView {
                                     let started_game_launch = play_hero_game(&hi_for_play);
                                     if !started_game_launch {
                                         let action = hi_for_play.action.clone();
+                                        let (hi_title, hi_subtitle) = (hi_for_play.title.clone(), hi_for_play.subtitle.clone());
                                         spawn_local(async move {
                                             match dispatch(&action).await {
-                                                Ok(DispatchOutcome::Play(url)) => playing.set(Some(url)),
+                                                Ok(DispatchOutcome::Play(url)) => {
+                                                    launcher.now_playing.set(Some((hi_title, hi_subtitle)));
+                                                    playing.set(Some(url));
+                                                }
                                                 // Unreachable from the hero: HeroBanner hides its
                                                 // Play button whenever action_type is Details, so
                                                 // on_play never fires with a Details outcome here.
@@ -2374,7 +2381,10 @@ pub fn App() -> impl IntoView {
                             let action = item.action.clone();
                             spawn_local(async move {
                                 match dispatch(&action).await {
-                                    Ok(DispatchOutcome::Play(url)) => playing.set(Some(url)),
+                                    Ok(DispatchOutcome::Play(url)) => {
+                                        launcher.now_playing.set(Some((item.title.clone(), item.subtitle.clone())));
+                                        playing.set(Some(url));
+                                    }
                                     Ok(_) => {}
                                     Err(e) => leptos::logging::error!("dispatch error: {e}"),
                                 }
@@ -2403,6 +2413,7 @@ pub fn App() -> impl IntoView {
                                 spawn_local(async move {
                                     match dispatch(&action).await {
                                         Ok(DispatchOutcome::Play(url)) => {
+                                            launcher.now_playing.set(Some((it.title.clone(), it.subtitle.clone())));
                                             playing.set(Some(url));
                                             overlay.set(None);
                                         }
@@ -2481,6 +2492,8 @@ pub fn App() -> impl IntoView {
             }) />
             {move || playing.get().map(|url| view! {
                 <PlayerView url base=backend_base_url() play_pause keys=player_keys
+                    title=Signal::derive(move || launcher.now_playing.get().map(|n| n.0))
+                    subtitle=Signal::derive(move || launcher.now_playing.get().and_then(|n| n.1))
                     held=Signal::derive(move || launcher.held.get())
                     on_ready=Callback::new(move |_| launcher.send(Event::Ready))
                     on_error=Callback::new(move |why: String| launcher.player_failed(why))

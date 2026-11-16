@@ -305,3 +305,22 @@ fn a_failure_says_how_to_get_out_in_swedish() {
     assert_eq!(error_note(&once), once);
     home_player_web::i18n::set_language("en");
 }
+
+#[wasm_bindgen_test]
+fn the_playing_film_s_title_reaches_the_player_and_goes_with_it() {
+    let playing = create_rw_signal(None::<String>);
+    let launcher = Launcher::new(playing, create_rw_signal(None::<Opening>));
+    let item: Item = serde_json::from_str(
+        r#"{"id":"jellyfin:ep:e","title":"Test Film","subtitle":"S1 E2","type":"movie","action":{"type":"url","value":"/play/jellyfin/e"}}"#,
+    )
+    .unwrap();
+    assert_eq!(launcher.now_playing.get_untracked(), None);
+    launcher.play_film(&item, PlayFrom::Start, Source::default());
+    assert_eq!(
+        launcher.now_playing.get_untracked(),
+        Some(("Test Film".to_string(), Some("S1 E2".to_string())))
+    );
+    launcher.player_closed();
+    assert_eq!(playing.get_untracked(), None);
+    assert_eq!(launcher.now_playing.get_untracked(), None);
+}
