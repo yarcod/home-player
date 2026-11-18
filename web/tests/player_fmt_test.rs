@@ -45,3 +45,15 @@ fn cues_split_lines_and_clean_markup() {
     assert_eq!(cue_lines("<v Gandalf>Fly, you fools &amp; go"), vec![vec![span("Fly, you fools & go", false)]]);
     assert_eq!(cue_lines("<c.yellow>Gold</c> <b>bold</b>"), vec![vec![span("Gold bold", false)]]);
 }
+
+#[wasm_bindgen_test]
+fn seek_delta_reads_as_a_signed_change() {
+    assert_eq!(format_seek_delta(10.0), "+10 s");
+    assert_eq!(format_seek_delta(-10.0), "\u{2212}10 s");
+    assert_eq!(format_seek_delta(30.0), "+30 s");
+    assert_eq!(format_seek_delta(80.0), "+1 min 20 s");
+    assert_eq!(format_seek_delta(120.0), "+2 min");
+    assert_eq!(format_seek_delta(-125.4), "\u{2212}2 min 5 s");
+    assert_eq!(format_seek_delta(0.0), "0 s");
+    assert_eq!(format_seek_delta(0.4), "0 s");
+}

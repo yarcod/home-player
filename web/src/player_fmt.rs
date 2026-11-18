@@ -91,3 +91,20 @@ pub fn cue_lines(raw: &str) -> Vec<Vec<CueSpan>> {
         })
         .collect()
 }
+
+/// How far a run of seeks has moved the film, as the seek strip labels it:
+/// "+30 s", "−10 s" (U+2212), "+1 min 20 s", "+2 min". Whole seconds; no change
+/// reads "0 s".
+pub fn format_seek_delta(delta: f64) -> String {
+    let secs = delta.round() as i64;
+    if secs == 0 {
+        return "0 s".to_string();
+    }
+    let sign = if secs > 0 { "+" } else { "\u{2212}" };
+    let (min, s) = (secs.abs() / 60, secs.abs() % 60);
+    match (min, s) {
+        (0, s) => format!("{sign}{s} s"),
+        (m, 0) => format!("{sign}{m} min"),
+        (m, s) => format!("{sign}{m} min {s} s"),
+    }
+}
