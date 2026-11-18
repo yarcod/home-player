@@ -1,10 +1,12 @@
 //! What a remote key does while a film is playing.
 //!
-//! The film itself takes the arrows: Left and Right seek, Select pauses. Up or
-//! Down puts focus on the glass capsule's buttons, where the arrows walk them
-//! and Down leaves again. The open "Ljud & text" panel takes every key: Up and
-//! Down walk a column, Left and Right switch between the audio and subtitle
-//! columns. ≡ opens the panel from anywhere.
+//! The key's meaning follows what is on screen (`ChromeLayer`), and Back always
+//! peels off exactly one visible layer: the panel, then the bar, then the film.
+//! On a clean screen Left and Right seek with a slim strip, OK pauses and puts
+//! focus on play/pause, Up or Down bring the bar up. On the bar's buttons the
+//! arrows walk them and Down reaches the progress bar, where Left and Right seek.
+//! The open "Ljud & text" panel takes every key. ≡ opens the panel from
+//! anywhere and closes it from inside.
 
 use crate::nav::Direction;
 
@@ -13,6 +15,8 @@ pub const SEEK_STEP_S: f64 = 10.0;
 
 /// The capsule's buttons, for `dom_nav`.
 pub const CONTROLS_SCOPE: &str = ".player-capsule";
+/// The capsule's progress bar: focusable, but not one of the buttons `dom_nav` walks.
+pub const BAR_SELECTOR: &str = ".player-capsule .capsule-bar";
 /// The open audio & subtitles panel, for `dom_nav`.
 pub const PANEL_SCOPE: &str = ".track-panel";
 /// The panel's audio column, for `dom_nav`.
@@ -20,14 +24,39 @@ pub const AUDIO_COLUMN: &str = ".track-panel .track-col-audio";
 /// The panel's subtitles column, for `dom_nav`.
 pub const SUBS_COLUMN: &str = ".track-panel .track-col-subs";
 
+/// What is on screen when a key arrives, from the outermost layer in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ChromeLayer {
+    /// Nothing over the film.
+    Hidden,
+    /// Only the slim seek strip, after a seek from a clean screen.
+    Strip,
+    /// The bar is up with no focus in it (paused, hovered, loading).
+    Shown,
+    /// Focus on one of the bar's buttons.
+    Buttons,
+    /// Focus on the progress bar.
+    Bar,
+    /// The "Ljud & text" panel is open.
+    Panel,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PlayerKey {
+    /// Seek, with the bar as it is.
     Seek(f64),
+    /// Seek and show (or extend) the slim strip.
+    SeekStrip(f64),
     TogglePause,
+    /// Play/pause, and put focus on play/pause.
+    ToggleAndEnter,
+    /// Put focus on play/pause.
     EnterControls,
     StepControls(Direction),
     ActivateControl,
-    LeaveControls,
+    EnterBar,
+    /// Hide the bar or strip, focus and all.
+    HideChrome,
     OpenPanel,
     StepMenu(Direction),
     SwitchColumn(Direction),
@@ -37,36 +66,50 @@ pub enum PlayerKey {
     Nothing,
 }
 
-/// `menu_open`: the track panel is up. `on_controls`: focus is on one
-/// of the capsule's buttons.
-pub fn player_key(dir: Direction, menu_open: bool, on_controls: bool) -> PlayerKey {
+pub fn player_key(dir: Direction, layer: ChromeLayer) -> PlayerKey {
+    use ChromeLayer::*;
     use Direction::*;
-    if menu_open {
-        return match dir {
+    match layer {
+        Panel => match dir {
             Up | Down => PlayerKey::StepMenu(dir),
             Left | Right => PlayerKey::SwitchColumn(dir),
             Select => PlayerKey::ActivateMenu,
             Back | Menu => PlayerKey::CloseMenu,
             _ => PlayerKey::Nothing,
-        };
-    }
-    if on_controls {
-        return match dir {
+        },
+        Bar => match dir {
+            Left => PlayerKey::Seek(-SEEK_STEP_S),
+            Right => PlayerKey::Seek(SEEK_STEP_S),
+            Select => PlayerKey::TogglePause,
+            Up => PlayerKey::EnterControls,
+            Menu => PlayerKey::OpenPanel,
+            Back => PlayerKey::HideChrome,
+            _ => PlayerKey::Nothing,
+        },
+        Buttons => match dir {
             Left | Right => PlayerKey::StepControls(dir),
             Select => PlayerKey::ActivateControl,
-            Down | Back => PlayerKey::LeaveControls,
+            Down => PlayerKey::EnterBar,
             Menu => PlayerKey::OpenPanel,
+            Back => PlayerKey::HideChrome,
             _ => PlayerKey::Nothing,
-        };
-    }
-    match dir {
-        Left => PlayerKey::Seek(-SEEK_STEP_S),
-        Right => PlayerKey::Seek(SEEK_STEP_S),
-        Select => PlayerKey::TogglePause,
-        Up | Down | Info => PlayerKey::EnterControls,
-        Menu => PlayerKey::OpenPanel,
-        Back => PlayerKey::Close,
-        _ => PlayerKey::Nothing,
+        },
+        Hidden | Strip | Shown => match dir {
+            Left | Right => {
+                let by = if dir == Left { -SEEK_STEP_S } else { SEEK_STEP_S };
+                if layer == Shown {
+                    PlayerKey::Seek(by)
+                } else {
+                    PlayerKey::SeekStrip(by)
+                }
+            }
+            Select => PlayerKey::ToggleAndEnter,
+            Up | Down | Info => PlayerKey::EnterControls,
+            Menu => PlayerKey::OpenPanel,
+            Back if layer == Hidden => PlayerKey::Close,
+            Back => PlayerKey::HideChrome,
+            _ => PlayerKey::Nothing,
+        },
     }
 }
 
