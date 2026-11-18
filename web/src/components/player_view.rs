@@ -10,8 +10,8 @@ use crate::player::{
 use crate::dom_nav;
 use crate::i18n::t;
 use crate::nav::Direction;
-use crate::player_fmt::{cue_lines, now_minutes_of_day, CueSpan};
-use crate::player_keys::{player_key, seek_target, start_gap_skip, PlayerKey, AUDIO_COLUMN, CONTROLS_SCOPE, PANEL_SCOPE, SUBS_COLUMN};
+use crate::player_fmt::{cue_lines, format_seek_delta, now_minutes_of_day, CueSpan};
+use crate::player_keys::{player_key, seek_target, start_gap_skip, ChromeLayer, PlayerKey, BAR_SELECTOR, AUDIO_COLUMN, CONTROLS_SCOPE, PANEL_SCOPE, SUBS_COLUMN};
 use crate::reporter::{resume_seconds, send_report, spawn_progress_loop, ReportContext};
 use leptos::*;
 use leptos::html::Video;
@@ -78,6 +78,9 @@ pub fn start_position(
 /// pointer get out of the film.
 pub const CHROME_IDLE_MS: u32 = 3_000;
 
+/// How long the slim seek strip stays after the last seek from a clean screen.
+pub const SEEK_STRIP_MS: u32 = 2_000;
+
 /// A fresh number for each opening of the track panel, shared by all players:
 /// `dom_nav` remembers its position per key, and a reused key would bring back
 /// the last film's choice.
@@ -131,8 +134,16 @@ fn buffered_end(el: &HtmlVideoElement) -> f64 {
 /// the film is actually playing and nobody has touched anything for
 /// `CHROME_IDLE_MS`: paused, an open track panel, the spinner and an error all
 /// keep them up. The capsule fades on the same cue.
-pub fn chrome_hidden(playing: bool, idle: bool, menu_open: bool, busy: bool) -> bool {
-    playing && idle && !menu_open && !busy
+/// `dismissed`: Back hid them, which holds until the next input, paused or not.
+pub fn chrome_hidden(playing: bool, idle: bool, menu_open: bool, busy: bool, dismissed: bool) -> bool {
+    (dismissed || (playing && idle)) && !menu_open && !busy
+}
+
+/// Whether the capsule's progress bar has focus.
+fn bar_has_focus() -> bool {
+    gloo_utils::document()
+        .active_element()
+        .is_some_and(|el| el.matches(BAR_SELECTOR).unwrap_or(false))
 }
 
 #[component]
@@ -208,6 +219,15 @@ pub fn PlayerView(
     // or key (see `wake` below), so a remote switched from air mouse to d-pad
     // mid-film no longer leaves the pointer and capsule on top of it.
     let idle = create_rw_signal(false);
+    // Back hid the bar: it stays hidden, paused or not, until the next input.
+    let dismissed = create_rw_signal(false);
+    // The slim seek strip, after a seek from a clean screen: where the run of
+    // seeks started and how far it has moved the film.
+    let strip = create_rw_signal(false);
+    let strip_origin = store_value(0.0_f64);
+    let seek_delta = create_rw_signal(0.0_f64);
+    let strip_timer: Rc<RefCell<Option<leptos::leptos_dom::helpers::TimeoutHandle>>> =
+        Rc::new(RefCell::new(None));
     let idle_timer: Rc<RefCell<Option<leptos::leptos_dom::helpers::TimeoutHandle>>> =
         Rc::new(RefCell::new(None));
     // What the capsule shows, from the video's own events (a seek key moves
@@ -680,24 +700,6 @@ pub fn PlayerView(
         progress_now()
     };
 
-    // Transport keys go through the app's single input handler like
-    // everything else, arriving here as a signal rather than as a second
-    // keydown listener that would race the first.
-    create_effect(move |prev: Option<u32>| {
-        let tick = play_pause.get();
-        // Mounting is not a keypress, so the first run only records the value.
-        if prev.is_some() && prev != Some(tick) {
-            if let Some(video) = video_ref.get_untracked() {
-                if video.paused() {
-                    let _ = video.play();
-                } else {
-                    let _ = video.pause();
-                }
-            }
-        }
-        tick
-    });
-
     // The pointer resting on the capsule holds it up; a remote key (cleared in
     // the `keys` effect, which every remote press reaches) means the pointer
     // is parked, not pointing, so it lets go.
@@ -724,10 +726,6 @@ pub fn PlayerView(
     } else {
         wake();
     }
-    let key_listener = {
-        let wake = wake.clone();
-        window_event_listener(ev::keydown, move |_| wake())
-    };
     // Same-position moves are the browser re-announcing a pointer nobody
     // touched; they must not keep the chrome up.
     let pointer_listener = {
@@ -737,6 +735,7 @@ pub fn PlayerView(
             let at = (ev.client_x(), ev.client_y());
             if last.get_value() != at {
                 last.set_value(at);
+                dismissed.set(false);
                 wake();
             }
         })
@@ -744,13 +743,35 @@ pub fn PlayerView(
     {
         let idle_timer = idle_timer.clone();
         on_cleanup(move || {
-            key_listener.remove();
             pointer_listener.remove();
             if let Some(handle) = idle_timer.borrow_mut().take() {
                 handle.clear();
             }
         });
     }
+    // Transport keys go through the app's single input handler like
+    // everything else, arriving here as a signal rather than as a second
+    // keydown listener that would race the first.
+    {
+    let wake = wake.clone();
+    create_effect(move |prev: Option<u32>| {
+        let tick = play_pause.get();
+        // Mounting is not a keypress, so the first run only records the value.
+        if prev.is_some() && prev != Some(tick) {
+            dismissed.set(false);
+            wake();
+            if let Some(video) = video_ref.get_untracked() {
+                if video.paused() {
+                    let _ = video.play();
+                } else {
+                    let _ = video.pause();
+                }
+            }
+        }
+        tick
+    });
+    }
+
     // Focus on the player's own buttons, from the remote: they must not
     // fade out from under it.
     let on_controls = create_rw_signal(false);
@@ -782,38 +803,143 @@ pub fn PlayerView(
             });
         }
     };
+    // Held, the scrim is invisible and the capsule counts as hidden. Released
+    // and not yet started, the film is on its way: its load is no reason to
+    // put the capsule up (only input is), so the start shows no flash of it.
+    // The spinner and an error keep the chrome up: nothing to hide then.
+    let busy = move || {
+        let starting = released.get() && !started.get();
+        match status.get() {
+            PlayerStatus::Ready => false,
+            PlayerStatus::Loading => !starting,
+            PlayerStatus::Error(_) | PlayerStatus::StreamFailed => true,
+        }
+    };
+    let hide_chrome = move || {
+        if held.map(|h| h.get()).unwrap_or(false) {
+            return true;
+        }
+        let starting = released.get() && !started.get();
+        chrome_hidden(
+            playing.get() || starting,
+            idle.get(),
+            panel_open.get() || on_controls.get() || hovering.get(),
+            busy(),
+            dismissed.get(),
+        )
+    };
+    // Whether the bar is up right now, read without subscribing (for the keys).
+    // Loading or failed, the bar cannot hide, so it is no layer for Back to peel.
+    let capsule_up_now = move || untrack(|| !hide_chrome() && !busy());
+    // The strip goes by itself SEEK_STRIP_MS after the last seek.
+    let end_strip: Rc<dyn Fn()> = {
+        let strip_timer = strip_timer.clone();
+        Rc::new(move || {
+            strip.set(false);
+            if let Some(old) = strip_timer.borrow_mut().take() {
+                old.clear();
+            }
+        })
+    };
     if let Some(keys) = keys {
         let wake = wake.clone();
+        let strip_timer = strip_timer.clone();
+        let end_strip = end_strip.clone();
         create_effect(move |prev: Option<u32>| {
             let (n, dir) = keys.get();
             if prev.is_none() || prev == Some(n) {
                 return n;
             }
+            // What is on screen before this key: the key means what it does there.
+            let layer = if panel_open.get_untracked() {
+                ChromeLayer::Panel
+            } else if bar_has_focus() {
+                ChromeLayer::Bar
+            } else if dom_nav::has_focus(CONTROLS_SCOPE) {
+                ChromeLayer::Buttons
+            } else if capsule_up_now() {
+                ChromeLayer::Shown
+            } else if strip.get_untracked() {
+                ChromeLayer::Strip
+            } else {
+                ChromeLayer::Hidden
+            };
+            let key = player_key(dir, layer);
             hovering.set(false);
-            wake();
-            let menu = panel_open.get_untracked();
-            let on_buttons = dom_nav::has_focus(CONTROLS_SCOPE);
-            on_controls.set(on_buttons);
-            match player_key(dir, menu, on_buttons) {
+            if !matches!(key, PlayerKey::HideChrome) {
+                wake();
+            }
+            if !matches!(key, PlayerKey::HideChrome | PlayerKey::SeekStrip(_)) {
+                dismissed.set(false);
+                end_strip();
+            }
+            match key {
                 PlayerKey::Seek(by) => {
                     if let Some(video) = video_ref.get_untracked() {
                         seek_to(seek_target(video.current_time(), by, video.duration()));
                     }
                 }
+                PlayerKey::SeekStrip(by) => {
+                    if let Some(video) = video_ref.get_untracked() {
+                        let at = position.get_untracked();
+                        if !strip.get_untracked() {
+                            strip_origin.set_value(at);
+                        }
+                        let target = seek_target(at, by, video.duration());
+                        seek_to(target);
+                        seek_delta.set(target - strip_origin.get_value());
+                        // Only the strip shows, not the whole bar.
+                        dismissed.set(true);
+                        strip.set(true);
+                        if let Some(old) = strip_timer.borrow_mut().take() {
+                            old.clear();
+                        }
+                        if let Ok(handle) = leptos::leptos_dom::helpers::set_timeout_with_handle(
+                            move || strip.set(false),
+                            std::time::Duration::from_millis(SEEK_STRIP_MS as u64),
+                        ) {
+                            *strip_timer.borrow_mut() = Some(handle);
+                        }
+                    }
+                }
                 PlayerKey::TogglePause => toggle_pause(),
+                PlayerKey::ToggleAndEnter => {
+                    toggle_pause();
+                    dom_nav::enter_at(CONTROLS_SCOPE, ".capsule-play");
+                }
                 // Always play/pause, whichever button was focused last time.
                 PlayerKey::EnterControls => {
                     dom_nav::enter_at(CONTROLS_SCOPE, ".capsule-play");
-                    on_controls.set(dom_nav::has_focus(CONTROLS_SCOPE));
                 }
                 PlayerKey::StepControls(d) => dom_nav::step(CONTROLS_SCOPE, d),
                 // "Ljud & text" focuses the panel it opens itself (open_panel).
                 PlayerKey::ActivateControl => {
                     dom_nav::activate(CONTROLS_SCOPE);
                 }
-                PlayerKey::LeaveControls => {
-                    dom_nav::release(CONTROLS_SCOPE);
-                    on_controls.set(false);
+                PlayerKey::EnterBar => {
+                    if let Some(bar) = gloo_utils::document()
+                        .query_selector(BAR_SELECTOR)
+                        .ok()
+                        .flatten()
+                        .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok())
+                    {
+                        let _ = bar.focus();
+                    }
+                }
+                PlayerKey::HideChrome => {
+                    if dom_nav::has_focus(CONTROLS_SCOPE) {
+                        dom_nav::release(CONTROLS_SCOPE);
+                    }
+                    if bar_has_focus() {
+                        if let Some(el) = gloo_utils::document()
+                            .active_element()
+                            .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok())
+                        {
+                            let _ = el.blur();
+                        }
+                    }
+                    end_strip();
+                    dismissed.set(true);
                 }
                 PlayerKey::OpenPanel => open_panel(),
                 PlayerKey::StepMenu(d) => {
@@ -844,34 +970,16 @@ pub fn PlayerView(
                 }
                 PlayerKey::CloseMenu => {
                     panel_open.set(false);
-                    on_controls.set(false);
+                    // Back to the button that opened it, so the next Back hides the bar.
+                    dom_nav::enter_at(CONTROLS_SCOPE, ".capsule-tracks");
                 }
                 PlayerKey::Close => on_close.call(()),
                 PlayerKey::Nothing => {}
             }
+            on_controls.set(dom_nav::has_focus(CONTROLS_SCOPE) || bar_has_focus());
             n
         });
     }
-    // Held, the scrim is invisible and the capsule counts as hidden. Released
-    // and not yet started, the film is on its way: its load is no reason to
-    // put the capsule up (only input is), so the start shows no flash of it.
-    let hide_chrome = move || {
-        if held.map(|h| h.get()).unwrap_or(false) {
-            return true;
-        }
-        let starting = released.get() && !started.get();
-        let busy = match status.get() {
-            PlayerStatus::Ready => false,
-            PlayerStatus::Loading => !starting,
-            PlayerStatus::Error(_) | PlayerStatus::StreamFailed => true,
-        };
-        chrome_hidden(
-            playing.get() || starting,
-            idle.get(),
-            panel_open.get() || on_controls.get() || hovering.get(),
-            busy,
-        )
-    };
     let capsule_up = create_memo(move |_| !hide_chrome());
 
     // "slutar" follows the wall clock while the capsule is up, paused included.
@@ -1033,7 +1141,9 @@ pub fn PlayerView(
                 // A zero-length seek_target only clamps: never past the end.
                 on_seek_to=Callback::new(move |to: f64| seek_to(seek_target(to, 0.0, duration.get_untracked())))
                 on_tracks=Callback::new(move |_| on_tracks())
-                on_hover=on_hover />
+                on_hover=on_hover
+                strip=Signal::derive(move || strip.get() && hide_chrome())
+                seek_label=Signal::derive(move || strip.get().then(|| format_seek_delta(seek_delta.get()))) />
             {move || panel_open.get().then(|| view! {
                 <TrackPanel
                     audio=audio_tracks.into()

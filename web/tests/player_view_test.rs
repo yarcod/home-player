@@ -355,31 +355,38 @@ use home_player_web::components::player_view::{chrome_hidden, CHROME_IDLE_MS};
 /// Playing and left alone: the buttons and the pointer get out of the film.
 #[wasm_bindgen_test]
 fn chrome_hides_while_playing_and_idle() {
-    assert!(chrome_hidden(true, true, false, false));
+    assert!(chrome_hidden(true, true, false, false, false));
 }
 
 /// Any recent input brings them back.
 #[wasm_bindgen_test]
 fn chrome_shows_after_input() {
-    assert!(!chrome_hidden(true, false, false, false));
+    assert!(!chrome_hidden(true, false, false, false, false));
 }
 
 /// Paused is when you want to see Close and the track menus.
 #[wasm_bindgen_test]
 fn chrome_stays_while_paused() {
-    assert!(!chrome_hidden(false, true, false, false));
+    assert!(!chrome_hidden(false, true, false, false, false));
 }
 
 /// An open subtitle or audio menu is never hidden from under the user.
 #[wasm_bindgen_test]
 fn chrome_stays_while_a_menu_is_open() {
-    assert!(!chrome_hidden(true, true, true, false));
+    assert!(!chrome_hidden(true, true, true, false, false));
 }
 
 /// The spinner and the error message are not chrome to tidy away.
 #[wasm_bindgen_test]
 fn chrome_stays_while_loading_or_failed() {
-    assert!(!chrome_hidden(true, true, false, true));
+    assert!(!chrome_hidden(true, true, false, true, false));
+}
+
+/// Back hid the bar: it stays hidden even paused, but never over an open menu.
+#[wasm_bindgen_test]
+fn chrome_hides_when_dismissed_even_paused() {
+    assert!(chrome_hidden(false, false, false, false, true));
+    assert!(!chrome_hidden(false, false, true, false, true));
 }
 
 #[wasm_bindgen_test]
@@ -430,7 +437,7 @@ async fn remote_back_closes_the_player() {
 }
 
 /// Up puts focus on the capsule's play button; Select presses it. Back with
-/// it focused drops focus only, and the next Back closes the film.
+/// it focused hides the bar, and the next Back closes the film.
 #[wasm_bindgen_test]
 async fn remote_up_reaches_the_buttons() {
     use home_player_web::nav::Direction;
@@ -467,7 +474,9 @@ async fn remote_up_reaches_the_buttons() {
     assert_eq!(closed.get(), 0);
     press(keys, Direction::Back);
     tick().await;
-    assert_eq!(closed.get(), 0, "the first Back only drops focus");
+    assert_eq!(closed.get(), 0, "the first Back only hides the bar");
+    assert!(!home_player_web::dom_nav::has_focus(home_player_web::player_keys::CONTROLS_SCOPE),
+        "no focus is left in the hidden bar");
     press(keys, Direction::Back);
     tick().await;
     assert_eq!(closed.get(), 1, "the second Back closes the film");
@@ -547,11 +556,12 @@ async fn held_start_never_flashes_the_capsule() {
     use gloo_timers::future::TimeoutFuture;
     stall_negotiation();
     let held = leptos::create_rw_signal(true);
+    let keys = leptos::create_rw_signal((0u32, home_player_web::nav::Direction::Back));
     let container = mount_container();
     leptos::mount_to(container.clone(), move || {
         leptos::view! {
             <PlayerView play_pause=leptos::create_rw_signal(0u32) url="/play/jellyfin/x".to_string()
-                base="http://127.0.0.1:9600".to_string()
+                base="http://127.0.0.1:9600".to_string() keys
                 on_close=Callback::new(|_| {})
                 held=leptos::Signal::from(held) />
         }
@@ -569,8 +579,7 @@ async fn held_start_never_flashes_the_capsule() {
     fire(&video, "playing");
     assert!(scrim.class_list().contains("player-idle"), "playing with no key pressed: no capsule");
     // Input still brings it up.
-    let key = web_sys::KeyboardEvent::new("keydown").unwrap();
-    web_sys::window().unwrap().dispatch_event(&key).unwrap();
+    press(keys, home_player_web::nav::Direction::Up);
     assert!(!scrim.class_list().contains("player-idle"), "a key brings the capsule up");
     unstall_negotiation();
     remove_container(&container);
@@ -606,4 +615,189 @@ async fn focus_leaving_the_capsule_lets_it_idle() {
     assert!(scrim.class_list().contains("player-idle"), "focus gone from the capsule: it idles out");
     unstall_negotiation();
     remove_container(&container);
+}
+
+
+// --- Player controls v2: one layer per Back ----------------------------------
+
+fn active() -> web_sys::Element {
+    web_sys::window().unwrap().document().unwrap().active_element().unwrap()
+}
+
+fn mount_keyed(keys: leptos::RwSignal<(u32, home_player_web::nav::Direction)>, closed: Rc<Cell<u32>>) -> web_sys::HtmlElement {
+    let container = mount_container();
+    leptos::mount_to(container.clone(), move || {
+        let closed = closed.clone();
+        leptos::view! {
+            <PlayerView play_pause=leptos::create_rw_signal(0u32) url="/play/jellyfin/x".to_string()
+                base="http://127.0.0.1:9600".to_string() keys
+                on_close=Callback::new(move |_| closed.set(closed.get() + 1)) />
+        }
+    });
+    container
+}
+
+/// A playing film with a clean screen (Up, then Back hides the bar at once,
+/// quicker than waiting out the idle delay), with play/pause spied.
+async fn playing_and_idle(container: &web_sys::HtmlElement, keys: leptos::RwSignal<(u32, home_player_web::nav::Direction)>) -> (Rc<Cell<u32>>, Rc<Cell<u32>>) {
+    use gloo_timers::future::TimeoutFuture;
+    let video = video_of(container);
+    let (played, paused) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    for (name, count) in [("play", played.clone()), ("pause", paused.clone())] {
+        let spy = wasm_bindgen::closure::Closure::<dyn FnMut() -> js_sys::Promise>::new(move || {
+            count.set(count.get() + 1);
+            js_sys::Promise::resolve(&wasm_bindgen::JsValue::UNDEFINED)
+        });
+        js_sys::Reflect::set(&video, &name.into(), spy.as_ref()).unwrap();
+        spy.forget();
+    }
+    // `paused` reads false once the film plays.
+    js_sys::Reflect::set(&js_sys::global(), &"__v".into(), &video).unwrap();
+    js_sys::eval("Object.defineProperty(window.__v, 'paused', {get() { return false; }, configurable: true}); delete window.__v;").unwrap();
+    TimeoutFuture::new(20).await;
+    fire(&video, "playing");
+    press(keys, home_player_web::nav::Direction::Up);
+    TimeoutFuture::new(10).await;
+    press(keys, home_player_web::nav::Direction::Back);
+    TimeoutFuture::new(10).await;
+    let scrim = container.query_selector("[data-testid='player']").unwrap().unwrap();
+    assert!(scrim.class_list().contains("player-idle"), "precondition: the bar has gone");
+    (played, paused)
+}
+
+#[wasm_bindgen_test]
+async fn select_on_a_clean_screen_pauses_and_focuses_play() {
+    use home_player_web::nav::Direction;
+    stall_negotiation();
+    let keys = leptos::create_rw_signal((0u32, Direction::Back));
+    let c = mount_keyed(keys, Rc::new(Cell::new(0)));
+    let (_, paused) = playing_and_idle(&c, keys).await;
+    press(keys, Direction::Select);
+    tick().await;
+    assert_eq!(paused.get(), 1, "OK pauses the playing film");
+    assert!(active().class_list().contains("capsule-play"), "with focus on play/pause");
+    unstall_negotiation();
+    remove_container(&c);
+}
+
+#[wasm_bindgen_test]
+async fn down_from_the_buttons_focuses_the_bar_and_arrows_seek() {
+    use home_player_web::nav::Direction;
+    use home_player_web::player_keys::BAR_SELECTOR;
+    stall_negotiation();
+    let keys = leptos::create_rw_signal((0u32, Direction::Back));
+    let c = mount_keyed(keys, Rc::new(Cell::new(0)));
+    tick().await;
+    press(keys, Direction::Up);
+    tick().await;
+    assert!(active().class_list().contains("capsule-play"));
+    press(keys, Direction::Down);
+    tick().await;
+    assert!(active().matches(BAR_SELECTOR).unwrap(), "Down reaches the progress bar");
+    press(keys, Direction::Right);
+    tick().await;
+    let elapsed = c.query_selector(".capsule-elapsed").unwrap().unwrap().text_content().unwrap();
+    assert_eq!(elapsed, "0:10", "Right on the bar seeks");
+    assert!(active().matches(BAR_SELECTOR).unwrap(), "and focus stays on the bar");
+    press(keys, Direction::Up);
+    tick().await;
+    assert!(active().class_list().contains("capsule-play"), "Up goes back to the buttons");
+    unstall_negotiation();
+    remove_container(&c);
+}
+
+#[wasm_bindgen_test]
+async fn right_on_a_clean_screen_shows_the_strip_not_the_bar() {
+    use gloo_timers::future::TimeoutFuture;
+    use home_player_web::components::player_view::SEEK_STRIP_MS;
+    use home_player_web::nav::Direction;
+    stall_negotiation();
+    let keys = leptos::create_rw_signal((0u32, Direction::Back));
+    let c = mount_keyed(keys, Rc::new(Cell::new(0)));
+    playing_and_idle(&c, keys).await;
+    press(keys, Direction::Right);
+    tick().await;
+    press(keys, Direction::Right);
+    tick().await;
+    let capsule = c.query_selector(".player-capsule").unwrap().unwrap();
+    let scrim = c.query_selector("[data-testid='player']").unwrap().unwrap();
+    assert!(capsule.class_list().contains("capsule-strip"), "a seek from a clean screen shows the strip");
+    assert!(scrim.class_list().contains("player-idle"), "not the full bar");
+    assert_eq!(c.query_selector(".capsule-delta").unwrap().unwrap().text_content().unwrap(), "+20 s");
+    TimeoutFuture::new(SEEK_STRIP_MS + 300).await;
+    assert!(!capsule.class_list().contains("capsule-strip"), "the strip goes by itself");
+    assert!(c.query_selector(".capsule-delta").unwrap().is_none());
+    assert!(scrim.class_list().contains("player-idle"));
+    unstall_negotiation();
+    remove_container(&c);
+}
+
+#[wasm_bindgen_test]
+async fn strip_at_the_start_reads_zero() {
+    use home_player_web::nav::Direction;
+    stall_negotiation();
+    let keys = leptos::create_rw_signal((0u32, Direction::Back));
+    let c = mount_keyed(keys, Rc::new(Cell::new(0)));
+    playing_and_idle(&c, keys).await;
+    press(keys, Direction::Left);
+    tick().await;
+    assert_eq!(c.query_selector(".capsule-delta").unwrap().unwrap().text_content().unwrap(), "0 s",
+        "the label is how far the film moved, not the presses");
+    unstall_negotiation();
+    remove_container(&c);
+}
+
+#[wasm_bindgen_test]
+async fn pointer_after_back_brings_the_bar_back() {
+    use home_player_web::nav::Direction;
+    stall_negotiation();
+    let keys = leptos::create_rw_signal((0u32, Direction::Back));
+    let c = mount_keyed(keys, Rc::new(Cell::new(0)));
+    playing_and_idle(&c, keys).await;
+    press(keys, Direction::Select);
+    tick().await;
+    press(keys, Direction::Back);
+    tick().await;
+    let scrim = c.query_selector("[data-testid='player']").unwrap().unwrap();
+    assert!(scrim.class_list().contains("player-idle"), "Back hides the bar, paused or not");
+    js_sys::eval("window.dispatchEvent(new MouseEvent('mousemove', {clientX: 321, clientY: 123}))").unwrap();
+    tick().await;
+    assert!(!scrim.class_list().contains("player-idle"), "the pointer brings the bar back");
+    unstall_negotiation();
+    remove_container(&c);
+}
+
+/// /play answers with one text subtitle, so the bar has "Ljud & text".
+fn negotiation_with_subtitles() {
+    js_sys::eval(r#"window.__realFetch = window.fetch; window.fetch = () => Promise.resolve(new Response(JSON.stringify({
+        url: "http://127.0.0.1:1/v.mp4", play_method: "DirectPlay",
+        subtitles: [{index: 3, language: "swe", title: null, codec: "subrip", is_text: true, url: null}],
+        audio_tracks: []}), {headers: {"content-type": "application/json"}}))"#).unwrap();
+}
+
+#[wasm_bindgen_test]
+async fn closing_the_panel_returns_focus_to_ljud_och_text() {
+    use gloo_timers::future::TimeoutFuture;
+    use home_player_web::nav::Direction;
+    negotiation_with_subtitles();
+    let keys = leptos::create_rw_signal((0u32, Direction::Back));
+    let closed = Rc::new(Cell::new(0));
+    let c = mount_keyed(keys, closed.clone());
+    // The source fails at once (port 1); then the film "plays", so the bar can hide.
+    TimeoutFuture::new(100).await;
+    fire(&video_of(&c), "playing");
+    press(keys, Direction::Menu);
+    TimeoutFuture::new(50).await;
+    assert!(c.query_selector("[data-testid='track-panel']").unwrap().is_some(), "≡ opens the panel");
+    press(keys, Direction::Back);
+    TimeoutFuture::new(50).await;
+    assert!(c.query_selector("[data-testid='track-panel']").unwrap().is_none());
+    assert!(active().class_list().contains("capsule-tracks"), "focus lands on Ljud & text");
+    press(keys, Direction::Back);
+    tick().await;
+    let scrim = c.query_selector("[data-testid='player']").unwrap().unwrap();
+    assert!(scrim.class_list().contains("player-idle"), "the next Back hides the bar");
+    assert_eq!(closed.get(), 0, "without closing the film");
+    unstall_negotiation();
+    remove_container(&c);
 }
