@@ -725,7 +725,7 @@ async fn right_on_a_clean_screen_shows_the_strip_not_the_bar() {
     assert!(scrim.class_list().contains("player-idle"), "not the full bar");
     assert_eq!(c.query_selector(".capsule-delta").unwrap().unwrap().text_content().unwrap(), "+20 s");
     TimeoutFuture::new(SEEK_STRIP_MS + 300).await;
-    assert!(!capsule.class_list().contains("capsule-strip"), "the strip goes by itself");
+    assert!(!capsule.class_list().contains("capsule-strip-shown"), "the strip goes by itself");
     assert!(c.query_selector(".capsule-delta").unwrap().is_none());
     assert!(scrim.class_list().contains("player-idle"));
     unstall_negotiation();
@@ -798,6 +798,55 @@ async fn closing_the_panel_returns_focus_to_ljud_och_text() {
     let scrim = c.query_selector("[data-testid='player']").unwrap().unwrap();
     assert!(scrim.class_list().contains("player-idle"), "the next Back hides the bar");
     assert_eq!(closed.get(), 0, "without closing the film");
+    unstall_negotiation();
+    remove_container(&c);
+}
+
+/// A film that stalls mid-play (a seek into unbuffered data) keeps the layer
+/// rules: a seek from a clean screen is still the strip, and Back peels it
+/// rather than leaving the film.
+#[wasm_bindgen_test]
+async fn a_mid_film_stall_keeps_the_strip_and_back_peels_it() {
+    use home_player_web::nav::Direction;
+    stall_negotiation();
+    let keys = leptos::create_rw_signal((0u32, Direction::Back));
+    let closed = Rc::new(Cell::new(0));
+    let c = mount_keyed(keys, closed.clone());
+    playing_and_idle(&c, keys).await;
+    fire(&video_of(&c), "waiting");
+    press(keys, Direction::Right);
+    tick().await;
+    let capsule = c.query_selector(".player-capsule").unwrap().unwrap();
+    let scrim = c.query_selector("[data-testid='player']").unwrap().unwrap();
+    assert!(capsule.class_list().contains("capsule-strip"), "stalled, a seek still shows the strip");
+    assert!(scrim.class_list().contains("player-idle"), "not the full bar");
+    press(keys, Direction::Back);
+    tick().await;
+    assert_eq!(closed.get(), 0, "Back hides the strip, it does not leave the film");
+    unstall_negotiation();
+    remove_container(&c);
+}
+
+/// The strip fades out as a strip: its slim layout outlives its visibility by
+/// the fade, so the full bar never flashes on the way out.
+#[wasm_bindgen_test]
+async fn the_strip_fades_out_slim() {
+    use gloo_timers::future::TimeoutFuture;
+    use home_player_web::components::player_view::SEEK_STRIP_MS;
+    use home_player_web::nav::Direction;
+    stall_negotiation();
+    let keys = leptos::create_rw_signal((0u32, Direction::Back));
+    let c = mount_keyed(keys, Rc::new(Cell::new(0)));
+    playing_and_idle(&c, keys).await;
+    press(keys, Direction::Right);
+    tick().await;
+    let capsule = c.query_selector(".player-capsule").unwrap().unwrap();
+    assert!(capsule.class_list().contains("capsule-strip-shown"));
+    TimeoutFuture::new(SEEK_STRIP_MS + 100).await;
+    assert!(!capsule.class_list().contains("capsule-strip-shown"), "the strip has started to fade");
+    assert!(capsule.class_list().contains("capsule-strip"), "still slim while it fades");
+    TimeoutFuture::new(600).await;
+    assert!(!capsule.class_list().contains("capsule-strip"), "and back to the full layout once gone");
     unstall_negotiation();
     remove_container(&c);
 }

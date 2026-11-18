@@ -468,7 +468,7 @@ body:not(.keys) .overlay-panel .hero-btn:hover, body:not(.keys) .overlay-panel .
                                transition: opacity .4s ease, visibility 0s .4s; }
 .player-idle, .player-idle * { cursor: none !important; }
 // The seek strip: a seek from a clean screen shows only the bar and the times.
-.player-idle .player-capsule.capsule-strip { opacity: .85; visibility: visible; transition: none; }
+.player-idle .player-capsule.capsule-strip-shown { opacity: .85; visibility: visible; transition: none; }
 .capsule-strip { height: 6rem; background: rgba(24,18,28,.55); }
 .capsule-strip .capsule-play, .capsule-strip .capsule-tracks, .capsule-strip .capsule-row { display: none; }
 .capsule-play, .capsule-tracks { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 1.2rem;

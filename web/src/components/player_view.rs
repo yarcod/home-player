@@ -81,6 +81,10 @@ pub const CHROME_IDLE_MS: u32 = 3_000;
 /// How long the slim seek strip stays after the last seek from a clean screen.
 pub const SEEK_STRIP_MS: u32 = 2_000;
 
+/// The capsule's fade-out (`.player-idle .player-capsule` in app.scss), which
+/// the strip's slim layout outlasts.
+const STRIP_FADE_MS: u32 = 450;
+
 /// A fresh number for each opening of the track panel, shared by all players:
 /// `dom_nav` remembers its position per key, and a reused key would bring back
 /// the last film's choice.
@@ -224,6 +228,11 @@ pub fn PlayerView(
     // The slim seek strip, after a seek from a clean screen: where the run of
     // seeks started and how far it has moved the film.
     let strip = create_rw_signal(false);
+    // The strip's slim layout, held for its fade-out after `strip` ends so the
+    // full bar never flashes on the way out.
+    let strip_layout = create_rw_signal(false);
+    let strip_layout_timer: Rc<RefCell<Option<leptos::leptos_dom::helpers::TimeoutHandle>>> =
+        Rc::new(RefCell::new(None));
     let strip_origin = store_value(0.0_f64);
     let seek_delta = create_rw_signal(0.0_f64);
     let strip_timer: Rc<RefCell<Option<leptos::leptos_dom::helpers::TimeoutHandle>>> =
@@ -806,12 +815,14 @@ pub fn PlayerView(
     // Held, the scrim is invisible and the capsule counts as hidden. Released
     // and not yet started, the film is on its way: its load is no reason to
     // put the capsule up (only input is), so the start shows no flash of it.
-    // The spinner and an error keep the chrome up: nothing to hide then.
+    // The first load and an error keep the chrome up: nothing to hide then.
+    // A stall mid-film does not: its spinner shows on its own, and the bar
+    // keeps following the keys (a seek into unbuffered data still strips).
     let busy = move || {
         let starting = released.get() && !started.get();
         match status.get() {
             PlayerStatus::Ready => false,
-            PlayerStatus::Loading => !starting,
+            PlayerStatus::Loading => !started.get() && !starting,
             PlayerStatus::Error(_) | PlayerStatus::StreamFailed => true,
         }
     };
@@ -831,6 +842,23 @@ pub fn PlayerView(
     // Whether the bar is up right now, read without subscribing (for the keys).
     // Loading or failed, the bar cannot hide, so it is no layer for Back to peel.
     let capsule_up_now = move || untrack(|| !hide_chrome() && !busy());
+    {
+        let strip_layout_timer = strip_layout_timer.clone();
+        create_effect(move |_| {
+            let on = strip.get();
+            if let Some(old) = strip_layout_timer.borrow_mut().take() {
+                old.clear();
+            }
+            if on {
+                strip_layout.set(true);
+            } else if let Ok(handle) = leptos::leptos_dom::helpers::set_timeout_with_handle(
+                move || strip_layout.set(false),
+                std::time::Duration::from_millis(STRIP_FADE_MS as u64),
+            ) {
+                *strip_layout_timer.borrow_mut() = Some(handle);
+            }
+        });
+    }
     // The strip goes by itself SEEK_STRIP_MS after the last seek.
     let end_strip: Rc<dyn Fn()> = {
         let strip_timer = strip_timer.clone();
@@ -1142,7 +1170,8 @@ pub fn PlayerView(
                 on_seek_to=Callback::new(move |to: f64| seek_to(seek_target(to, 0.0, duration.get_untracked())))
                 on_tracks=Callback::new(move |_| on_tracks())
                 on_hover=on_hover
-                strip=Signal::derive(move || strip.get() && hide_chrome())
+                strip=Signal::derive(move || strip_layout.get() && hide_chrome())
+                strip_shown=Signal::derive(move || strip.get() && hide_chrome())
                 seek_label=Signal::derive(move || strip.get().then(|| format_seek_delta(seek_delta.get()))) />
             {move || panel_open.get().then(|| view! {
                 <TrackPanel

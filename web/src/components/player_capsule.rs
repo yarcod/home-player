@@ -57,6 +57,10 @@ pub fn PlayerCapsule(
     /// The change a run of seeks has made ("+30 s"), shown over the head.
     #[prop(optional, into)]
     seek_label: Signal<Option<String>>,
+    /// The strip is showing (`capsule-strip-shown`); `strip` alone is its slim
+    /// layout, which lasts through the fade-out.
+    #[prop(optional, into)]
+    strip_shown: Signal<bool>,
 ) -> impl IntoView {
     let played = move || format!("{:.3}%", fraction(position.get(), duration.get()) * 100.0);
     let loaded = move || format!("{:.3}%", fraction(buffered.get(), duration.get()) * 100.0);
@@ -88,7 +92,8 @@ pub fn PlayerCapsule(
         }
     };
     view! {
-        <div class="player-capsule" class:capsule-strip=move || strip.get() data-testid="player-capsule"
+        <div class="player-capsule" class:capsule-strip=move || strip.get()
+            class:capsule-strip-shown=move || strip_shown.get() data-testid="player-capsule"
             on:mouseenter=move |_| on_hover.call(true)
             on:mouseleave=move |_| on_hover.call(false)>
             <button class="capsule-play" data-nav="play" data-primary=""
