@@ -701,3 +701,15 @@ mod wiring {
         unmock();
     }
 }
+
+/// The chosen track carries a check mark; every option has one, shown by CSS
+/// only when active, so the labels line up.
+#[wasm_bindgen_test]
+fn the_chosen_track_has_a_check_mark() {
+    let c = mount_container();
+    mount_panel(&c, vec![], None, vec![text_track(3, "Svenska"), text_track(4, "English")], Some(3), noop_audio(), noop_sub());
+    assert!(has(&c, "[data-testid='subtitle-option-3'].active .track-check"));
+    assert!(has(&c, "[data-testid='subtitle-off'] .track-check"));
+    assert!(has(&c, "[data-testid='subtitle-option-4'] .track-check"));
+    remove_container(&c);
+}

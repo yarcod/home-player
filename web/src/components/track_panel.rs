@@ -65,6 +65,9 @@ pub fn TrackPanel(
                                             data-nav=format!("audio-{idx}")
                                             data-primary=move || primary(active_audio.get() == Some(idx))
                                             on:click=move |_| on_audio.call(idx)>
+                                        <span class="track-check" aria-hidden="true">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+                            </span>
                                             {move || audio_label(&track)}
                                         </button>
                                     </li>
@@ -85,6 +88,9 @@ pub fn TrackPanel(
                                 data-nav="sub-off"
                                 data-primary=move || primary(active_sub.get().is_none())
                                 on:click=move |_| on_sub.call(None)>
+                                        <span class="track-check" aria-hidden="true">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+                            </span>
                                 {move || t::player_subtitles_off()}
                             </button>
                         </li>
@@ -101,6 +107,9 @@ pub fn TrackPanel(
                                             data-nav=format!("sub-{idx}")
                                             data-primary=move || primary(active_sub.get() == Some(idx))
                                             on:click=move |_| on_sub.call(Some(idx))>
+                                        <span class="track-check" aria-hidden="true">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+                            </span>
                                             {move || subtitle_label(&track)}
                                             {(!is_text).then(|| view! {
                                                 <span class="subtitle-warning">

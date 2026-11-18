@@ -444,7 +444,7 @@ body:not(.keys) .overlay-panel .hero-btn:hover, body:not(.keys) .overlay-panel .
   position: absolute; left: 10%; right: 10%; bottom: 8rem; z-index: 2;
   display: flex; flex-direction: column; align-items: center;
   text-align: center; pointer-events: none;
-  font: 600 5.4rem/1.18 system-ui, sans-serif; color: #fff;
+  font: 600 4.8rem/1.18 system-ui, sans-serif; color: #fff;
   text-shadow: 0 0 .5rem #000, 0 0 .5rem #000,
     .25rem .25rem 0 #000, -.25rem .25rem 0 #000,
     .25rem -.25rem 0 #000, -.25rem -.25rem 0 #000,
@@ -467,6 +467,10 @@ body:not(.keys) .overlay-panel .hero-btn:hover, body:not(.keys) .overlay-panel .
 .player-idle .player-capsule { opacity: 0; visibility: hidden; pointer-events: none;
                                transition: opacity .4s ease, visibility 0s .4s; }
 .player-idle, .player-idle * { cursor: none !important; }
+// The seek strip: a seek from a clean screen shows only the bar and the times.
+.player-idle .player-capsule.capsule-strip { opacity: .85; visibility: visible; transition: none; }
+.capsule-strip { height: 6rem; background: rgba(24,18,28,.55); }
+.capsule-strip .capsule-play, .capsule-strip .capsule-tracks, .capsule-strip .capsule-row { display: none; }
 .capsule-play, .capsule-tracks { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 1.2rem;
                                  height: 6.4rem; padding: 0 2.8rem; border: .15rem solid transparent; border-radius: 99rem;
                                  font-size: 2.4rem; font-weight: 600; white-space: nowrap; color: var(--paper); outline: none;
@@ -490,10 +494,20 @@ body:not(.keys) .overlay-panel .hero-btn:hover, body:not(.keys) .overlay-panel .
 .capsule-bar::before { content: ""; position: absolute; inset: -1.6rem 0; }
 .capsule-buffered, .capsule-fill { position: absolute; inset: 0 auto 0 0; border-radius: inherit; pointer-events: none; }
 .capsule-buffered { background: color-mix(in oklab, var(--paper) 42%, transparent); }
-.capsule-fill { background: var(--paper); box-shadow: 0 0 1.4rem var(--glow); }
-.capsule-head { position: absolute; top: 50%; width: 2rem; height: 2rem; margin: -1rem 0 0 -1rem; border-radius: 50%;
-                background: var(--paper); pointer-events: none;
-                box-shadow: 0 0 0 .5rem color-mix(in oklab, var(--paper) 35%, transparent), 0 0 3rem var(--glow); }
+// Quiet until it has focus: a white glow is what a focused button looks like.
+.capsule-fill { background: color-mix(in oklab, var(--paper) 70%, transparent); }
+.capsule-head { position: absolute; top: 50%; width: 1.4rem; height: 1.4rem; margin: -.7rem 0 0 -.7rem; border-radius: 50%;
+                background: var(--paper); pointer-events: none; }
+// Focused (Down from the buttons): thicker, with an amber ring no button uses.
+.capsule-bar { transition: height .18s ease; }
+.capsule-bar:focus { outline: none; height: 1.4rem; }
+.capsule-bar:focus .capsule-fill { background: var(--paper); }
+.capsule-bar:focus .capsule-head { width: 2.8rem; height: 2.8rem; margin: -1.4rem 0 0 -1.4rem;
+                                   box-shadow: 0 0 0 .5rem #f3b14d, 0 0 3rem var(--glow); }
+// The change a run of seeks made, over the head.
+.capsule-delta { position: absolute; bottom: 2.2rem; transform: translateX(-50%); pointer-events: none;
+                 font-size: 2.6rem; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums;
+                 text-shadow: 0 0 .5rem #000, 0 0 .5rem #000; }
 .player-spinner, .launch-spinner { width: 8rem; height: 8rem; border-radius: 50%; border: .5rem solid rgba(255,255,255,.2);
                                    border-top-color: var(--paper); animation: player-spin .9s linear infinite; }
 .player-spinner { position: absolute; top: 50%; left: 50%; margin: -4rem 0 0 -4rem; pointer-events: none; }
@@ -505,12 +519,20 @@ body:not(.keys) .overlay-panel .hero-btn:hover, body:not(.keys) .overlay-panel .
 // The "Ljud & text" panel floats above the capsule's right end; the film stays visible
 // around it, so there is no scrim.
 .track-panel { inset: auto 8rem 18rem auto; width: auto; max-width: 70vw; max-height: calc(100vh - 28rem); z-index: 18;
-               gap: 5rem; align-items: flex-start; }
+               gap: 5rem; align-items: flex-start;
+               // The capsule's glass, not the details sheet's near-opaque one.
+               background: rgba(24,18,28,.75); border: none; @include frosted(2.6rem);
+               box-shadow: inset 0 0 0 .2rem color-mix(in oklab, var(--paper) 18%, transparent), 0 2rem 6rem #0008; }
 .track-col { display: flex; flex-direction: column; gap: 1.6rem; min-width: 38rem; }
 .track-heading { margin: 0; font-size: 2.6rem; font-weight: 600; color: var(--text-dim); }
 .track-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .8rem; }
-.track-option { width: 100%; text-align: left; display: flex; align-items: baseline; justify-content: space-between; gap: 1.6rem; }
-.track-option.active { box-shadow: inset 0 0 0 .3rem var(--paper); }
+// Centred, not baseline-aligned: baseline sat the label low in the pill.
+.track-option { width: 100%; text-align: left; display: flex; align-items: center; justify-content: flex-start; gap: 1.2rem; }
+.track-option .subtitle-warning { margin-left: auto; }
+.track-option.active { box-shadow: inset 0 0 0 .3rem var(--paper); font-weight: 700; }
+.track-check { flex: none; display: inline-flex; width: 2.4rem; height: 2.4rem; visibility: hidden; }
+.track-check svg { width: 100%; height: 100%; }
+.track-option.active .track-check { visibility: visible; }
 .subtitle-warning { color: #f3b14d; font-size: 2.2rem; white-space: nowrap; }
 
 // --- loading screen -----------------------------------------------------------
