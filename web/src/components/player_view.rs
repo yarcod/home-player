@@ -11,7 +11,7 @@ use crate::dom_nav;
 use crate::i18n::t;
 use crate::nav::Direction;
 use crate::player_fmt::{cue_lines, now_minutes_of_day, CueSpan};
-use crate::player_keys::{player_key, seek_target, PlayerKey, AUDIO_COLUMN, CONTROLS_SCOPE, PANEL_SCOPE, SUBS_COLUMN};
+use crate::player_keys::{player_key, seek_target, start_gap_skip, PlayerKey, AUDIO_COLUMN, CONTROLS_SCOPE, PANEL_SCOPE, SUBS_COLUMN};
 use crate::reporter::{resume_seconds, send_report, spawn_progress_loop, ReportContext};
 use leptos::*;
 use leptos::html::Video;
@@ -89,11 +89,39 @@ fn next_panel_gen() -> u32 {
 
 /// The end of the buffered range the playhead is in (the playhead itself
 /// when nothing around it is loaded).
-fn buffered_end(el: &HtmlVideoElement) -> f64 {
-    let at = el.current_time();
+fn buffered_ranges(el: &HtmlVideoElement) -> Vec<(f64, f64)> {
     let ranges = el.buffered();
     (0..ranges.length())
         .filter_map(|i| Some((ranges.start(i).ok()?, ranges.end(i).ok()?)))
+        .collect()
+}
+
+/// Until the video has a frame at its playhead, check whether the playhead sits
+/// just before the loaded data and move it there (see `start_gap_skip`). Polled,
+/// as MSE appends need not fire `progress`; gives up after `START_GAP_WATCH_MS`.
+fn watch_start_gap(video: HtmlVideoElement, alive: Rc<Cell<bool>>) {
+    const STEP_MS: u32 = 250;
+    const START_GAP_WATCH_MS: u32 = 30_000;
+    spawn_local(async move {
+        for _ in 0..START_GAP_WATCH_MS / STEP_MS {
+            gloo_timers::future::TimeoutFuture::new(STEP_MS).await;
+            // HAVE_CURRENT_DATA: there is a frame at the playhead.
+            if !alive.get() || video.ready_state() >= 2 {
+                return;
+            }
+            if let Some(to) = start_gap_skip(video.current_time(), &buffered_ranges(&video)) {
+                logging::log!("player: playhead {:.3} before loaded data, moving to {to:.3}", video.current_time());
+                video.set_current_time(to);
+                return;
+            }
+        }
+    });
+}
+
+fn buffered_end(el: &HtmlVideoElement) -> f64 {
+    let at = el.current_time();
+    buffered_ranges(el)
+        .into_iter()
         .find(|(start, end)| *start <= at + 0.5 && at <= *end)
         .map(|(_, end)| end)
         .unwrap_or(at)
@@ -338,11 +366,13 @@ pub fn PlayerView(
     let on_loadedmetadata = {
         let resume_to = resume_to.clone();
         let select_text = select_text.clone();
+        let alive = alive.clone();
         move |_| {
             if let Some(el) = video_ref.get_untracked() {
                 if let Some(secs) = resume_to.take() {
                     el.set_current_time(secs);
                 }
+                watch_start_gap((*el).clone(), alive.clone());
                 select_text(&el, active_sub.get_untracked());
             }
         }

@@ -81,3 +81,23 @@ pub fn seek_target(at: f64, by: f64, duration: f64) -> f64 {
         to
     }
 }
+
+/// How far ahead of the playhead loaded data may start and still count as the
+/// film's start: Jellyfin cuts copied video at keyframes, a second or two apart.
+pub const MAX_START_GAP_S: f64 = 2.0;
+
+/// Where to move a playhead that sits just before the loaded data, as a resume
+/// point does when it falls before the first keyframe Jellyfin cut at. A paused
+/// video never crosses that gap (hls.js only skips gaps while playing), so a
+/// held film would wait under the black for a readiness that never comes.
+/// None when the playhead is already on data, or nothing loaded is close ahead.
+pub fn start_gap_skip(at: f64, ranges: &[(f64, f64)]) -> Option<f64> {
+    if ranges.iter().any(|&(start, end)| start <= at && at <= end) {
+        return None;
+    }
+    ranges
+        .iter()
+        .map(|&(start, _)| start)
+        .filter(|&start| start > at && start - at <= MAX_START_GAP_S)
+        .min_by(|a, b| a.total_cmp(b))
+}

@@ -1,5 +1,5 @@
 use home_player_web::nav::Direction;
-use home_player_web::player_keys::{player_key, AUDIO_COLUMN, CONTROLS_SCOPE, PANEL_SCOPE, SUBS_COLUMN, seek_target, PlayerKey, SEEK_STEP_S};
+use home_player_web::player_keys::{player_key, AUDIO_COLUMN, CONTROLS_SCOPE, PANEL_SCOPE, SUBS_COLUMN, seek_target, start_gap_skip, PlayerKey, SEEK_STEP_S};
 use wasm_bindgen_test::*;
 
 wasm_bindgen_test_configure!(run_in_browser);
@@ -60,4 +60,30 @@ fn scopes_name_the_capsule_and_panel() {
     assert_eq!(PANEL_SCOPE, ".track-panel");
     assert_eq!(AUDIO_COLUMN, ".track-panel .track-col-audio");
     assert_eq!(SUBS_COLUMN, ".track-panel .track-col-subs");
+}
+
+// A resume point a fraction of a second before the first keyframe Jellyfin
+// cut at (Sense and Sensibility: 198.368 vs 198.655) leaves a held, paused
+// video stuck at HAVE_METADATA. It must be moved onto the data.
+#[wasm_bindgen_test]
+fn a_playhead_just_before_the_buffered_data_moves_onto_it() {
+    assert_eq!(start_gap_skip(198.368, &[(198.655, 252.181)]), Some(198.655));
+}
+
+#[wasm_bindgen_test]
+fn a_playhead_inside_the_buffered_data_stays() {
+    assert_eq!(start_gap_skip(4560.693, &[(4555.01, 4564.48)]), None);
+    assert_eq!(start_gap_skip(198.655, &[(198.655, 252.181)]), None);
+}
+
+#[wasm_bindgen_test]
+fn nothing_buffered_or_data_far_ahead_is_left_alone() {
+    assert_eq!(start_gap_skip(198.368, &[]), None);
+    assert_eq!(start_gap_skip(100.0, &[(110.0, 140.0)]), None);
+    assert_eq!(start_gap_skip(150.0, &[(110.0, 140.0)]), None);
+}
+
+#[wasm_bindgen_test]
+fn the_nearest_range_ahead_is_the_one_used() {
+    assert_eq!(start_gap_skip(9.5, &[(0.0, 5.0), (10.0, 20.0), (10.5, 30.0)]), Some(10.0));
 }
