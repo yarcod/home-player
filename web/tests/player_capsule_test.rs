@@ -233,3 +233,77 @@ async fn hovering_the_capsule_keeps_it_up() {
     assert!(scrim.class_list().contains("player-idle"), "after leaving, it idles out as usual");
     c.remove();
 }
+
+fn mount_strip(strip: bool, label: Option<&str>) -> web_sys::HtmlElement {
+    let container = mount_container();
+    let label = label.map(String::from);
+    leptos::mount_to(container.clone(), move || {
+        leptos::view! {
+            <PlayerCapsule
+                title=Signal::derive(|| None)
+                subtitle=Signal::derive(|| None)
+                position=Signal::derive(|| 30.0)
+                duration=Signal::derive(|| 100.0)
+                buffered=Signal::derive(|| 30.0)
+                paused=Signal::derive(|| false)
+                show_tracks=Signal::derive(|| true)
+                on_toggle=Callback::new(|_| {})
+                on_seek_to=Callback::new(|_| {})
+                on_tracks=Callback::new(|_| {})
+                on_hover=Callback::new(|_| {})
+                strip=Signal::derive(move || strip)
+                seek_label=Signal::derive(move || label.clone()) />
+        }
+    });
+    container
+}
+
+/// After a seek from a clean screen the capsule is a slim strip with the
+/// accumulated change over the head; otherwise neither.
+#[wasm_bindgen_test]
+fn capsule_strip_mode_and_delta_label() {
+    let c = mount_strip(true, Some("+30 s"));
+    let root = c.query_selector(".player-capsule").unwrap().unwrap();
+    assert!(root.class_list().contains("capsule-strip"));
+    assert_eq!(text(&c, ".capsule-delta"), "+30 s");
+    c.remove();
+    let c = mount_capsule(None, 30.0, 100.0, true, Callback::new(|_| {}));
+    let root = c.query_selector(".player-capsule").unwrap().unwrap();
+    assert!(!root.class_list().contains("capsule-strip"));
+    assert!(!has(&c, ".capsule-delta"));
+    c.remove();
+}
+
+/// The progress bar takes focus from the remote (Down), but stepping between
+/// the buttons passes over it.
+#[wasm_bindgen_test]
+fn the_bar_is_focusable_but_not_a_button_stop() {
+    let c = mount_capsule(None, 30.0, 100.0, true, Callback::new(|_| {}));
+    let bar = c.query_selector(".capsule-bar").unwrap().unwrap();
+    assert_eq!(bar.get_attribute("tabindex").as_deref(), Some("-1"));
+    assert!(!bar.has_attribute("data-nav"));
+    dom_nav::enter_at(CONTROLS_SCOPE, ".capsule-play");
+    dom_nav::step(CONTROLS_SCOPE, Direction::Right);
+    let active = web_sys::window().unwrap().document().unwrap().active_element().unwrap();
+    assert!(active.class_list().contains("capsule-tracks"), "Right from play goes to Ljud & text");
+    c.remove();
+}
+
+/// An air-mouse click on the bar seeks and leaves no focus on it, so the next
+/// Left/Right is not taken as the bar's.
+#[wasm_bindgen_test]
+fn pointer_click_on_the_bar_leaves_no_focus() {
+    let c = mount_capsule(None, 30.0, 100.0, true, Callback::new(|_| {}));
+    let bar = c
+        .query_selector(".capsule-bar")
+        .unwrap()
+        .unwrap()
+        .dyn_into::<web_sys::HtmlElement>()
+        .unwrap();
+    bar.focus().unwrap();
+    js_sys::Reflect::set(&js_sys::global(), &"__bar".into(), &bar).unwrap();
+    js_sys::eval("window.__bar.dispatchEvent(new MouseEvent('click', {bubbles: true, detail: 1})); delete window.__bar;").unwrap();
+    let active = web_sys::window().unwrap().document().unwrap().active_element();
+    assert!(!active.map(|a| a.class_list().contains("capsule-bar")).unwrap_or(false), "the click left focus on the bar");
+    c.remove();
+}

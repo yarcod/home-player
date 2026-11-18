@@ -50,6 +50,13 @@ pub fn PlayerCapsule(
     /// time is computed from the clock whenever the position changes.
     #[prop(optional)]
     clock: Option<Signal<f64>>,
+    /// The slim seek strip: a seek from a clean screen shows only the bar and
+    /// the times, more see-through (styled by `capsule-strip`).
+    #[prop(optional, into)]
+    strip: Signal<bool>,
+    /// The change a run of seeks has made ("+30 s"), shown over the head.
+    #[prop(optional, into)]
+    seek_label: Signal<Option<String>>,
 ) -> impl IntoView {
     let played = move || format!("{:.3}%", fraction(position.get(), duration.get()) * 100.0);
     let loaded = move || format!("{:.3}%", fraction(buffered.get(), duration.get()) * 100.0);
@@ -69,6 +76,10 @@ pub fn PlayerCapsule(
         let Some(bar) = bar_ref.get_untracked() else {
             return;
         };
+        // The bar takes focus from the remote; a pointer must not leave it there.
+        if ev.detail() > 0 {
+            let _ = bar.blur();
+        }
         let rect = bar.get_bounding_client_rect();
         let length = duration.get_untracked();
         if rect.width() > 0.0 && length.is_finite() && length > 0.0 {
@@ -77,7 +88,7 @@ pub fn PlayerCapsule(
         }
     };
     view! {
-        <div class="player-capsule" data-testid="player-capsule"
+        <div class="player-capsule" class:capsule-strip=move || strip.get() data-testid="player-capsule"
             on:mouseenter=move |_| on_hover.call(true)
             on:mouseleave=move |_| on_hover.call(false)>
             <button class="capsule-play" data-nav="play" data-primary=""
@@ -116,10 +127,16 @@ pub fn PlayerCapsule(
                     })}
                     <span class="capsule-ends">{ends}</span>
                 </div>
-                <div class="capsule-bar" node_ref=bar_ref on:click=on_bar_click>
+                // Focusable for the remote (Down from the buttons), but no
+                // data-nav: stepping between the buttons passes over it.
+                <div class="capsule-bar" tabindex="-1" data-testid="capsule-bar"
+                    node_ref=bar_ref on:click=on_bar_click>
                     <div class="capsule-buffered" style:width=loaded></div>
                     <div class="capsule-fill" style:width=played></div>
                     <div class="capsule-head" style:left=played></div>
+                    {move || seek_label.get().map(|label| view! {
+                        <span class="capsule-delta" data-testid="capsule-delta" style:left=played>{label}</span>
+                    })}
                 </div>
             </div>
             <span class="capsule-time capsule-remaining">
