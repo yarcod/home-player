@@ -187,7 +187,12 @@ in
           wantedBy = [ "multi-user.target" ];
           after = [ "network.target" ];
 
-          environment.PYTHONUNBUFFERED = "1";
+          environment = {
+            PYTHONUNBUFFERED = "1";
+            # The desktop provider and the icon lookup find the system's apps
+            # and icons through this; a unit's environment does not carry it.
+            XDG_DATA_DIRS = "/run/current-system/sw/share";
+          };
 
           serviceConfig = {
             ExecStart = "${lib.getExe cfg.package} --config ${configFile}";

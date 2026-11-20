@@ -62,6 +62,19 @@ class TestDesktopProvider:
         rows = await p.poll()
         assert [i.title for i in rows[0].items] == ["Firefox"]
 
+    async def test_finds_apps_under_xdg_data_dirs(self, tmp_path: Path, monkeypatch):
+        # NixOS has no /usr/share/applications; a system package's entries sit
+        # under /run/current-system/sw/share, which only XDG_DATA_DIRS names.
+        apps = tmp_path / "sw/share/applications"
+        apps.mkdir(parents=True)
+        # A name no real machine has, so the host's own entries cannot pass it.
+        (apps / "hp-test-chat.desktop").write_text(FIREFOX_DESKTOP.replace("Firefox", "Chat"))
+        monkeypatch.setenv("XDG_DATA_DIRS", f"/nonexistent:{tmp_path / 'sw/share'}")
+        p = DesktopProvider()
+        await p.setup({"apps": ["hp-test-chat"]})
+        rows = await p.poll()
+        assert [i.title for i in rows[0].items] == ["Chat"]
+
     async def test_waydroid_entries_stay_with_their_own_provider(self, tmp_path: Path):
         (tmp_path / "netflix.desktop").write_text(
             FIREFOX_DESKTOP.replace("Network;WebBrowser;", "X-WayDroid-App;")

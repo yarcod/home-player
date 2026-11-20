@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import configparser
 import logging
+import os
 import re
 from pathlib import Path
 
@@ -13,11 +14,18 @@ _XDG_FIELD_CODES = re.compile(r"\s*%[fFuUdDnNickvm]")
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_DIRS = [
-    "/usr/share/applications",
-    "/usr/local/share/applications",
-    str(Path.home() / ".local/share/applications"),
-]
+
+def default_scan_dirs() -> list[str]:
+    """Where .desktop entries live: the user's own, then each XDG data dir.
+
+    XDG_DATA_DIRS is what finds a NixOS system package's entries, under
+    /run/current-system/sw/share; the /usr dirs cover everyone else.
+    """
+    xdg = os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share")
+    dirs = [str(Path.home() / ".local/share/applications")]
+    dirs += [str(Path(d) / "applications") for d in xdg.split(":") if d]
+    dirs += ["/usr/local/share/applications", "/usr/share/applications"]
+    return list(dict.fromkeys(dirs))
 
 
 class DesktopProvider(Provider):
@@ -28,7 +36,7 @@ class DesktopProvider(Provider):
         # An allowlist: a machine's .desktop entries are mostly tools nobody wants
         # on a TV, so an entry shows only when named here, by file name sans suffix.
         self._apps = set(config.get("apps", []))
-        self._scan_dirs = config.get("_scan_dirs", _DEFAULT_DIRS)
+        self._scan_dirs = config.get("_scan_dirs") or default_scan_dirs()
 
     async def poll(self) -> list[Row]:
         items = []
