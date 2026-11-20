@@ -10,6 +10,8 @@
 #     receiver over the network instead of the box's own (unused) output.
 #   - Play/Pause, Stop, Next, Previous and seeking: unbound from Plasma's media
 #     controller, so they reach the app in front (an Android app, the player).
+#   - The cursor is the homescreen's ring (the HomePlayer theme the Nix module
+#     installs), so it keeps its look over Android apps and the screen's edges.
 #   - The overlay window ("Home Player overlay") is kept above everything and
 #     exempt from focus-stealing prevention, as it must come up over a
 #     fullscreen game when the remote's ≡ or Power key is pressed.
@@ -60,6 +62,18 @@ media nextmedia "Media Next" "Media playback next"
 media previousmedia "Media Previous" "Media playback previous"
 media seekforwardmedia "Media Fast Forward" "Media playback seek forward 5s"
 media seekbackwardmedia "Media Rewind" "Media playback seek backward 5s"
+
+# --- cursor ------------------------------------------------------------------------
+# The homescreen's ring everywhere, where the Nix module installed it, at the
+# size the homescreen draws it. Applied now if Plasma's tool is at hand,
+# otherwise from the next login.
+if [ -e "${XDG_DATA_HOME:-$HOME/.local/share}/icons/HomePlayer/index.theme" ]; then
+  "$kw" --file kcminputrc --group Mouse --key cursorTheme HomePlayer
+  "$kw" --file kcminputrc --group Mouse --key cursorSize 48
+  if command -v plasma-apply-cursortheme >/dev/null; then
+    plasma-apply-cursortheme --size 48 HomePlayer >/dev/null 2>&1 || true
+  fi
+fi
 
 # --- idle --------------------------------------------------------------------------
 "$kw" --file kscreenlockerrc --group Daemon --key Autolock false

@@ -33,6 +33,7 @@
         home-player-web = final.callPackage ./nix/web.nix { craneLib = crane.mkLib final; };
         home-player-moonlight = final.callPackage ./nix/moonlight.nix { };
         home-player-shell = final.callPackage ./nix/shell.nix { craneLib = crane.mkLib final; };
+        home-player-cursor = final.callPackage ./nix/cursor.nix { };
       };
 
       packages = forAllSystems (pkgs: {
@@ -40,6 +41,7 @@
         web = pkgs.home-player-web;
         shell = pkgs.home-player-shell;
         moonlight = pkgs.home-player-moonlight;
+        cursor = pkgs.home-player-cursor;
         default = pkgs.home-player-backend;
       });
 

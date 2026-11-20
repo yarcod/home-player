@@ -104,8 +104,8 @@ in
     };
 
     configureKde = mkEnableOption ''
-      handing the remote's Power and volume keys to Home Player rather than
-      KDE Plasma, keeping the kiosk's overlay window above games, and holding
+      handing the remote's Power, volume and media keys to Home Player rather
+      than KDE Plasma, using the homescreen's ring as the cursor, keeping the kiosk's overlay window above games, and holding
       a launching app or stream out of sight until it is ready (a KWin
       script), by running `scripts/kde-remote-setup.sh` on activation. Power and volume
       key changes apply from the next login. The kiosk user also needs read
@@ -167,6 +167,9 @@ in
         # The KWin script that keeps a launching app or stream out of sight
         # until the kiosk reveals it. kde-remote-setup.sh enables it.
         xdg.dataFile."kwin/scripts/homeplayerhold".source = ../../scripts/kwin/homeplayerhold;
+        # The homescreen's ring as the desktop's cursor; kde-remote-setup.sh
+        # picks it when it is here.
+        xdg.dataFile."icons/HomePlayer".source = "${flakePkgs.cursor}/share/icons/HomePlayer";
 
         home.activation.homePlayerKde = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
           PATH=${
