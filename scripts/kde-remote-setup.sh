@@ -8,6 +8,8 @@
 #     power menu rather than KDE's logout screen.
 #   - Volume Up/Down/Mute: unbound from Plasma's audio volume, so they step the
 #     receiver over the network instead of the box's own (unused) output.
+#   - Play/Pause, Stop, Next, Previous and seeking: unbound from Plasma's media
+#     controller, so they reach the app in front (an Android app, the player).
 #   - The overlay window ("Home Player overlay") is kept above everything and
 #     exempt from focus-stealing prevention, as it must come up over a
 #     fullscreen game when the remote's ≡ or Power key is pressed.
@@ -46,6 +48,18 @@ done
 "$kw" --file kglobalshortcutsrc --group kmix --key mute "none,Volume Mute,Mute"
 "$kw" --file kglobalshortcutsrc --group kmix --key increase_volume_small "none,Shift+Volume Up,Increase Volume by 1%"
 "$kw" --file kglobalshortcutsrc --group kmix --key decrease_volume_small "none,Shift+Volume Down,Decrease Volume by 1%"
+
+# --- media keys --------------------------------------------------------------------
+# Plasma's media controller takes these for the whole desktop, so the app in
+# front never sees them: the remote's Play/Pause did nothing in an Android app.
+media() { "$kw" --file kglobalshortcutsrc --group mediacontrol --key "$1" "none,$2,$3"; }
+media playpausemedia "Media Play" "Play/Pause media playback"
+media pausemedia "Media Pause" "Pause media playback"
+media stopmedia "Media Stop" "Stop media playback"
+media nextmedia "Media Next" "Media playback next"
+media previousmedia "Media Previous" "Media playback previous"
+media seekforwardmedia "Media Fast Forward" "Media playback seek forward 5s"
+media seekbackwardmedia "Media Rewind" "Media playback seek backward 5s"
 
 # --- idle --------------------------------------------------------------------------
 "$kw" --file kscreenlockerrc --group Daemon --key Autolock false
