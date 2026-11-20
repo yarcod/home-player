@@ -55,6 +55,71 @@ class TestWaydroidProvider:
         assert await p.poll() == []
 
 
+class TestWaydroidDiscovery:
+    """Apps installed in Android show up without being configured: the
+    android role writes `apps.tsv` ("package<TAB>name" lines) next to the
+    icons."""
+
+    async def _provider(self, tmp_path, lines, **config):
+        (tmp_path / "apps.tsv").write_text("".join(f"{line}\n" for line in lines))
+        p = WaydroidProvider()
+        await p.setup({"icon_dir": str(tmp_path), **config})
+        return p
+
+    async def test_installed_apps_follow_the_configured_ones_by_name(self, tmp_path):
+        p = await self._provider(tmp_path, [
+            "se.svt.android.svtplay\tSVT Play",
+            "com.aurora.store\tAurora Store",
+            "com.example.app\tAnother App",
+        ], apps=[{"name": "Aurora", "package": "com.aurora.store"}])
+        items = (await p.poll())[0].items
+        assert [i.title for i in items] == ["Aurora", "Another App", "SVT Play"]
+        assert items[2].action.value == "android-launch se.svt.android.svtplay"
+
+    async def test_androids_own_apps_are_hidden(self, tmp_path):
+        p = await self._provider(tmp_path, [
+            "com.android.settings\tSettings",
+            "org.lineageos.jelly\tBrowser",
+            "se.svt.android.svtplay\tSVT Play",
+        ])
+        assert [i.title for i in (await p.poll())[0].items] == ["SVT Play"]
+
+    async def test_hidden_prefixes_can_be_set(self, tmp_path):
+        p = await self._provider(tmp_path, [
+            "com.android.settings\tSettings",
+            "se.svt.android.svtplay\tSVT Play",
+        ], hide=["se.svt."])
+        assert [i.title for i in (await p.poll())[0].items] == ["Settings"]
+
+    async def test_a_configured_app_is_shown_even_if_hidden(self, tmp_path):
+        p = await self._provider(tmp_path, ["com.android.settings\tSettings"],
+                                 apps=[{"name": "Android settings", "package": "com.android.settings"}])
+        assert [i.title for i in (await p.poll())[0].items] == ["Android settings"]
+
+    async def test_bad_lines_are_skipped(self, tmp_path):
+        p = await self._provider(tmp_path, [
+            "no-tab-here",
+            "a.b --evil\tEvil",
+            "se.svt.android.svtplay\t",
+            "com.example.ok\tOk",
+        ])
+        assert [i.title for i in (await p.poll())[0].items] == ["Ok"]
+
+    async def test_discovery_can_be_turned_off(self, tmp_path):
+        p = await self._provider(tmp_path, ["com.example.ok\tOk"], discover=False)
+        assert await p.poll() == []
+
+    async def test_no_list_means_only_the_configured_apps(self, tmp_path):
+        p = WaydroidProvider()
+        await p.setup({"icon_dir": str(tmp_path), "apps": [{"name": "Ok", "package": "a.b"}]})
+        assert [i.title for i in (await p.poll())[0].items] == ["Ok"]
+
+    async def test_a_newly_installed_app_appears_on_the_next_poll(self, tmp_path):
+        p = await self._provider(tmp_path, ["com.example.ok\tOk"])
+        (tmp_path / "apps.tsv").write_text("com.example.ok\tOk\nse.svt.android.svtplay\tSVT Play\n")
+        assert [i.title for i in (await p.poll())[0].items] == ["Ok", "SVT Play"]
+
+
 PNG = b"\x89PNG\r\n\x1a\nfake"
 
 
