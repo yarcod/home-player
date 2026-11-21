@@ -69,7 +69,7 @@ struct PadWebSink {
 impl input::gamepad::PadSink for PadWebSink {
     fn emit(&self, event: &home_player_shell_core::input::pads::PadEvent) {
         use home_player_shell_core::input::pads::{pad_js_call, PadEvent};
-        if matches!(event, PadEvent::Pressed(_)) && stream::is_live() {
+        if matches!(event, PadEvent::Input { .. }) && stream::is_live() {
             return;
         }
         if let Some(window) = windows::main_window(&self.app) {

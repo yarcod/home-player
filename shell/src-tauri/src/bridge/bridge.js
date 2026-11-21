@@ -47,7 +47,7 @@
     openStore: function (source) {
       return getInvoke()("bridge_open_store", { source: source });
     },
-    // The player slots of the gamepads connected now ([1, 2]).
+    // The pads, keyboards and mice connected now ([{id: "pad:1", type: "xbox"}]).
     gamepads: function () {
       return getInvoke()("bridge_gamepads");
     },

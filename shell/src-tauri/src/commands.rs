@@ -100,12 +100,16 @@ pub fn bridge_open_store(app: tauri::AppHandle, source: String) {
     crate::windows::open_store(&app, source);
 }
 
-/// The player slots of the gamepads connected now, for a page that opens
-/// after they did. Changes after that come as `__HOMEPLAYER_PAD__` events.
+/// The devices connected now (`{id, type}` each, as `__HOMEPLAYER_PAD__`'s
+/// `connected` lists them), for a page that opens after they did. Changes
+/// after that come as `__HOMEPLAYER_PAD__` events.
 #[tauri::command]
-pub fn bridge_gamepads() -> Vec<u8> {
+pub fn bridge_gamepads() -> Vec<serde_json::Value> {
     #[cfg(target_os = "linux")]
-    return crate::input::gamepad::connected_slots();
+    return crate::input::gamepad::connected_devices()
+        .iter()
+        .map(|d| serde_json::json!({ "id": format!("{}:{}", d.family.as_str(), d.slot), "type": d.kind.as_str() }))
+        .collect();
     #[cfg(not(target_os = "linux"))]
     Vec::new()
 }
