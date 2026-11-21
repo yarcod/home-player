@@ -176,4 +176,111 @@ fn mount(phase: &str, pads: Pads, spotlight: bool) -> Mounted {
     Mounted { container, session, pads }
 }
 
-// @@PANEL_TESTS@@
+fn q(m: &Mounted, sel: &str) -> Option<web_sys::Element> {
+    m.container.query_selector(sel).unwrap()
+}
+
+fn connected(devices: &[(&str, &str)]) -> Pads {
+    let mut p = Pads::default();
+    p.apply(PadEvent::Connected(devices.iter().map(|(i, k)| dev(i, k)).collect()));
+    p
+}
+
+#[wasm_bindgen_test]
+fn the_hint_shows_until_a_device_is_used() {
+    home_player_web::i18n::set_language("en");
+    let m = mount("waking_vm", connected(&[("pad:1", "xbox")]), false);
+    let hint = q(&m, "[data-testid=device-hint]").expect("the hint");
+    assert_eq!(hint.text_content().as_deref(), Some("Press a button to test your controller"));
+    assert!(q(&m, "[data-testid=device]").is_none(), "no one shown before they press");
+    m.pads.update(|p| p.apply(press("pad:1", "south", true)));
+    assert!(q(&m, "[data-testid=device-hint]").is_none());
+    assert!(q(&m, "[data-testid=device]").is_some());
+}
+
+#[wasm_bindgen_test]
+fn a_pad_tile_lights_the_held_button() {
+    home_player_web::i18n::set_language("en");
+    let m = mount("waking_vm", connected(&[("pad:1", "xbox")]), false);
+    m.pads.update(|p| p.apply(press("pad:1", "south", true)));
+    let tile = q(&m, "[data-testid=device]").unwrap();
+    assert_eq!(tile.get_attribute("data-kind").as_deref(), Some("xbox"));
+    assert_eq!(q(&m, "[data-control=south]").unwrap().get_attribute("data-held").as_deref(), Some("true"));
+    assert_eq!(q(&m, "[data-control=east]").unwrap().get_attribute("data-held").as_deref(), Some("false"));
+    assert!(tile.text_content().unwrap().contains('A'), "Xbox's letters");
+    assert_eq!(q(&m, ".device-name").unwrap().text_content().as_deref(), Some("P1"));
+    m.pads.update(|p| p.apply(press("pad:1", "south", false)));
+    assert_eq!(q(&m, "[data-control=south]").unwrap().get_attribute("data-held").as_deref(), Some("false"));
+}
+
+#[wasm_bindgen_test]
+fn a_stick_moves_its_cap() {
+    let m = mount("waking_vm", connected(&[("pad:1", "nintendo")]), false);
+    m.pads.update(|p| p.apply(PadEvent::Stick { id: "pad:1".into(), control: "lstick".into(), x: 1.0, y: -0.5 }));
+    let cap = q(&m, "[data-control=l3]").unwrap();
+    assert!(cap.get_attribute("style").unwrap_or_default().contains("translate(4px, -2px)"), "{:?}", cap.get_attribute("style"));
+}
+
+#[wasm_bindgen_test]
+fn a_keyboard_tile_lights_its_region() {
+    home_player_web::i18n::set_language("en");
+    let m = mount("waking_vm", connected(&[("keyboard:1", "keyboard")]), false);
+    m.pads.update(|p| p.apply(press("keyboard:1", "letters", true)));
+    assert_eq!(q(&m, "[data-testid=device]").unwrap().get_attribute("data-kind").as_deref(), Some("keyboard"));
+    assert_eq!(q(&m, "[data-control=letters]").unwrap().get_attribute("data-held").as_deref(), Some("true"));
+    assert_eq!(q(&m, ".device-name").unwrap().text_content().as_deref(), Some("Keyboard"));
+}
+
+#[wasm_bindgen_test]
+fn a_mouse_tile_has_a_moving_dot() {
+    let m = mount("waking_vm", connected(&[("mouse:1", "mouse")]), false);
+    m.pads.update(|p| p.apply(PadEvent::Motion { id: "mouse:1".into(), dx: 50, dy: 25 }));
+    let dot = q(&m, "[data-testid=device-dot]").unwrap();
+    assert!(dot.get_attribute("style").unwrap_or_default().contains("translate(14px, 8px)"), "{:?}", dot.get_attribute("style"));
+}
+
+#[wasm_bindgen_test]
+fn a_departed_device_is_dimmed() {
+    let m = mount("waking_vm", connected(&[("pad:1", "xbox")]), false);
+    m.pads.update(|p| p.apply(press("pad:1", "south", true)));
+    m.pads.update(|p| p.apply(PadEvent::Connected(vec![])));
+    assert_eq!(q(&m, "[data-testid=device]").unwrap().get_attribute("data-present").as_deref(), Some("false"));
+}
+
+#[wasm_bindgen_test]
+fn the_panel_outlasts_the_steps() {
+    let mut pads = connected(&[("pad:1", "xbox")]);
+    pads.apply(press("pad:1", "south", true));
+    let m = mount("allocating", pads, true);
+    m.session.set(Some(session("connecting")));
+    assert!(q(&m, "[data-testid=device]").is_some());
+}
+
+/// The remote alone: nothing to test.
+#[wasm_bindgen_test]
+fn nothing_without_devices() {
+    let m = mount("waking_vm", Pads::default(), false);
+    assert!(q(&m, "[data-testid=device-panel]").is_none());
+}
+
+/// A prompt is answered with the remote or a pad alike; no panel over it.
+#[wasm_bindgen_test]
+fn nothing_over_a_prompt() {
+    let m = mount("pending_confirmation", connected(&[("pad:1", "xbox")]), false);
+    assert!(q(&m, "[data-testid=device-panel]").is_none());
+}
+
+#[wasm_bindgen_test]
+fn the_panel_speaks_swedish() {
+    home_player_web::i18n::set_language("sv");
+    let m = mount("waking_vm", connected(&[("pad:2", "nintendo"), ("mouse:1", "mouse")]), false);
+    assert!(m.container.text_content().unwrap().contains("Tryck på en knapp för att testa din kontroll"));
+    m.pads.update(|p| p.apply(press("pad:2", "east", true)));
+    m.pads.update(|p| p.apply(press("mouse:1", "left", true)));
+    let names: Vec<String> = {
+        let found = m.container.query_selector_all(".device-name").unwrap();
+        (0..found.length()).filter_map(|i| found.item(i)).filter_map(|n| n.text_content()).collect()
+    };
+    assert_eq!(names, vec!["Spelare 2", "Mus"]);
+    home_player_web::i18n::set_language("en");
+}

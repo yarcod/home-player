@@ -2,7 +2,7 @@ use crate::components::pc_pill::{clock, now_s};
 use crate::i18n::t;
 use crate::launch_flow::{blur_for_phase, launch_target, step_label, step_states, waking_left, waking_since, STEPS};
 use crate::model::LaunchSession;
-use crate::pads::Pads;
+use crate::pads::{Pads, Shown};
 use leptos::*;
 
 /// A step's picture, drawn in the label's colour.
@@ -60,30 +60,143 @@ fn waking_view(spotlight: bool) -> View {
     .into_view()
 }
 
-/// A slot per gamepad the TV sees, lit once someone presses a button on it:
-/// who's playing checks in while the PC gets ready. Nothing with no pads.
-fn check_in_view(pads: Signal<Pads>) -> impl IntoView {
-    // Keyed by slot, so a slot lighting up, or one joining, leaves the others
-    // be: only its own pop plays.
-    let connected = create_memo(move |_| pads.with(|p| p.connected.clone()));
-    let lit = move |slot: u8| pads.with(|p| p.ready.contains(&slot));
-    let waiting = move || pads.with(|p| p.connected.iter().any(|s| !p.ready.contains(s)));
-    let any = create_memo(move |_| connected.with(|c| !c.is_empty()));
+/// One control drawn on a device: lit while it is held.
+fn lit(held: &Memo<Vec<String>>, name: &'static str) -> impl Fn() -> &'static str + Copy {
+    let held = *held;
+    move || if held.with(|h| h.iter().any(|c| c == name)) { "true" } else { "false" }
+}
+
+/// The face buttons' letters, by where they are, for the pad's maker.
+fn face_labels(kind: &str) -> [&'static str; 4] {
+    // north, west, east, south
+    match kind {
+        "xbox" => ["Y", "X", "B", "A"],
+        "nintendo" => ["X", "Y", "A", "B"],
+        "playstation" => ["△", "□", "○", "✕"],
+        _ => ["", "", "", ""],
+    }
+}
+
+/// A pad, drawn from above: shoulders and triggers, the D-pad, the face
+/// buttons, the sticks (which move), and select, start and home.
+fn pad_picture(kind: String, held: Memo<Vec<String>>, sticks: Memo<[(f64, f64); 2]>) -> View {
+    let [n, w, e, s] = face_labels(&kind);
+    let stick = move |i: usize| {
+        move || sticks.with(|s| format!("translate({:.1}px, {:.1}px)", s[i].0 * 4.0, s[i].1 * 4.0))
+    };
+    view! {
+        <svg class="device-picture" viewBox="0 0 120 84" aria-hidden="true">
+            <rect class="device-control" data-control="l2" data-held=lit(&held, "l2") x="16" y="2" width="22" height="6" rx="3" />
+            <rect class="device-control" data-control="r2" data-held=lit(&held, "r2") x="82" y="2" width="22" height="6" rx="3" />
+            <rect class="device-control" data-control="l1" data-held=lit(&held, "l1") x="12" y="11" width="30" height="6" rx="3" />
+            <rect class="device-control" data-control="r1" data-held=lit(&held, "r1") x="78" y="11" width="30" height="6" rx="3" />
+            <path class="device-body" d="M22 20h76c12 0 18 10 20 26l2 18c1 10-8 17-16 12l-14-10H30L16 76c-8 5-17-2-16-12l2-18c2-16 8-26 20-26z" />
+            <rect class="device-control" data-control="up" data-held=lit(&held, "up") x="25" y="27" width="8" height="9" rx="1.5" />
+            <rect class="device-control" data-control="down" data-held=lit(&held, "down") x="25" y="44" width="8" height="9" rx="1.5" />
+            <rect class="device-control" data-control="left" data-held=lit(&held, "left") x="16" y="36" width="9" height="8" rx="1.5" />
+            <rect class="device-control" data-control="right" data-held=lit(&held, "right") x="33" y="36" width="9" height="8" rx="1.5" />
+            <g class="device-face">
+                <circle class="device-control" data-control="north" data-held=lit(&held, "north") cx="90" cy="28" r="5.5" />
+                <circle class="device-control" data-control="west" data-held=lit(&held, "west") cx="80" cy="38" r="5.5" />
+                <circle class="device-control" data-control="east" data-held=lit(&held, "east") cx="100" cy="38" r="5.5" />
+                <circle class="device-control" data-control="south" data-held=lit(&held, "south") cx="90" cy="48" r="5.5" />
+                <text x="90" y="28">{n}</text>
+                <text x="80" y="38">{w}</text>
+                <text x="100" y="38">{e}</text>
+                <text x="90" y="48">{s}</text>
+            </g>
+            <rect class="device-control" data-control="select" data-held=lit(&held, "select") x="48" y="30" width="8" height="4" rx="2" />
+            <rect class="device-control" data-control="start" data-held=lit(&held, "start") x="64" y="30" width="8" height="4" rx="2" />
+            <circle class="device-control" data-control="home" data-held=lit(&held, "home") cx="60" cy="42" r="3.5" />
+            <circle class="device-well" cx="44" cy="60" r="8" />
+            <circle class="device-well" cx="76" cy="60" r="8" />
+            <circle class="device-control device-stick" data-control="l3" data-held=lit(&held, "l3") cx="44" cy="60" r="5.5" style:transform=stick(0) />
+            <circle class="device-control device-stick" data-control="r3" data-held=lit(&held, "r3") cx="76" cy="60" r="5.5" style:transform=stick(1) />
+        </svg>
+    }
+    .into_view()
+}
+
+/// A keyboard, by its regions: not every keyboard says which keys it has, so
+/// the part of it pressed is what lights.
+fn keyboard_picture(held: Memo<Vec<String>>) -> View {
+    view! {
+        <svg class="device-picture" viewBox="0 0 164 62" aria-hidden="true">
+            <rect class="device-body" x="1" y="1" width="162" height="60" rx="5" />
+            <rect class="device-control" data-control="function" data-held=lit(&held, "function") x="6" y="5" width="118" height="7" rx="2" />
+            <rect class="device-control" data-control="numbers" data-held=lit(&held, "numbers") x="6" y="15" width="118" height="8" rx="2" />
+            <rect class="device-control" data-control="modifiers" data-held=lit(&held, "modifiers") x="6" y="26" width="14" height="30" rx="2" />
+            <rect class="device-control" data-control="letters" data-held=lit(&held, "letters") x="23" y="26" width="82" height="19" rx="2" />
+            <rect class="device-control" data-control="enter" data-held=lit(&held, "enter") x="108" y="26" width="16" height="19" rx="2" />
+            <rect class="device-control" data-control="space" data-held=lit(&held, "space") x="40" y="48" width="56" height="8" rx="2" />
+            <rect class="device-control" data-control="navigation" data-held=lit(&held, "navigation") x="130" y="15" width="28" height="41" rx="2" />
+        </svg>
+    }
+    .into_view()
+}
+
+/// A mouse: its buttons, and a dot that follows it.
+fn mouse_picture(held: Memo<Vec<String>>, cursor: Memo<(f64, f64)>) -> View {
+    let dot = move || cursor.with(|c| format!("translate({:.1}px, {:.1}px)", c.0 * 14.0, c.1 * 16.0));
+    view! {
+        <svg class="device-picture" viewBox="0 0 60 90" aria-hidden="true">
+            <rect class="device-body" x="6" y="2" width="48" height="86" rx="24" />
+            <path class="device-control" data-control="left" data-held=lit(&held, "left") d="M28 4v30H8v-8C8 14 16 5 28 4z" />
+            <path class="device-control" data-control="right" data-held=lit(&held, "right") d="M32 4v30h20v-8C52 14 44 5 32 4z" />
+            <rect class="device-control" data-control="middle" data-held=lit(&held, "middle") x="27" y="12" width="6" height="12" rx="3" />
+            <rect class="device-control" data-control="side" data-held=lit(&held, "side") x="2" y="40" width="5" height="14" rx="2" />
+            <circle class="device-dot" data-testid="device-dot" cx="30" cy="62" r="4" style:transform=dot />
+        </svg>
+    }
+    .into_view()
+}
+
+/// The devices used since this launch began, each drawn with what is held on
+/// it now: a test that the controller is found and works. Until one is used,
+/// a line asking for a press; nothing at all with nothing connected.
+fn device_panel_view(pads: Signal<Pads>) -> impl IntoView {
+    let ids = create_memo(move |_| pads.with(|p| p.shown().into_iter().map(|s| s.id).collect::<Vec<_>>()));
+    let any = create_memo(move |_| pads.with(Pads::any_connected));
     move || {
         any.get().then(|| view! {
-            <div class="pad-check-in" data-testid="pad-check-in">
-                <ul class="pad-slots" aria-label=move || t::games_pads_label()>
-                    <For each=move || connected.get() key=|slot| *slot let:slot>
-                        <li class="pad-slot" data-slot=slot title=move || t::games_pad_label(slot as i64)
-                            data-state=move || if lit(slot) { "ready" } else { "waiting" }>
-                            <span class="pad-slot-name">{move || t::games_pad_name(slot as i64)}</span>
-                            {move || lit(slot).then(|| view! { <span class="pad-slot-ready">{move || t::games_pad_ready()}</span> })}
-                        </li>
-                    </For>
-                </ul>
-                {move || waiting().then(|| view! { <p class="pad-hint">{move || t::games_pad_join_hint()}</p> })}
+            <div class="device-panel" data-testid="device-panel" aria-label=t::games_pads_label>
+                <For each=move || ids.get() key=|id| id.clone() let:id>
+                    {device_view(pads, id)}
+                </For>
+                {move || ids.with(Vec::is_empty).then(|| view! {
+                    <p class="device-hint" data-testid="device-hint">{move || t::games_devices_hint()}</p>
+                })}
             </div>
         })
+    }
+}
+
+fn device_view(pads: Signal<Pads>, id: String) -> impl IntoView {
+    let shown = {
+        let id = id.clone();
+        create_memo(move |_| pads.with(|p| p.shown().into_iter().find(|s| s.id == id)))
+    };
+    let field = move |f: fn(&Shown) -> Vec<String>| create_memo(move |_| shown.with(|s| s.as_ref().map(f).unwrap_or_default()));
+    let held = field(|s| s.held.clone());
+    let sticks = create_memo(move |_| shown.with(|s| s.as_ref().map(|s| s.sticks).unwrap_or_default()));
+    let cursor = create_memo(move |_| shown.with(|s| s.as_ref().map(|s| s.cursor).unwrap_or_default()));
+    let kind = create_memo(move |_| shown.with(|s| s.as_ref().map(|s| s.kind.clone()).unwrap_or_default()));
+    let present = move || shown.with(|s| s.as_ref().is_some_and(|s| s.present).to_string());
+    let label = move || match shown.with(|s| s.as_ref().and_then(|s| s.label)) {
+        Some(n) => t::games_pad_name(n as i64),
+        None if kind.get() == "keyboard" => t::games_device_keyboard(),
+        None if kind.get() == "mouse" => t::games_device_mouse(),
+        None => String::new(),
+    };
+    view! {
+        <figure class="device" data-testid="device" data-id=id data-kind=move || kind.get() data-present=present>
+            {move || match kind.get().as_str() {
+                "keyboard" => keyboard_picture(held),
+                "mouse" => mouse_picture(held, cursor),
+                other => pad_picture(other.to_string(), held, sticks),
+            }}
+            <figcaption class="device-name">{label}</figcaption>
+        </figure>
     }
 }
 
@@ -186,7 +299,7 @@ pub fn LaunchOverlay(
     /// The game's picture, for the spotlight layout.
     #[prop(optional)]
     poster: Option<String>,
-    /// The gamepads the TV sees, to check the players in while waiting.
+    /// The pads, keyboards and mice the TV sees, to test them while waiting.
     #[prop(optional, into)]
     pads: Option<Signal<Pads>>,
 ) -> impl IntoView {
@@ -227,7 +340,7 @@ pub fn LaunchOverlay(
                         {move || session.get().map(|s| prompt_view(s, on_confirm, on_cancel, on_replace, on_resume))}
                         {move || on_track.get().then(|| track_view(phase))}
                         {move || track_note(&phase.get(), spotlight)}
-                        {move || on_track.get().then(|| pads.map(check_in_view))}
+                        {move || on_track.get().then(|| pads.map(device_panel_view))}
                     </div>
                 </div>
             }

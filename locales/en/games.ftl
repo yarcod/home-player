@@ -6,12 +6,12 @@ games-step-pc = Gaming PC
 games-step-stream = Stream
 games-step-game = Game
 
-# Who is playing
+# The controllers, keyboards and mice in use
 games-pads-label = Controllers
-games-pad-label = Controller { $slot }
 games-pad-name = P{ $slot }
-games-pad-ready = Ready
-games-pad-join-hint = Press any button to join
+games-devices-hint = Press a button to test your controller
+games-device-keyboard = Keyboard
+games-device-mouse = Mouse
 
 # Under the track
 games-waking-left = About { $seconds } s left
