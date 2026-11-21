@@ -224,7 +224,7 @@ pub fn hat(axis: u16, value: i32) -> [(&'static str, bool); 2] {
 pub fn key_region(code: u16) -> Option<&'static str> {
     Some(match code {
         16..=25 | 30..=38 | 44..=50 | 26 | 27 | 39 | 40 | 41 | 43 | 51..=53 | 86 => "letters",
-        2..=13 | 71..=73 | 75..=83 | 55 | 74 | 78 | 98 | 69 => "numbers",
+        2..=13 | 55 | 69 | 71..=83 | 98 => "numbers",
         1 | 59..=68 | 87 | 88 => "function",
         102..=111 => "navigation",
         15 | 29 | 42 | 54 | 56 | 58 | 97 | 100 | 125 | 126 => "modifiers",
