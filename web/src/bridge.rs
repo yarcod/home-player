@@ -193,18 +193,16 @@ pub async fn open_store(source: &str) {
     }
 }
 
-/// The player slots of the gamepads the shell sees now. None on a host
-/// without a shell, or one too old to say.
-pub async fn gamepads() -> Option<Vec<u8>> {
+/// The pads, keyboards and mice the shell sees now. None on a host without a
+/// shell, or one too old to say.
+pub async fn gamepads() -> Option<Vec<crate::pads::DeviceInfo>> {
     if !has_fn("gamepads") {
         return None;
     }
     let obj = bridge_obj()?;
     let promise: js_sys::Promise = call_fn(&obj, "gamepads", &js_sys::Array::new()).ok()?.dyn_into().ok()?;
-    let slots = JsFuture::from(promise).await.ok()?;
-    slots
-        .is_array()
-        .then(|| js_sys::Array::from(&slots).iter().filter_map(|s| s.as_f64()).map(|s| s as u8).collect())
+    let devices = JsFuture::from(promise).await.ok()?;
+    crate::pads::parse_devices(&devices)
 }
 
 /// Send an Android app opened from here back to Android's home, and stop
