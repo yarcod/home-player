@@ -19,11 +19,18 @@ fn moonlight_process() -> Command {
 /// Build the argv passed to the `moonlight` binary.
 /// v1 semantics: `moonlight stream <vm_host> "<sunshine_app>"`.
 /// The GPU slice profile now travels in the backend's claim, not the CLI.
+///
+/// System key combos are captured while the stream is fullscreen (always, on
+/// the TV), so Meta+Space switches the gaming PC's keyboard layout instead of
+/// KWin taking it. The remote's keys don't depend on KWin's shortcuts: the
+/// shell reads them from evdev.
 pub fn build_moonlight_args(vm_host: &str, sunshine_app: &str) -> Vec<String> {
     vec![
         "stream".to_string(),
         vm_host.to_string(),
         sunshine_app.to_string(),
+        "--capture-system-keys".to_string(),
+        "fullscreen".to_string(),
     ]
 }
 
@@ -186,10 +193,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn moonlight_args_are_stream_host_and_app() {
+    fn moonlight_args_are_stream_host_and_app_with_system_keys_captured() {
         assert_eq!(
             build_moonlight_args("gaming", "Cyberpunk 2077"),
-            vec!["stream", "gaming", "Cyberpunk 2077"]
+            vec!["stream", "gaming", "Cyberpunk 2077", "--capture-system-keys", "fullscreen"]
         );
     }
 
