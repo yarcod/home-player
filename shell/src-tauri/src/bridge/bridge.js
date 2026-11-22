@@ -47,9 +47,14 @@
     openStore: function (source) {
       return getInvoke()("bridge_open_store", { source: source });
     },
-    // The player slots of the gamepads connected now ([1, 2]).
+    // The pads, keyboards and mice connected now ([{id: "pad:1", type: "xbox"}]).
     gamepads: function () {
       return getInvoke()("bridge_gamepads");
+    },
+    // true while the launch screen shows its controller test: only then is
+    // what's done on the devices told to the page.
+    watchPads: function (on) {
+      return getInvoke()("bridge_watch_pads", { on: on });
     },
     // true: keep the homescreen in front while an app or stream opens;
     // false: stop holding without showing it (the way back).

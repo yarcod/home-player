@@ -92,15 +92,14 @@ fn close() {
     });
 }
 
-/// Out of the game to the homescreen. Moonlight is ended the way any stream
-/// ends, so the homescreen and the backend do what they always do then: the
-/// claim counts down its grace period, and the game left running on the PC
-/// resumes if it is started again.
-async fn end_stream_and_go_home() {
+/// Out of the game, back to the homescreen as it was left: the row or library
+/// the game was started from, with its filters and focus, not its start.
+/// Moonlight is ended the way any stream ends, so the homescreen and the
+/// backend do what they always do then: the claim counts down its grace
+/// period, and the game left running on the PC resumes if it is started again.
+async fn end_stream_and_come_back() {
     bridge::end_stream().await;
-    if let Err(e) = bridge::go_home().await {
-        leptos::logging::error!("go home: {e}");
-    }
+    bridge::bring_front().await;
 }
 
 /// Read what is streamed, for Quit game to name it and offer its library.
@@ -212,7 +211,7 @@ pub fn SystemOverlay() -> impl IntoView {
                 }
                 match store {
                     Some(source) if closed.is_ok() => bridge::open_store(&source).await,
-                    _ => end_stream_and_go_home().await,
+                    _ => end_stream_and_come_back().await,
                 }
             });
         }
@@ -289,7 +288,7 @@ pub fn SystemOverlay() -> impl IntoView {
                             <button class="hero-btn primary" data-nav="resume" data-primary data-testid="game-resume"
                                     on:click=move |_| close()>{move || t::games_menu_back_to_game()}</button>
                             <button class="hero-btn" data-nav="home" data-testid="game-home"
-                                    on:click=move |_| spawn_local(end_stream_and_go_home())>
+                                    on:click=move |_| spawn_local(end_stream_and_come_back())>
                                 {move || t::games_menu_home()}
                             </button>
                             <div class="system-small">

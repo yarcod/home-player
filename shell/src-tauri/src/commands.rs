@@ -100,14 +100,28 @@ pub fn bridge_open_store(app: tauri::AppHandle, source: String) {
     crate::windows::open_store(&app, source);
 }
 
-/// The player slots of the gamepads connected now, for a page that opens
-/// after they did. Changes after that come as `__HOMEPLAYER_PAD__` events.
+/// The devices connected now (`{id, type}` each, as `__HOMEPLAYER_PAD__`'s
+/// `connected` lists them), for a page that opens after they did. Changes
+/// after that come as `__HOMEPLAYER_PAD__` events.
 #[tauri::command]
-pub fn bridge_gamepads() -> Vec<u8> {
+pub fn bridge_gamepads() -> Vec<serde_json::Value> {
     #[cfg(target_os = "linux")]
-    return crate::input::gamepad::connected_slots();
+    return crate::input::gamepad::connected_devices()
+        .iter()
+        .map(|d| serde_json::json!({ "id": format!("{}:{}", d.family.as_str(), d.slot), "type": d.kind.as_str() }))
+        .collect();
     #[cfg(not(target_os = "linux"))]
     Vec::new()
+}
+
+/// The launch screen shows its controller test (`on`), or no longer does:
+/// only meanwhile is what's done on the devices told to the page.
+#[tauri::command]
+pub fn bridge_watch_pads(on: bool) {
+    #[cfg(target_os = "linux")]
+    crate::input::gamepad::set_watching(on);
+    #[cfg(not(target_os = "linux"))]
+    let _ = on;
 }
 
 /// Leave an Android app opened from the homescreen: stop holding what opens,

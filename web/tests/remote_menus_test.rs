@@ -281,6 +281,7 @@ fn record_overlay_calls_streaming(close_status: u16, stream: &str) {
             launch: said("launch"),
             hideOverlay: said("hideOverlay"),
             goHome: said("goHome"),
+            bringFront: said("bringFront"),
             stopStream: said("stopStream"),
             endStream: said("endStream"),
             openStore: said("openStore"),
@@ -353,14 +354,14 @@ async fn the_game_menu_offers_quitting_and_steers_by_remote() {
 }
 
 #[wasm_bindgen_test]
-async fn home_player_ends_the_stream_and_goes_home() {
+async fn home_player_ends_the_stream_and_comes_back_as_it_was() {
     home_player_web::i18n::set_language("en");
     record_overlay_calls(204);
     let menu = game_menu().await;
     click(&menu, "game-home");
     gloo_timers::future::TimeoutFuture::new(50).await;
     // The game keeps running on the PC; only the stream ends.
-    assert_eq!(overlay_calls(), vec!["endStream", "goHome"]);
+    assert_eq!(overlay_calls(), vec!["endStream", "bringFront"]);
     menu.remove();
     forget_overlay_calls();
 }
@@ -405,13 +406,13 @@ async fn quit_to_home_player_closes_it_on_the_pc_then_ends_the_stream() {
     click(&menu, "game-quit");
     click(&menu, "quit-home");
     gloo_timers::future::TimeoutFuture::new(50).await;
-    assert_eq!(overlay_calls(), vec!["POST /gaming/close", "endStream", "goHome"]);
+    assert_eq!(overlay_calls(), vec!["POST /gaming/close", "endStream", "bringFront"]);
     menu.remove();
     forget_overlay_calls();
 }
 
 #[wasm_bindgen_test]
-async fn quit_game_that_would_not_close_still_goes_home() {
+async fn quit_game_that_would_not_close_still_comes_back() {
     home_player_web::i18n::set_language("en");
     // Out is what was asked for; the game left running is what the next
     // launch's "Quit it and play" is for.
@@ -420,7 +421,7 @@ async fn quit_game_that_would_not_close_still_goes_home() {
     click(&menu, "game-quit");
     click(&menu, "quit-home");
     gloo_timers::future::TimeoutFuture::new(50).await;
-    assert_eq!(overlay_calls(), vec!["POST /gaming/close", "endStream", "goHome"]);
+    assert_eq!(overlay_calls(), vec!["POST /gaming/close", "endStream", "bringFront"]);
     menu.remove();
     forget_overlay_calls();
 }
@@ -448,7 +449,7 @@ async fn quit_to_the_library_goes_home_if_the_game_would_not_close() {
     click(&menu, "game-quit");
     click(&menu, "quit-library");
     gloo_timers::future::TimeoutFuture::new(50).await;
-    assert_eq!(overlay_calls(), vec!["POST /gaming/close", "endStream", "goHome"]);
+    assert_eq!(overlay_calls(), vec!["POST /gaming/close", "endStream", "bringFront"]);
     menu.remove();
     forget_overlay_calls();
 }

@@ -1126,9 +1126,13 @@ pub fn App() -> impl IntoView {
             launch.with(|s| s.as_ref().filter(|_| shown).map(|s| s.item_id.clone()))
         });
         create_effect(move |_| {
-            if launching.get().is_some() {
+            let on = launching.get().is_some();
+            if on {
                 pads.update(pads::Pads::new_launch);
             }
+            // Only while the launch screen shows does the shell send what's
+            // done on the pads: steering home or a film runs no script per move.
+            spawn_local(bridge::watch_pads(on));
         });
     }
     // window.__HOMEPLAYER_OPEN_STORE__(source): the in-game menu quit its game
@@ -1151,10 +1155,12 @@ pub fn App() -> impl IntoView {
     // An Android app is revealed once it has drawn, or says it couldn't open.
     app_events::register_app_events(move |event, launch| launcher.app_event(event, launch.as_deref()));
     // An app that closes itself hands the kiosk the screen back without a word;
-    // its colour, left under it, must not be what's waiting.
+    // its colour, left under it, must not be what's waiting. Likewise a game
+    // left from the in-game menu, which brings the kiosk forward as it is:
+    // off the black at once, not only once the stream is heard to end.
     {
         let on_focus = wasm_bindgen::closure::Closure::<dyn Fn()>::new(move || {
-            launcher.app_left();
+            launcher.came_home();
         });
         let _ = gloo_utils::window().add_event_listener_with_callback("focus", on_focus.as_ref().unchecked_ref());
         on_focus.forget();

@@ -6,12 +6,12 @@ games-step-pc = Speldatorn
 games-step-stream = Stream
 games-step-game = Spel
 
-# Who is playing
+# The controllers, keyboards and mice in use
 games-pads-label = Handkontroller
-games-pad-label = Handkontroll { $slot }
 games-pad-name = Spelare { $slot }
-games-pad-ready = Redo
-games-pad-join-hint = Tryck på valfri knapp för att vara med
+games-devices-hint = Tryck på en knapp för att testa din kontroll
+games-device-keyboard = Tangentbord
+games-device-mouse = Mus
 
 # Under the track
 games-waking-left = Cirka { $seconds } s kvar
