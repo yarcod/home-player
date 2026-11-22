@@ -51,6 +51,11 @@
     gamepads: function () {
       return getInvoke()("bridge_gamepads");
     },
+    // true while the launch screen shows its controller test: only then is
+    // what's done on the devices told to the page.
+    watchPads: function (on) {
+      return getInvoke()("bridge_watch_pads", { on: on });
+    },
     // true: keep the homescreen in front while an app or stream opens;
     // false: stop holding without showing it (the way back).
     holdFront: function (hold) {

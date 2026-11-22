@@ -114,6 +114,16 @@ pub fn bridge_gamepads() -> Vec<serde_json::Value> {
     Vec::new()
 }
 
+/// The launch screen shows its controller test (`on`), or no longer does:
+/// only meanwhile is what's done on the devices told to the page.
+#[tauri::command]
+pub fn bridge_watch_pads(on: bool) {
+    #[cfg(target_os = "linux")]
+    crate::input::gamepad::set_watching(on);
+    #[cfg(not(target_os = "linux"))]
+    let _ = on;
+}
+
 /// Leave an Android app opened from the homescreen: stop holding what opens,
 /// and send the app to Android's home, which closes its window. Unlike
 /// `bridge_go_home`, the homescreen is not sent to its own home, so the

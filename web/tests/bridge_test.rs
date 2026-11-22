@@ -92,6 +92,29 @@ async fn hold_and_reveal_reach_the_bridge_and_are_harmless_without_one() {
 }
 
 #[wasm_bindgen_test]
+async fn watch_pads_reaches_the_bridge_and_is_harmless_without_one() {
+    use home_player_web::bridge::watch_pads;
+    let win = web_sys::window().unwrap();
+    let _ = js_sys::Reflect::delete_property(&win, &"__HOMEPLAYER_BRIDGE__".into());
+    install_browser_stub_if_absent();
+    watch_pads(true).await;
+
+    let calls = js_sys::Array::new();
+    js_sys::Reflect::set(&win, &"__hpCalls".into(), &calls).unwrap();
+    let shell = js_sys::Function::new_no_args(
+        "return { watchPads: function (on) { window.__hpCalls.push('watch:' + on); return Promise.resolve(); } };",
+    )
+    .call0(&wasm_bindgen::JsValue::NULL)
+    .unwrap();
+    js_sys::Reflect::set(&win, &"__HOMEPLAYER_BRIDGE__".into(), &shell).unwrap();
+    watch_pads(true).await;
+    watch_pads(false).await;
+    let got: Vec<String> = calls.iter().filter_map(|v| v.as_string()).collect();
+    assert_eq!(got, vec!["watch:true", "watch:false"]);
+    let _ = js_sys::Reflect::delete_property(&win, &"__HOMEPLAYER_BRIDGE__".into());
+}
+
+#[wasm_bindgen_test]
 async fn set_refresh_passes_the_rate_or_null_and_only_where_it_exists() {
     use home_player_web::bridge::{can_set_refresh, set_refresh};
     let win = web_sys::window().unwrap();

@@ -9,6 +9,7 @@
 //! must never keep another one waiting.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -264,6 +265,17 @@ impl Registry {
             })
             .collect()
     }
+}
+
+/// The launch screen is showing its controller test.
+static WATCHING: AtomicBool = AtomicBool::new(false);
+
+pub fn set_watching(on: bool) {
+    WATCHING.store(on, Ordering::Relaxed);
+}
+
+pub fn watching() -> bool {
+    WATCHING.load(Ordering::Relaxed)
 }
 
 static REGISTRY: Mutex<Option<Registry>> = Mutex::new(None);

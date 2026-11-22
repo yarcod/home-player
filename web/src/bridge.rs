@@ -205,6 +205,18 @@ pub async fn gamepads() -> Option<Vec<crate::pads::DeviceInfo>> {
     crate::pads::parse_devices(&devices)
 }
 
+/// Tell the shell the launch screen's controller test is showing (`true`) or
+/// gone (`false`): only meanwhile does it send what's done on the devices.
+/// Nothing happens on a host without a shell.
+pub async fn watch_pads(on: bool) {
+    if !has_fn("watchPads") {
+        return;
+    }
+    if let Err(e) = call_async("watchPads", &js_sys::Array::of1(&JsValue::from_bool(on))).await {
+        web_sys::console::warn_1(&format!("home-player: watchPads failed: {e}").into());
+    }
+}
+
 /// Send an Android app opened from here back to Android's home, and stop
 /// holding what opens. Unlike `go_home`, the homescreen keeps its place.
 /// Nothing happens on a host without a shell.

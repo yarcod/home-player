@@ -57,9 +57,9 @@ impl InputSink for WebviewSink {
     }
 }
 
-/// Hands the pads' events to the homescreen, whose launch screen checks the
-/// players in. Not to the overlay, and no presses while a stream is up: the
-/// game has the pads then, and nothing here is waiting on them.
+/// Hands the devices' events to the homescreen, whose launch screen tests
+/// them. Not to the overlay; what's done on them only while that screen
+/// watches and no stream is up (see `event_wanted`).
 #[cfg(target_os = "linux")]
 struct PadWebSink {
     app: tauri::AppHandle,
@@ -68,8 +68,8 @@ struct PadWebSink {
 #[cfg(target_os = "linux")]
 impl input::gamepad::PadSink for PadWebSink {
     fn emit(&self, event: &home_player_shell_core::input::pads::PadEvent) {
-        use home_player_shell_core::input::pads::{pad_js_call, PadEvent};
-        if matches!(event, PadEvent::Input { .. }) && stream::is_live() {
+        use home_player_shell_core::input::pads::{event_wanted, pad_js_call};
+        if !event_wanted(event, input::gamepad::watching(), stream::is_live()) {
             return;
         }
         if let Some(window) = windows::main_window(&self.app) {
@@ -321,6 +321,7 @@ pub fn run_shell(bridge: Box<dyn Bridge>, transport: Box<dyn IpidTransport>) {
             commands::bridge_bring_front,
             commands::bridge_open_store,
             commands::bridge_gamepads,
+            commands::bridge_watch_pads,
             commands::bridge_power,
             commands::bridge_hold_front,
             commands::bridge_reveal,

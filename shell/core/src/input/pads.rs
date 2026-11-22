@@ -166,6 +166,17 @@ impl PadEvent {
     }
 }
 
+/// Whether `event` goes to the page: devices coming and going always; what
+/// is done on them only while the launch screen is watching (`watching`) and
+/// no stream is live, so steering the homescreen or a film with a pad doesn't
+/// run a script in the page at every stick move.
+pub fn event_wanted(event: &PadEvent, watching: bool, live: bool) -> bool {
+    match event {
+        PadEvent::Connected(_) => true,
+        PadEvent::Input { .. } => watching && !live,
+    }
+}
+
 /// The JS that hands a pad event to the web UI's `window.__HOMEPLAYER_PAD__`.
 pub fn pad_js_call(event: &PadEvent) -> String {
     format!("window.__HOMEPLAYER_PAD__ && window.__HOMEPLAYER_PAD__({});", event.to_json())
@@ -452,5 +463,15 @@ mod tests {
             pad_js_call(&PadEvent::Connected(vec![])),
             r#"window.__HOMEPLAYER_PAD__ && window.__HOMEPLAYER_PAD__({"kind":"connected","devices":[]});"#
         );
+    }
+    #[test]
+    fn controls_reach_the_page_only_while_the_launch_screen_watches() {
+        let input = PadEvent::Input { family: Family::Pad, slot: 1, control: Control::Button { name: "south", down: true } };
+        let connected = PadEvent::Connected(vec![]);
+        assert!(event_wanted(&input, true, false));
+        assert!(!event_wanted(&input, false, false), "browsing or a film: the page is left alone");
+        assert!(!event_wanted(&input, true, true), "a stream is live");
+        assert!(event_wanted(&connected, false, false), "comings and goings are always told");
+        assert!(event_wanted(&connected, false, true));
     }
 }
