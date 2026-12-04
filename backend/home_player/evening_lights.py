@@ -7,8 +7,8 @@ delay is checked in tick(), so the rules can be tested without waiting.
 
 The rules, in short (spec §2):
 - Only a film or game *started* inside the window dims the room. A session
-  first seen paused, before the window or while switched off is never a start,
-  however long it plays on.
+  first seen paused, mid-way (no start heard), before the window or while
+  switched off is never a start, however long it plays on.
 - A run is one dim-and-restore: one snapshot at its start, one restore at its
   end. Autoplayed episodes and a game picked within the grace period stay in it.
 - If anyone changes the lights from the screen, the run keeps its hands off.
@@ -126,7 +126,13 @@ class EveningLights:
 
     # --- events -------------------------------------------------------------
 
-    async def playing(self, session: str, kind: Kind, paused: bool) -> None:
+    async def playing(
+        self, session: str, kind: Kind, paused: bool, started: bool = True
+    ) -> None:
+        """A session's report. `started` says the report is the session's own
+        start; a session first heard of any other way (the backend restarted
+        mid-film) began at an unknown time, so it never starts or joins a run.
+        Game streams are only ever heard of at their start."""
         async with self._lock:
             now = self._clock()
             new = session not in self._seen
@@ -138,7 +144,8 @@ class EveningLights:
                 return
 
             if new:
-                await self._new_session(session, kind, paused, now)
+                if started:
+                    await self._new_session(session, kind, paused, now)
             elif session in self._silenced:
                 if not paused:
                     self._silenced.discard(session)

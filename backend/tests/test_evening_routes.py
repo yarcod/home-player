@@ -309,3 +309,12 @@ def test_second_start_without_end_still_restores(tmp_path):
         _wait(lambda: client.get("/home/evening").json()["run"] == "idle", 3)
     assert [c for c in control.calls if c[0] == "restore"]
     assert len([c for c in control.calls if c[0] == "snapshot"]) == 1
+
+
+def test_first_report_as_progress_does_not_dim(tmp_path):
+    client, control, _ = _app(tmp_path)
+    with client:
+        assert _report(client, event="progress").status_code == 204
+        time.sleep(0.2)
+        assert control.lights() == []
+        assert client.get("/home/evening").json()["run"] == "idle"

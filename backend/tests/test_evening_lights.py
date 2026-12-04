@@ -537,3 +537,30 @@ async def test_film_mood_failure_still_dims_and_restores_later():
     await lights.ended("s1")
     await run_ticks(lights, clock, 60)
     assert control.light_calls() == START + [("restore", SNAP, 4)]
+
+
+async def test_first_seen_progress_is_not_a_start():
+    # A backend restarted mid-film hears progress first: never guess it began
+    # tonight, and never snapshot a room that may already be dim.
+    lights, control, clock, _ = make()
+    await lights.playing("s1", Kind.FILM, paused=False, started=False)
+    await lights.playing("s1", Kind.FILM, paused=True, started=False)
+    await run_ticks(lights, clock, 10)
+    await lights.playing("s1", Kind.FILM, paused=False, started=False)
+    assert control.light_calls() == []
+    assert lights.status()["run"] == "idle"
+
+
+async def test_first_seen_progress_does_not_join_a_run_in_grace():
+    lights, control, clock, _ = make()
+    await lights.playing("ep1", Kind.FILM, paused=False)
+    await lights.ended("ep1")
+    await lights.playing("ep2", Kind.FILM, paused=False, started=False)
+    await run_ticks(lights, clock, 65)
+    assert control.light_calls() == START + [("restore", SNAP, 4)]
+
+
+async def test_explicit_start_dims():
+    lights, control, _, _ = make()
+    await lights.playing("s1", Kind.FILM, paused=False, started=True)
+    assert control.light_calls() == START

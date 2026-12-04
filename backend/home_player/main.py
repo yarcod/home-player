@@ -558,7 +558,7 @@ def create_app(
             # Each stream is its own session; the rules judge an id only once.
             _stream_seq["n"] += 1
             sid = _stream_seq["id"] = f"stream-{_stream_seq['n']}"
-            _evening_later(lambda e: e.playing(sid, Kind.GAME, False))
+            _evening_later(lambda e: e.playing(sid, Kind.GAME, False, started=True))
         if _stream["app"]:
             _stream["live"] = True
 
@@ -1393,8 +1393,13 @@ def create_app(
             if report.event == "stopped":
                 _evening_later(lambda e: e.ended(report.play_session_id))
             else:
+                # Only the player's own "started" can start a run; a session
+                # first heard mid-way (the backend restarted) is never guessed.
                 _evening_later(
-                    lambda e: e.playing(report.play_session_id, Kind.FILM, report.is_paused)
+                    lambda e: e.playing(
+                        report.play_session_id, Kind.FILM, report.is_paused,
+                        started=report.event == "started",
+                    )
                 )
         try:
             await forward(
