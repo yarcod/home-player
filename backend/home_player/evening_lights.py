@@ -30,6 +30,10 @@ log = logging.getLogger(__name__)
 
 SNAPSHOT = "home_player_before_film"
 PUBLISH_EVENT = "home_player_playback"
+# A tick normally comes every few seconds. A gap this long means the box was
+# asleep or the backend stalled; the night update wakes the box around 03:00,
+# and nothing may be restored then, so the run ends where it stands.
+SLEPT_AFTER_S = 300
 
 
 class Kind(StrEnum):
@@ -87,6 +91,10 @@ class EveningLights:
         self._published: dict[str, str] = {}
         # Sessions that belong to the current run.
         self._run_sessions: set[str] = set()
+        # Run sessions ended only by silence. A network blip is not the end
+        # of a film, so one that reports again may rejoin its run.
+        self._silenced: set[str] = set()
+        self._last_tick: datetime | None = None
         self._paused_since: datetime | None = None
         self._grace_until: datetime | None = None
 
@@ -131,6 +139,10 @@ class EveningLights:
 
             if new:
                 await self._new_session(session, kind, paused, now)
+            elif session in self._silenced:
+                if not paused:
+                    self._silenced.discard(session)
+                    await self._join(session, paused, now)
             elif session in self._run_sessions:
                 await self._run_report(paused, now)
             # A known session outside the run was judged "not a start" already.
@@ -164,6 +176,11 @@ class EveningLights:
             # Hands off: the run ends, but the lights stay as someone set them.
             self._go_idle()
 
+    async def end_run(self) -> None:
+        """End any run and leave the lights as they are (the box goes to sleep)."""
+        async with self._lock:
+            await self._end_run_quietly(self._clock())
+
     async def goodnight(self) -> None:
         async with self._lock:
             # The run ends either way; nothing is restored over Godnatt.
@@ -173,6 +190,9 @@ class EveningLights:
     async def tick(self) -> None:
         async with self._lock:
             now = self._clock()
+            last, self._last_tick = self._last_tick, now
+            if last is not None and (now - last).total_seconds() > SLEPT_AFTER_S:
+                await self._end_run_quietly(now)
             # A film that stopped reporting has gone (crash, reboot). A game
             # stream reports only start and end, so it never goes silent.
             silent = [
@@ -182,8 +202,15 @@ class EveningLights:
                 and (now - self._last_seen[s]).total_seconds() >= self._config.silent_s
             ]
             for s in silent:
-                await self._ended(s, now)
+                await self._ended(s, now, silenced=True)
             if not self._config.enabled:
+                return
+            if self._run != IDLE and not self.in_window(now):
+                # The night is over. A run still going now is stale (a game
+                # whose end was never heard) or a very late film; either way the
+                # lights stay as they are, since a restore would light the room
+                # in the morning.
+                self._go_idle()
                 return
 
             if (
@@ -224,9 +251,17 @@ class EveningLights:
             self._run_sessions.add(session)
             self._run = DIMMED
             await self._mood(self._config.film)
-        elif self._run == ENDING:
+        else:
+            await self._join(session, paused, now)
+
+    async def _join(self, session: str, paused: bool, now: datetime) -> None:
+        if not self.in_window(now):
+            # The next tick ends this run without a restore; dimming now would
+            # leave the room dark into the morning.
+            return
+        if self._run == ENDING:
             # The next episode or another film within the grace period: the
-            # same run, so no new snapshot and the window is not rechecked.
+            # same run, so no new snapshot.
             self._run_sessions.add(session)
             self._grace_until = None
             self._run = DIMMED
@@ -251,7 +286,7 @@ class EveningLights:
             self._run = DIMMED
             await self._mood(self._config.film)
 
-    async def _ended(self, session: str, now: datetime) -> None:
+    async def _ended(self, session: str, now: datetime, silenced: bool = False) -> None:
         kind = self._kind.pop(session, None)
         self._last_seen.pop(session, None)
         await self._publish(session, kind, "stopped", now)
@@ -259,6 +294,8 @@ class EveningLights:
         if session not in self._run_sessions:
             return
         self._run_sessions.discard(session)
+        if silenced:
+            self._silenced.add(session)
         if self._run_sessions or not self._config.enabled:
             return
         self._grace_until = now + timedelta(seconds=self._config.end_grace_s)
@@ -266,9 +303,20 @@ class EveningLights:
         if self._run in (DIMMED, PAUSED):
             self._run = ENDING
 
+    async def _end_run_quietly(self, now: datetime) -> None:
+        # The run's sessions are over too (the box sleeps or slept): say so,
+        # and forget them. They stay in _seen, so they never start a run.
+        for session in list(self._run_sessions):
+            kind = self._kind.pop(session, None)
+            self._last_seen.pop(session, None)
+            await self._publish(session, kind, "stopped", now)
+            self._published.pop(session, None)
+        self._go_idle()
+
     def _go_idle(self) -> None:
         self._run = IDLE
         self._run_sessions.clear()
+        self._silenced.clear()
         self._paused_since = None
         self._grace_until = None
 

@@ -83,6 +83,13 @@ def make(at: datetime | None = None, **config):
 START = [("snapshot", SNAP, FILM), ("run_mood", FILM, 4)]
 
 
+async def run_ticks(lights, clock, seconds: float, every: float = 5) -> None:
+    """Time passing with the backend awake: a tick every few seconds."""
+    for _ in range(int(seconds / every)):
+        clock.advance(every)
+        await lights.tick()
+
+
 async def test_film_after_seven_snapshots_then_dims():
     lights, control, _, _ = make(evening(19, 5))
     await lights.playing("s1", Kind.FILM, paused=False)
@@ -191,8 +198,7 @@ async def test_game_after_film_within_grace_is_same_run():
     clock.advance(30)
     await lights.playing("game", Kind.GAME, paused=False)
     assert lights.status()["run"] == "dimmed"
-    clock.advance(3600)
-    await lights.tick()
+    await run_ticks(lights, clock, 3600)
     await lights.ended("game")
     clock.advance(60)
     await lights.tick()
@@ -207,8 +213,7 @@ async def test_game_stream_dims_and_restores():
     await lights.playing("g1", Kind.GAME, paused=False)
     assert lights.status()["run"] == "dimmed"
     # A game never reports again until it ends; it must not go silent.
-    clock.advance(4 * 3600)
-    await lights.tick()
+    await run_ticks(lights, clock, 4 * 3600)
     assert lights.status()["run"] == "dimmed"
     await lights.ended("g1")
     clock.advance(60)
@@ -408,3 +413,127 @@ async def test_status_shape():
         "end": "05:00",
         "run": "idle",
     }
+
+
+async def test_end_run_never_restores():
+    lights, control, clock, _ = make()
+    await lights.playing("s1", Kind.FILM, paused=False)
+    await lights.end_run()
+    assert lights.status()["run"] == "idle"
+    assert control.publishes()[-1]["state"] == "stopped"
+    # The film's session never starts a run again, and nothing restores later.
+    await lights.playing("s1", Kind.FILM, paused=False)
+    await run_ticks(lights, clock, 300)
+    assert control.light_calls() == START
+    assert lights.status()["run"] == "idle"
+
+
+async def test_end_run_when_idle_does_nothing():
+    lights, control, _, _ = make()
+    await lights.end_run()
+    assert control.calls == []
+
+
+async def test_wake_after_sleep_never_restores():
+    lights, control, clock, _ = make()
+    await lights.playing("s1", Kind.FILM, paused=False)
+    await lights.tick()
+    assert lights.status()["run"] == "dimmed"
+    # The box slept; the night update wakes it two hours later.
+    clock.advance(2 * 3600)
+    await lights.tick()
+    assert lights.status()["run"] == "idle"
+    await run_ticks(lights, clock, 300)
+    assert control.light_calls() == START
+
+
+async def test_stale_game_run_ends_at_window_close_without_restore():
+    lights, control, clock, _ = make(evening(22, 0))
+    await lights.playing("g1", Kind.GAME, paused=False)
+    # The stream's end is never heard; the backend keeps ticking all night.
+    await run_ticks(lights, clock, 7 * 3600 - 5, every=60)
+    assert clock.now < datetime(2026, 12, 5, 5, 0)
+    assert lights.status()["run"] == "dimmed"
+    await run_ticks(lights, clock, 60)
+    assert lights.status()["run"] == "idle"
+    assert control.light_calls() == START
+
+
+async def test_film_after_stale_run_snapshots_fresh():
+    lights, control, clock, _ = make(evening(22, 0))
+    await lights.playing("g1", Kind.GAME, paused=False)
+    await run_ticks(lights, clock, 8 * 3600, every=60)
+    assert lights.status()["run"] == "idle"
+    clock.now = datetime(2026, 12, 5, 20, 0)
+    await lights.tick()
+    await lights.playing("film", Kind.FILM, paused=False)
+    assert control.light_calls() == START + START
+    await lights.ended("film")
+    await run_ticks(lights, clock, 60)
+    assert control.light_calls() == START + START + [("restore", SNAP, 4)]
+
+
+async def test_next_episode_after_window_close_does_not_dim():
+    lights, control, clock, _ = make(datetime(2026, 12, 5, 4, 59, 30))
+    await lights.playing("ep1", Kind.FILM, paused=False)
+    await lights.ended("ep1")
+    clock.advance(40)
+    await lights.playing("ep2", Kind.FILM, paused=False)
+    await lights.tick()
+    assert lights.status()["run"] == "idle"
+    assert control.light_calls() == START
+
+
+async def test_silent_session_that_returns_rejoins():
+    lights, control, clock, _ = make()
+    await lights.playing("s1", Kind.FILM, paused=False)
+    # A network blip: no reports for two minutes.
+    await run_ticks(lights, clock, 120)
+    assert lights.status()["run"] == "ending"
+    clock.advance(5)
+    await lights.playing("s1", Kind.FILM, paused=False)
+    assert lights.status()["run"] == "dimmed"
+    await run_ticks(lights, clock, 120, every=10)
+    assert control.light_calls() == START + [("run_mood", FILM, 4)]
+    await lights.ended("s1")
+    await run_ticks(lights, clock, 60)
+    assert control.light_calls() == START + [
+        ("run_mood", FILM, 4),
+        ("restore", SNAP, 4),
+    ]
+
+
+async def test_touched_while_ending_keeps_grace_and_never_restores():
+    lights, control, clock, _ = make()
+    await lights.playing("s1", Kind.FILM, paused=False)
+    await lights.ended("s1")
+    clock.advance(30)
+    await lights.touched()
+    assert lights.status()["run"] == "hands_off"
+    clock.advance(29)
+    await lights.tick()
+    assert lights.status()["run"] == "hands_off"
+    clock.advance(1)
+    await lights.tick()
+    assert lights.status()["run"] == "idle"
+    assert control.light_calls() == START
+
+
+async def test_turning_off_in_hands_off_does_not_restore():
+    lights, control, _, _ = make()
+    await lights.playing("s1", Kind.FILM, paused=False)
+    await lights.touched()
+    await lights.set_following(False)
+    assert lights.status()["run"] == "idle"
+    assert control.light_calls() == START
+
+
+async def test_film_mood_failure_still_dims_and_restores_later():
+    lights, control, clock, _ = make()
+    control.failing.add("run_mood")
+    await lights.playing("s1", Kind.FILM, paused=False)
+    assert lights.status()["run"] == "dimmed"
+    control.failing.clear()
+    await lights.ended("s1")
+    await run_ticks(lights, clock, 60)
+    assert control.light_calls() == START + [("restore", SNAP, 4)]
