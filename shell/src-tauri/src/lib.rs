@@ -20,7 +20,7 @@ use bridge::Bridge;
 use commands::AppState;
 use home_player_shell_core::input::RemoteKey;
 use home_player_shell_core::tv::{
-    self as tv, key_acts, sleep_tap, tap_action, wait_for_tv_on, PowerButton, PowerPress, SleepTap, Tap, TvAnswer,
+    self as tv, choose_falls_through, key_acts, sleep_tap, tap_action, wait_for_tv_on, PowerButton, PowerPress, SleepTap, Tap, TvAnswer,
     TvState, TvWake, LONG_PRESS,
 };
 #[cfg(target_os = "linux")]
@@ -301,7 +301,11 @@ impl Remote {
             Some(PowerPress::Short) => {
                 let me = self.clone();
                 std::thread::spawn(move || {
-                    // The Godnatt prompt is up, so the TV is on: no need to ask it.
+                    // The Godnatt prompt is up, so the TV was on a moment ago: the
+                    // TV-state read is skipped. Should it have gone to standby
+                    // meanwhile, this tap sleeps the box (as it did before any
+                    // prompt) rather than waking the TV; a person tapping Power
+                    // at a prompt asking about sleep means sleep.
                     if windows::goodnight_open(&me.app) {
                         return me.on_sleep_tap(true);
                     }
@@ -320,11 +324,23 @@ impl Remote {
 
     /// A tap that would sleep the box: in the evening window it first asks
     /// "Godnatt?", and a second tap while that is up chooses the focused button.
+    ///
+    /// A tap must always do something: with no overlay page to ask in, the
+    /// box sleeps; and a second tap the page did not take (no prompt there:
+    /// not loaded, panicked, reloading) sleeps it too, as Power always has.
     fn on_sleep_tap(&self, goodnight_open: bool) {
         let in_window = if goodnight_open { None } else { evening_in_window(&self.backend) };
-        match sleep_tap(in_window, goodnight_open) {
+        // Only worth asking the page when there is something to show.
+        let overlay_ready = in_window == Some(true) && windows::overlay_page_ready(&self.app);
+        match sleep_tap(in_window, goodnight_open, overlay_ready) {
             SleepTap::AskGoodnight => windows::show_overlay(&self.app, windows::OverlayMode::Goodnight),
-            SleepTap::Choose => windows::click_focused_in_overlay(&self.app),
+            SleepTap::Choose => {
+                let answer = windows::choose_in_overlay(&self.app);
+                if choose_falls_through(answer.as_deref()) {
+                    eprintln!("power: no Godnatt prompt took the tap ({answer:?}); sleeping");
+                    self.sleep();
+                }
+            }
             SleepTap::Sleep => self.sleep(),
         }
     }

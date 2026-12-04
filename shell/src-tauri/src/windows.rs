@@ -92,14 +92,50 @@ pub fn goodnight_open(app: &AppHandle) -> bool {
     GOODNIGHT.load(Ordering::SeqCst) && overlay_open(app)
 }
 
-/// The JS that clicks whatever has focus in the overlay's page.
-pub const CLICK_FOCUSED_JS: &str = "document.activeElement && document.activeElement.click();";
+/// The JS that has the Godnatt prompt take a second Power tap: the focused
+/// button, if it is the prompt's (its primary otherwise). Answers what it did,
+/// so the shell can sleep itself when no prompt is there to choose: the page
+/// not loaded, panicked or reloading would leave every tap clicking <body>.
+pub const CHOOSE_JS: &str = r#"(function () {
+  var p = document.querySelector('[data-testid="goodnight"]');
+  if (p) {
+    var a = document.activeElement;
+    var b = a && p.contains(a) && a.tagName === "BUTTON" ? a : p.querySelector("[data-primary]");
+    if (b) { b.click(); return "clicked"; }
+  }
+  if (document.querySelector(".system-overlay .system-busy")) return "busy";
+  return "none";
+})()"#;
 
-/// Click the focused button in the overlay: the Godnatt prompt's choice.
-pub fn click_focused_in_overlay(app: &AppHandle) {
-    if let Some(w) = overlay_window(app) {
-        let _ = w.eval(CLICK_FOCUSED_JS);
-    }
+/// Whether the overlay's page has its hook: whether it can show a prompt.
+const PAGE_READY_JS: &str = r#"typeof window.__HOMEPLAYER_OVERLAY__ === "function" ? "ready" : "none""#;
+
+/// How long the shell waits for the overlay's page to answer. Off the UI
+/// thread, and a loopback page answers in milliseconds; a page that does not
+/// is treated as absent, so Power never waits on it for long.
+pub const PAGE_ANSWER_WAIT: Duration = Duration::from_millis(500);
+
+/// Run `js` in the overlay's page and wait up to `wait` for its answer (JSON).
+/// None with no overlay window, or no answer in time. Blocks: call it off the
+/// UI thread, which delivers the answer.
+fn overlay_answer(app: &AppHandle, js: &str, wait: Duration) -> Option<String> {
+    let w = overlay_window(app)?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    w.eval_with_callback(js, move |answer| {
+        let _ = tx.send(answer);
+    })
+    .ok()?;
+    rx.recv_timeout(wait).ok()
+}
+
+/// Whether the overlay window exists and its page can show a prompt.
+pub fn overlay_page_ready(app: &AppHandle) -> bool {
+    overlay_answer(app, PAGE_READY_JS, PAGE_ANSWER_WAIT).is_some_and(|a| a.trim() == r#""ready""#)
+}
+
+/// Have the Godnatt prompt take a second tap; what the page answered.
+pub fn choose_in_overlay(app: &AppHandle) -> Option<String> {
+    overlay_answer(app, CHOOSE_JS, PAGE_ANSWER_WAIT)
 }
 
 /// Has the overlay's page put down whatever it shows: not a mode it knows.

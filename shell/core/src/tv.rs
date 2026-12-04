@@ -197,14 +197,24 @@ pub enum SleepTap {
 
 /// `in_window` is the backend's word on the evening window; None when it
 /// could not say (unreachable, unconfigured), and then Power sleeps as ever.
-pub fn sleep_tap(in_window: Option<bool>, goodnight_open: bool) -> SleepTap {
+/// `overlay_ready` is whether the overlay window exists and its page can show
+/// the prompt: without it, asking would leave Power doing nothing at all.
+pub fn sleep_tap(in_window: Option<bool>, goodnight_open: bool, overlay_ready: bool) -> SleepTap {
     if goodnight_open {
         return SleepTap::Choose;
     }
     match in_window {
-        Some(true) => SleepTap::AskGoodnight,
-        Some(false) | None => SleepTap::Sleep,
+        Some(true) if overlay_ready => SleepTap::AskGoodnight,
+        _ => SleepTap::Sleep,
     }
+}
+
+/// What the overlay's page said when a second tap chose for it: `clicked` (a
+/// button of the prompt took it) or `busy` (a choice is already under way).
+/// Anything else, or no answer in time, means no prompt is there to choose:
+/// a page not loaded, panicked or reloading. Then the tap must still sleep.
+pub fn choose_falls_through(answer: Option<&str>) -> bool {
+    !matches!(answer.map(str::trim), Some("\"clicked\"") | Some("\"busy\""))
 }
 
 /// `in_window` from the backend's `GET /home/evening` body; None when it does
@@ -297,20 +307,34 @@ mod tests {
 
     #[test]
     fn sleep_tap_asks_only_in_window() {
-        assert_eq!(sleep_tap(Some(true), false), SleepTap::AskGoodnight);
-        assert_eq!(sleep_tap(Some(false), false), SleepTap::Sleep);
+        assert_eq!(sleep_tap(Some(true), false, true), SleepTap::AskGoodnight);
+        assert_eq!(sleep_tap(Some(false), false, true), SleepTap::Sleep);
     }
 
     #[test]
     fn sleep_tap_unreachable_backend_sleeps() {
-        assert_eq!(sleep_tap(None, false), SleepTap::Sleep);
+        assert_eq!(sleep_tap(None, false, true), SleepTap::Sleep);
     }
 
     #[test]
     fn second_tap_chooses_focused() {
-        assert_eq!(sleep_tap(Some(true), true), SleepTap::Choose);
-        assert_eq!(sleep_tap(None, true), SleepTap::Choose);
-        assert_eq!(sleep_tap(Some(false), true), SleepTap::Choose);
+        assert_eq!(sleep_tap(Some(true), true, true), SleepTap::Choose);
+        assert_eq!(sleep_tap(None, true, true), SleepTap::Choose);
+        assert_eq!(sleep_tap(Some(false), true, true), SleepTap::Choose);
+    }
+
+    #[test]
+    fn sleep_tap_without_an_overlay_to_ask_in_sleeps() {
+        assert_eq!(sleep_tap(Some(true), false, false), SleepTap::Sleep);
+    }
+
+    #[test]
+    fn a_second_tap_with_no_prompt_to_choose_still_sleeps() {
+        assert!(!choose_falls_through(Some(r#""clicked""#)));
+        assert!(!choose_falls_through(Some(r#""busy""#)), "a choice under way is left alone");
+        assert!(choose_falls_through(Some(r#""none""#)));
+        assert!(choose_falls_through(Some("null")), "a page with no prompt");
+        assert!(choose_falls_through(None), "no answer in time");
     }
 
     #[test]

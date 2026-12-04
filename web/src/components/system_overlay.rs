@@ -75,6 +75,14 @@ pub fn goodnight_timeout_choice() -> &'static str {
     "just-sleep"
 }
 
+/// Whether a Godnatt choice made when the overlay's open/close count was
+/// `chosen_at` should still sleep the box now that it is `opened_now`. Back,
+/// Home or a long press for the power menu during the wait for Home Assistant
+/// close or reopen the overlay, and the person no longer means sleep then.
+pub fn choice_still_wanted(chosen_at: u64, opened_now: u64) -> bool {
+    chosen_at == opened_now
+}
+
 /// `fut`'s answer, or None if it takes longer than `ms`.
 async fn within<T>(ms: u32, fut: impl std::future::Future<Output = T>) -> Option<T> {
     use futures::future::{select, Either};
@@ -188,6 +196,10 @@ pub fn SystemOverlay() -> impl IntoView {
     let streamed = create_rw_signal(api::Streamed::default());
     // Bumped by every key, close and opening: what the Godnatt timer checks.
     let asked = create_rw_signal(0u64);
+    // Bumped only when the shell opens or closes the overlay (not by keys: an
+    // impatient Select during the wait must not call off a sleep that was
+    // chosen). What a choice under way checks before it sleeps.
+    let opened = create_rw_signal(0u64);
     let base = backend_base_url();
     let base_for_limit = base.clone();
 
@@ -199,6 +211,7 @@ pub fn SystemOverlay() -> impl IntoView {
             busy.set(None);
             confirm_quit.set(false);
             asked.update(|n| *n += 1);
+            opened.update(|n| *n += 1);
             if next == Some(OverlayMode::Game) {
                 read_streamed(base.clone(), streamed);
             }
@@ -297,6 +310,7 @@ pub fn SystemOverlay() -> impl IntoView {
             let base = base.clone();
             let power = power.clone();
             asked.update(|n| *n += 1);
+            let chosen_at = opened.get_untracked();
             busy.set(Some(Busy::Sleeping));
             spawn_local(async move {
                 if ask_ha {
@@ -319,6 +333,10 @@ pub fn SystemOverlay() -> impl IntoView {
                 // Best effort: an evening run must not restore the lights later.
                 if let Some(Err(e)) = within(EVENING_SLEEPING_WAIT_MS, api::evening_sleeping(&base)).await {
                     leptos::logging::warn!("evening sleeping: {e}");
+                }
+                if !choice_still_wanted(chosen_at, opened.get_untracked()) {
+                    leptos::logging::log!("goodnight: the overlay closed meanwhile; not sleeping");
+                    return;
                 }
                 power("suspend", Busy::Sleeping, true);
             });
