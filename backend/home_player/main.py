@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from dataclasses import asdict
 import hashlib
 import json
 import logging
@@ -35,6 +36,13 @@ from home_player.home_assistant import (
     UnknownEntity,
     VolumeAboveLimit,
     VolumeTooFast,
+)
+from home_player.home_control import (
+    Device,
+    DeviceKind,
+    HomeControl,
+    HomeControlError,
+    UnknownDevice,
 )
 from home_player.icons import MEDIA_TYPES, find_icon
 from home_player.identity import read_caller_identity
@@ -98,6 +106,10 @@ class LaunchBody(BaseModel):
     profile: Literal["Q-8C", "Q-12C", "Q-24C"] | None = None
     # End whatever is running first, once the user has said to.
     replace: bool = False
+
+
+class LevelBody(BaseModel):
+    pct: int = Field(ge=0, le=100)
 
 
 class VolumeBody(BaseModel):
@@ -285,6 +297,7 @@ def create_app(
     sunshine_host: SunshineHost | None = None,
     art_cache_dir: Path | None = None,
     home_assistant: HomeAssistantClient | None = None,
+    home_control: HomeControl | None = None,
     cec_tv: CecTv | None = None,
     game_states: GameStateRelay | None = None,
 ) -> FastAPI:
@@ -616,6 +629,78 @@ def create_app(
                 limit=None if limit is None else limit / 100,
             )
         return _receiver_volume["rv"]
+
+    # The house, in Home Player's own words. Routes below know only HomeControl.
+    def _home() -> HomeControl | None:
+        if home_control is not None:
+            return home_control
+        if _home_assistant["client"] is None and _config.home_assistant is None:
+            return None
+        return _require_home_assistant()
+
+    def _require_home() -> HomeControl:
+        control = _home()
+        if control is None:
+            raise HTTPException(status_code=404, detail="No smart home is configured")
+        return control
+
+    # Evening lighting hears about every hand on a light or a mood; a no-op
+    # until it is wired in.
+    def _touched(kind: DeviceKind | None) -> None:
+        pass
+
+    async def _home_call(coro):
+        try:
+            return await coro
+        except UnknownDevice as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except HomeControlError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @app.get("/home")
+    async def home_overview():
+        control = _home()
+        if control is None:
+            return {"configured": False, "moods": [], "house": [], "rooms": [], "evening": None}
+        moods = await _home_call(control.moods())
+        house = await _home_call(control.house())
+        rooms = await _home_call(control.floor_rooms())
+        return {
+            "configured": True,
+            "moods": [asdict(m) for m in moods],
+            "house": [asdict(d) for d in house],
+            "rooms": [asdict(r) for r in rooms],
+            "evening": None,
+        }
+
+    def _after(device: Device) -> dict:
+        if device.kind == "light":
+            _touched("light")
+        return asdict(device)
+
+    @app.post("/home/devices/{device_id}/activate")
+    async def home_activate(device_id: str):
+        return _after(await _home_call(_require_home().activate(device_id)))
+
+    @app.post("/home/devices/{device_id}/level")
+    async def home_level(device_id: str, body: LevelBody):
+        return _after(await _home_call(_require_home().set_level(device_id, body.pct)))
+
+    @app.post("/home/devices/{device_id}/lock")
+    async def home_lock(device_id: str):
+        return asdict(await _home_call(_require_home().lock(device_id)))
+
+    @app.post("/home/devices/{device_id}/unlock")
+    async def home_unlock(device_id: str):
+        return asdict(await _home_call(_require_home().unlock(device_id)))
+
+    @app.post("/home/moods/{mood_id}/run", status_code=204)
+    async def home_mood_run(mood_id: str):
+        await _home_call(_require_home().run_mood(mood_id))
+        _touched(None)
+        return Response(status_code=204)
 
     # Someone said yes on screen to going louder than the safe limit: lift it
     # and take the step that was refused.
