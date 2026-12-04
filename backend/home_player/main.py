@@ -550,6 +550,11 @@ def create_app(
     async def system_stream_started(body: StreamBody | None = None) -> None:
         """The shell's Moonlight is streaming what was last launched."""
         if body is not None and body.from_tv:
+            # A start with no end since (Moonlight restarted) closes the old
+            # stream first, or it would hold the run dim all night: a game
+            # stream never goes silent.
+            if old := _stream_seq["id"]:
+                _evening_later(lambda e, old=old: e.ended(old))
             # Each stream is its own session; the rules judge an id only once.
             _stream_seq["n"] += 1
             sid = _stream_seq["id"] = f"stream-{_stream_seq['n']}"

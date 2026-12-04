@@ -284,3 +284,28 @@ def test_second_stream_dims_again(tmp_path):
         client.post("/system/stream-started", json={"from_tv": True})
         _wait(lambda: len(snaps()) == 2)
         assert [c for c in control.calls if c[:2] == ("run_mood", FILM)][-1]
+
+
+def test_second_start_without_end_still_restores(tmp_path):
+    # Moonlight restarted without an end in between: the first stream must
+    # not stay in the run, or the room stays dim all night.
+    from datetime import timedelta
+
+    now = [datetime(2026, 12, 4, 20, 0)]
+    control = FakeControl()
+    app = create_app(
+        config=AppConfig(evening_lights=EveningConfig()),
+        home_control=control,
+        settings_store=SettingsStore(tmp_path / "settings.json"),
+        evening_clock=lambda: now[0],
+    )
+    with TestClient(app) as client:
+        client.post("/system/stream-started", json={"from_tv": True})
+        _wait(lambda: client.get("/home/evening").json()["run"] == "dimmed")
+        client.post("/system/stream-started", json={"from_tv": True})
+        client.post("/system/stream-ended", json={"from_tv": True})
+        _wait(lambda: client.get("/home/evening").json()["run"] == "ending")
+        now[0] += timedelta(seconds=90)
+        _wait(lambda: client.get("/home/evening").json()["run"] == "idle", 3)
+    assert [c for c in control.calls if c[0] == "restore"]
+    assert len([c for c in control.calls if c[0] == "snapshot"]) == 1
