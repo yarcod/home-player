@@ -189,13 +189,14 @@ def test_touched_fires_for_lights_and_moods_not_locks(tmp_path):
     with client:
         start("s1")
         client.post("/home/devices/lock.door/lock")
+        time.sleep(0.1)
         assert client.get("/home/evening").json()["run"] == "dimmed"
         client.post("/home/devices/lamp/activate")
-        assert client.get("/home/evening").json()["run"] == "hands_off"
+        _wait(lambda: client.get("/home/evening").json()["run"] == "hands_off")
         client.post("/home/evening/sleeping")
         start("s2")
         client.post("/home/moods/kväll/run")
-        assert client.get("/home/evening").json()["run"] == "hands_off"
+        _wait(lambda: client.get("/home/evening").json()["run"] == "hands_off")
 
 
 def test_chip_off_persists_in_settings(tmp_path):
@@ -259,3 +260,27 @@ def test_ticker_started_and_cancelled(tmp_path, monkeypatch):
     client, _, _ = _client(tmp_path)
     with client:
         _wait(lambda: len(ticks) >= 2, seconds=3)
+
+
+def test_second_stream_dims_again(tmp_path):
+    from datetime import timedelta
+
+    now = [datetime(2026, 12, 4, 20, 0)]
+    control = FakeControl()
+    app = create_app(
+        config=AppConfig(evening_lights=EveningConfig()),
+        home_control=control,
+        settings_store=SettingsStore(tmp_path / "settings.json"),
+        evening_clock=lambda: now[0],
+    )
+    snaps = lambda: [c for c in control.calls if c[0] == "snapshot"]  # noqa: E731
+    with TestClient(app) as client:
+        client.post("/system/stream-started", json={"from_tv": True})
+        _wait(lambda: len(snaps()) == 1)
+        client.post("/system/stream-ended", json={"from_tv": True})
+        # The grace period passes; the ticker sees it and restores.
+        now[0] += timedelta(seconds=90)
+        _wait(lambda: client.get("/home/evening").json()["run"] == "idle", 3)
+        client.post("/system/stream-started", json={"from_tv": True})
+        _wait(lambda: len(snaps()) == 2)
+        assert [c for c in control.calls if c[:2] == ("run_mood", FILM)][-1]

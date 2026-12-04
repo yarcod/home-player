@@ -550,7 +550,10 @@ def create_app(
     async def system_stream_started(body: StreamBody | None = None) -> None:
         """The shell's Moonlight is streaming what was last launched."""
         if body is not None and body.from_tv:
-            _evening_later(lambda e: e.playing("stream", Kind.GAME, False))
+            # Each stream is its own session; the rules judge an id only once.
+            _stream_seq["n"] += 1
+            sid = _stream_seq["id"] = f"stream-{_stream_seq['n']}"
+            _evening_later(lambda e: e.playing(sid, Kind.GAME, False))
         if _stream["app"]:
             _stream["live"] = True
 
@@ -562,8 +565,9 @@ def create_app(
         on a game's page does, so the PC stays ready for a while and is then
         let go. One that never came up (Back on its launch) is left to the
         page it was started from, which already kept or cancelled it."""
-        if body is not None and body.from_tv:
-            _evening_later(lambda e: e.ended("stream"))
+        if body is not None and body.from_tv and (sid := _stream_seq["id"]):
+            _stream_seq["id"] = None
+            _evening_later(lambda e: e.ended(sid))
         was_live = bool(_stream["live"])
         _stream["live"] = False
         _game_states.stop()
@@ -683,6 +687,8 @@ def create_app(
         return control
 
     _evening_box: dict[str, EveningLights | None] = {"e": None}
+    # The evening session id of the stream the TV has up, if any.
+    _stream_seq: dict = {"n": 0, "id": None}
 
     def _evening() -> EveningLights | None:
         """The evening rules, or None without config or a house to light."""
@@ -721,10 +727,9 @@ def create_app(
             await asyncio.sleep(1)
 
     # Evening lighting hears about every hand on a light or a mood.
-    async def _touched(kind: DeviceKind | None) -> None:
-        evening = _evening()
-        if evening is not None:
-            await evening.touched()
+    # Not awaited: a slow Home Assistant must not delay a tile press.
+    def _touched(kind: DeviceKind | None) -> None:
+        _evening_later(lambda e: e.touched())
 
     async def _home_call(coro):
         try:
@@ -752,18 +757,18 @@ def create_app(
             "evening": evening.status() if (evening := _evening()) else None,
         }
 
-    async def _after(device: Device) -> dict:
+    def _after(device: Device) -> dict:
         if device.kind == "light":
-            await _touched("light")
+            _touched("light")
         return asdict(device)
 
     @app.post("/home/devices/{device_id}/activate")
     async def home_activate(device_id: str):
-        return await _after(await _home_call(_require_home().activate(device_id)))
+        return _after(await _home_call(_require_home().activate(device_id)))
 
     @app.post("/home/devices/{device_id}/level")
     async def home_level(device_id: str, body: LevelBody):
-        return await _after(await _home_call(_require_home().set_level(device_id, body.pct)))
+        return _after(await _home_call(_require_home().set_level(device_id, body.pct)))
 
     @app.post("/home/devices/{device_id}/lock")
     async def home_lock(device_id: str):
@@ -778,7 +783,7 @@ def create_app(
     @app.post("/home/moods/{mood_id}/run", status_code=204)
     async def home_mood_run(mood_id: str):
         await _home_call(_require_home().run_mood(mood_id))
-        await _touched(None)
+        _touched(None)
         return Response(status_code=204)
 
     @app.get("/home/evening")
