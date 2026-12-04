@@ -217,7 +217,8 @@ async def test_snapshot_uses_the_moods_entities():
     await _client(ha).snapshot("before_evening", "scene.kvall")
     assert ha.requests[0].url.path == "/api/states/scene.kvall"
     assert ha.service_calls == [
-        ("scene/create", {"scene_id": "before_evening", "snapshot_entities": ["light.lappen", GROUP]})
+        # GROUP is saved as its reachable member; CEILING is unavailable.
+        ("scene/create", {"scene_id": "before_evening", "snapshot_entities": ["light.lappen", "light.vardagsrum_bord"]})
     ]
 
 
@@ -264,3 +265,34 @@ async def test_bad_id_never_reaches_ha(bad):
     with pytest.raises(UnknownDevice):
         await client.run_mood(bad)
     assert ha.requests == []
+
+
+async def test_snapshot_saves_each_member_of_a_room_group():
+    # A group snapshot restores every member at one level; members are saved
+    # one by one so a lamp that was off before the film stays off after.
+    ha = _ha()
+    ha.states["light.kok_kok"] = _state(
+        "light.kok_kok", "on", is_hue_group=True,
+        entity_id=["light.kok_tak", "light.kok_bank", "light.kok_borta"],
+    )
+    ha.states["light.kok_tak"] = _state("light.kok_tak", "off")
+    ha.states["light.kok_bank"] = _state("light.kok_bank", "on", brightness=80)
+    ha.states["light.kok_borta"] = _state("light.kok_borta", "unknown")
+    ha.states["light.ambilight"] = _state("light.ambilight", "on")
+    ha.states["scene.film"] = _state(
+        "scene.film", "scening",
+        entity_id=["light.kok_kok", GROUP, "light.ambilight", "light.vardagsrum_bord"],
+    )
+    await _client(ha).snapshot("before_film", "scene.film")
+    assert ha.service_calls == [
+        (
+            "scene/create",
+            {
+                "scene_id": "before_film",
+                # CEILING (a GROUP member) is unavailable: skipped.
+                "snapshot_entities": [
+                    "light.kok_tak", "light.kok_bank", "light.vardagsrum_bord", "light.ambilight",
+                ],
+            },
+        )
+    ]

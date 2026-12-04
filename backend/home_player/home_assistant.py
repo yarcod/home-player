@@ -316,8 +316,24 @@ class HomeAssistantClient:
         entities = (state.get("attributes") or {}).get("entity_id")
         if not isinstance(entities, list):
             raise HomeControlError(f"{of_mood} does not say which entities it touches")
+        by_id = await self._all_states()
+        saved: list[str] = []
+        for e in entities:
+            if not isinstance(e, str):
+                continue
+            members = (by_id.get(e, {}).get("attributes") or {}).get("entity_id")
+            if _domain(e) == "light" and isinstance(members, list | tuple) and members:
+                # A room group restores every member at one level, lighting a
+                # lamp that was off before the film; save each member instead.
+                # One that cannot answer now has no state worth saving.
+                saved += [
+                    m for m in members
+                    if isinstance(m, str) and by_id.get(m, {}).get("state") not in (*_UNREACHABLE, None)
+                ]
+            else:
+                saved.append(e)
         await self.call(
-            "scene", "create", {"scene_id": name, "snapshot_entities": [e for e in entities if isinstance(e, str)]}
+            "scene", "create", {"scene_id": name, "snapshot_entities": list(dict.fromkeys(saved))}
         )
 
     async def restore(self, name: str, fade_s: float = 0) -> None:
