@@ -10,6 +10,7 @@ fn ctx() -> ReportContext {
         media_source_id: "ms9".to_string(),
         play_method: "hls".to_string(),
         runtime_ticks: 33000000000,
+        from_tv: false,
     }
 }
 
@@ -52,4 +53,11 @@ fn stopped_body_keeps_final_position() {
     let body = report_body(&ctx(), "stopped", 1500.5, false);
     assert_eq!(body["event"], "stopped");
     assert_eq!(body["position_ticks"], 15005000000u64);
+}
+
+#[wasm_bindgen_test]
+fn report_body_carries_from_tv() {
+    assert_eq!(report_body(&ctx(), "progress", 1.0, false)["from_tv"], false);
+    let tv = ReportContext { from_tv: true, ..ctx() };
+    assert_eq!(report_body(&tv, "progress", 1.0, false)["from_tv"], true);
 }

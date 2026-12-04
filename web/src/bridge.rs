@@ -80,6 +80,13 @@ pub fn can_set_refresh() -> bool {
     has_fn("setRefresh")
 }
 
+/// Whether this page runs on the living-room TV. Only the HTPC shell drives a
+/// display (it is the one host that can set the refresh rate), so that is the
+/// test; a browser tab elsewhere in the house is never the TV.
+pub fn is_tv() -> bool {
+    can_set_refresh()
+}
+
 /// Ask for the refresh rate that suits a film of `fps`, or back to 60 Hz with
 /// `None`, and wait until the TV has settled. Never fails, as a film plays on
 /// whatever the TV ends up at; nothing happens on a host without the method.

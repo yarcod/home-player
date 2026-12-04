@@ -761,8 +761,20 @@ body:not(.keys) .overlay-panel .hero-btn:hover, body:not(.keys) .overlay-panel .
              scrollbar-width: none; @include room-fill; }
 .ha-note { margin-top: 4rem; font-size: 3rem; color: var(--text-dim); max-width: 90rem; line-height: 1.4; }
 .ha-note code { color: var(--text); }
-// Four across, matching HA_COLUMNS, so Up and Down move by a row.
-.ha-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2.4rem; margin: 4rem 4rem 6rem 0; }
+// Rows like the homescreen: a heading, then tiles side by side. A long row
+// scrolls sideways under focus rather than wrapping, so Up and Down stay rows.
+.ha-rows { display: flex; flex-direction: column; gap: 3.2rem; margin: 3rem 0 6rem; }
+.ha-row { display: flex; flex-direction: column; gap: 1.4rem; }
+.ha-heading { margin: 0; font-size: 2.8rem; font-weight: 600; color: var(--text-dim); }
+.ha-tiles { display: flex; gap: 2.4rem; overflow-x: auto; scrollbar-width: none; padding: 1.2rem 4rem 1.6rem 1.2rem; margin-left: -1.2rem; }
+.ha-tiles::-webkit-scrollbar { display: none; }
+.ha-tiles .ha-tile { flex: 0 0 30rem; }
+.ha-chip-row { flex-direction: row; justify-content: flex-end; margin-right: 4rem; }
+.ha-chip { padding: 1.2rem 2.8rem; border-radius: 99rem; font: inherit; font-size: 2.4rem; color: inherit; outline: none;
+           background: var(--glass); border: .15rem solid var(--hair); transition: transform .18s ease, background .18s ease; }
+.ha-chip.on { border-color: var(--paper); }
+.ha-chip:focus, body:not(.keys) .ha-chip:hover { background: var(--paper); color: var(--ink); transform: scale(1.05);
+  box-shadow: 0 0 3rem var(--glow); }
 .ha-tile { display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 2rem;
            min-height: 18rem; padding: 3rem; border-radius: 3rem; text-align: left; color: inherit; font: inherit; outline: none;
            background: var(--glass); border: .15rem solid var(--hair);
@@ -774,6 +786,29 @@ body:not(.keys) .overlay-panel .hero-btn:hover, body:not(.keys) .overlay-panel .
 .ha-name { font-size: 3rem; font-weight: 600; line-height: 1.15; }
 .ha-state { font-size: 2.4rem; color: var(--text-dim); }
 .ha-tile:focus .ha-state { color: inherit; opacity: .75; }
+.ha-tile.group .ha-name { font-style: italic; }
+// A light's brightness; the pointer can click a spot on it.
+.ha-bar { align-self: stretch; height: 1.2rem; border-radius: 99rem; overflow: hidden; cursor: pointer;
+          background: color-mix(in oklab, var(--paper) 22%, transparent); }
+.ha-tile:focus .ha-bar { background: color-mix(in oklab, var(--ink) 25%, transparent); }
+.ha-bar-fill { display: block; height: 100%; background: var(--paper); border-radius: inherit; transition: width .2s ease; }
+.ha-tile:focus .ha-bar-fill { background: var(--ink); }
+.ha-panel { position: fixed; left: 50%; bottom: 8rem; transform: translateX(-50%); z-index: 2; width: 70rem; padding: 3rem 4rem;
+            border-radius: 3rem; background: color-mix(in oklab, var(--a1) 94%, var(--paper)); border: .15rem solid var(--hair);
+            box-shadow: 0 1.2rem 5rem var(--glow); text-align: center; }
+.ha-panel-title { margin: 0 0 2rem; font-size: 2.8rem; font-weight: 600; }
+.ha-panel-bar { height: 2rem; border-radius: 99rem; overflow: hidden; background: color-mix(in oklab, var(--paper) 22%, transparent); }
+.ha-panel-level { margin: 1.6rem 0 0; font-size: 4rem; font-weight: 600; }
+.ha-confirm-veil { position: fixed; inset: 0; z-index: 3; display: grid; place-items: center;
+                   background: color-mix(in oklab, #000 55%, transparent); }
+.ha-confirm { padding: 5rem 6rem; border-radius: 3rem; text-align: center;
+              background: color-mix(in oklab, var(--a1) 94%, var(--paper)); border: .15rem solid var(--hair); }
+.ha-confirm-ask { margin: 0 0 4rem; font-size: 4rem; font-weight: 600; }
+.ha-confirm-buttons { display: flex; gap: 3rem; justify-content: center; }
+.ha-confirm-button { min-width: 20rem; padding: 1.8rem 4rem; border-radius: 99rem; font: inherit; font-size: 3rem; color: inherit;
+                     outline: none; background: var(--glass); border: .15rem solid var(--hair); }
+.ha-confirm-button:focus, body:not(.keys) .ha-confirm-button:hover { background: var(--paper); color: var(--ink); transform: scale(1.05);
+  box-shadow: 0 0 3rem var(--glow); }
 
 // --- overlay window: power menu and game menu ---------------------------------------
 // This page fills its own transparent window over whatever is in front, so it

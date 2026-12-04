@@ -38,7 +38,7 @@ use crate::components::context_menu::{
     has_resume_point, offers_prepare, opens_menu, watched_target, ContextMenu, CONTEXT_SCOPE,
 };
 use crate::components::details_page::{self, DetailsPage, GameExtras, Opening, Picture, PlayFrom, Prompt, DETAILS_SCOPE};
-use crate::components::home_assistant::{HomeAssistantScreen, HA_COLUMNS, HA_SCOPE};
+use crate::components::home_assistant::{self as home_screen, HomeAssistantScreen, HA_SCOPE};
 use crate::components::settings::SettingsScreen;
 use crate::components::update_notice::UpdateNotice;
 use crate::i18n::t;
@@ -489,7 +489,12 @@ fn begin_stream(
 fn report_stream(base: &str, live: bool) {
     let base = base.to_string();
     spawn_local(async move {
-        let result = if live { api::report_stream_started(&base).await } else { api::report_stream_ended(&base).await };
+        let from_tv = crate::bridge::is_tv();
+        let result = if live {
+            api::report_stream_started(&base, from_tv).await
+        } else {
+            api::report_stream_ended(&base, from_tv).await
+        };
         if let Err(e) = result {
             web_sys::console::warn_1(&format!("home-player: could not report the stream's state: {e}").into());
         }
@@ -1388,7 +1393,10 @@ pub fn App() -> impl IntoView {
                 settings_open.set(false);
                 true
             } else if ha_open.get_untracked() {
-                ha_open.set(false);
+                // Its brightness panel or unlock confirm closes first.
+                if !home_screen::press(Direction::Back) {
+                    ha_open.set(false);
+                }
                 true
             } else if filter_menu::is_open() {
                 filter_menu::close();
@@ -1776,7 +1784,10 @@ pub fn App() -> impl IntoView {
                 } else if settings_open.get_untracked() {
                     settings_open.set(false);
                 } else if ha_open.get_untracked() {
-                    ha_open.set(false);
+                    // Its brightness panel or unlock confirm closes first.
+                    if !home_screen::press(Direction::Back) {
+                        ha_open.set(false);
+                    }
                 } else if filter_menu::is_open() {
                     filter_menu::press(Direction::Back);
                 } else if browsing.get_untracked() {
@@ -1838,22 +1849,12 @@ pub fn App() -> impl IntoView {
                 return;
             }
 
-            // Home Assistant's tiles are a grid; Left off its first column is the rail.
+            // The Home screen walks its own rows and layers; Left off the start
+            // of a row is the rail.
             if ha_open.get_untracked() {
-                match dir {
-                    Direction::Select => {
-                        dom_nav::activate(HA_SCOPE);
-                    }
-                    Direction::Up | Direction::Down | Direction::Right => {
-                        dom_nav::step_grid(HA_SCOPE, HA_COLUMNS, dir);
-                    }
-                    Direction::Left => {
-                        if !dom_nav::step_grid(HA_SCOPE, HA_COLUMNS, dir) {
-                            dom_nav::release(HA_SCOPE);
-                            open_rail();
-                        }
-                    }
-                    _ => {}
+                if !home_screen::press(dir) && dir == Direction::Left {
+                    dom_nav::release(HA_SCOPE);
+                    open_rail();
                 }
                 return;
             }

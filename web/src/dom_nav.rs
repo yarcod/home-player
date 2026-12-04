@@ -50,7 +50,8 @@ fn active_index(items: &[HtmlElement]) -> Option<usize> {
     })
 }
 
-fn focus(el: &HtmlElement) {
+/// Focus `el` and remember it, for screens that work out their own moves.
+pub fn focus(el: &HtmlElement) {
     let _ = el.focus();
     if let Some(key) = el.get_attribute("data-nav") {
         POSITION.with(|p| p.borrow_mut().1 = key);

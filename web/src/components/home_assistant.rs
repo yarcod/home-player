@@ -1,118 +1,541 @@
-//! The Home Assistant screen: the entities the backend is set to show, as tiles
-//! the remote can walk and switch.
+//! The Home screen: moods, the house and each room, as rows of tiles the
+//! remote walks like the homescreen. Up and Down move between rows, Left and
+//! Right along one; the evening-lights chip sits above the first row.
+//!
+//! The screen owns two small layers over its rows: a brightness panel (a long
+//! press of Select on a light) and the unlock confirm, which opens with No
+//! focused so a stray press never opens the door. `lib.rs` hands every key to
+//! [`press`] while the screen is up, and Back to it before closing the screen.
 
-use crate::api::{self, HaEntity, HaStatus};
+use crate::api::{self, EveningStatus, HomeDevice, HomeStatus};
 use crate::dom_nav;
 use crate::i18n::{self, t};
+use crate::nav::Direction;
 use leptos::*;
+use std::cell::Cell;
+use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
+use web_sys::{HtmlElement, MouseEvent};
 
-/// The screen's root, for remote navigation.
-pub const HA_SCOPE: &str = ".ha-grid";
-/// Tiles per row. Fixed, so Up and Down can move by a row.
-pub const HA_COLUMNS: usize = 4;
+/// The screen's rows, for remote navigation.
+pub const HA_SCOPE: &str = ".ha-rows";
+/// The unlock confirm's two buttons.
+const CONFIRM_SCOPE: &str = ".ha-confirm";
+/// The key `dom_nav` remembers this screen's focus under.
+const NAV_KEY: &str = "home-assistant";
 /// How often an open screen re-reads states, so a light switched from a phone
 /// shows here too.
 const REFRESH_MS: u64 = 5_000;
+/// How long a mood's tile says "Done" after it ran.
+const DONE_MS: u64 = 2_000;
+
+/// A light's next level in 10 % steps, clamped to 0..=100. An unknown level
+/// counts as off, so Right from a dark light comes up at 10 %.
+pub fn level_step(level: Option<u8>, up: bool) -> u8 {
+    let at = level.unwrap_or(0).min(100);
+    if up {
+        (at + 10).min(100)
+    } else {
+        at.saturating_sub(10)
+    }
+}
+
+/// What a press on a lock does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LockPress {
+    LockNow,
+    AskUnlock,
+    Nothing,
+}
+
+/// Locking is always safe, so it happens at once; unlocking asks first. A
+/// jammed or unavailable lock is left alone rather than guessed at.
+pub fn lock_press(d: &HomeDevice) -> LockPress {
+    match d.state.as_str() {
+        "unlocked" => LockPress::LockNow,
+        "locked" => LockPress::AskUnlock,
+        _ => LockPress::Nothing,
+    }
+}
 
 /// The line under a tile's name.
-pub fn state_label(e: &HaEntity) -> String {
-    match (e.domain.as_str(), e.on) {
-        ("scene" | "script" | "button" | "input_button", _) => t::home_ha_run(),
-        ("light", Some(true)) => match e.brightness {
-            Some(b) => t::home_ha_on_brightness(crate::i18n::format_percent(b as f64)),
-            None => t::home_ha_on(),
-        },
-        ("lock", Some(on)) => if on { t::home_ha_unlocked() } else { t::home_ha_locked() },
-        ("cover", Some(on)) => if on { t::home_ha_open() } else { t::home_ha_closed() },
-        ("media_player", _) => capitalise(&e.state),
-        (_, Some(true)) => t::home_ha_on(),
-        (_, Some(false)) => t::home_ha_off(),
-        (_, None) => match &e.unit {
-            Some(unit) => format!("{} {unit}", e.state),
-            None => capitalise(&e.state.replace('_', " ")),
-        },
+pub fn device_label(d: &HomeDevice) -> String {
+    if !d.reachable {
+        return t::home_ha_unreachable();
+    }
+    if d.kind == "lock" {
+        return match d.state.as_str() {
+            "locked" => t::home_ha_locked(),
+            "unlocked" => t::home_ha_unlocked(),
+            other => other.to_string(),
+        };
+    }
+    match (d.on, d.level) {
+        (Some(true), Some(level)) => t::home_ha_on_brightness(i18n::format_percent(level as f64)),
+        (Some(true), None) => t::home_ha_on(),
+        (Some(false), _) => t::home_ha_off(),
+        (None, _) => d.state.clone(),
     }
 }
 
-fn capitalise(s: &str) -> String {
-    let mut chars = s.chars();
-    match chars.next() {
-        Some(c) => c.to_uppercase().chain(chars).collect(),
-        None => String::new(),
+/// The evening-lights chip: "Follows the film after 19 · On". The hour is
+/// the window's start, which is what the household thinks of it as.
+pub fn following_chip(e: &EveningStatus) -> String {
+    let hour = e.start.split(':').next().unwrap_or(&e.start).to_string();
+    if e.following {
+        t::home_ha_following_on(hour)
+    } else {
+        t::home_ha_following_off(hour)
     }
 }
 
-/// Swap in an entity's fresh state.
-pub fn replace_entity(list: &mut [HaEntity], fresh: HaEntity) {
-    if let Some(slot) = list.iter_mut().find(|e| e.entity_id == fresh.entity_id) {
-        *slot = fresh;
+/// Where to go from `at` (row, column) given how many pressable tiles each row
+/// has. Up and Down keep the column where the next row reaches it, else land
+/// on its last tile, and skip rows with nothing to press. None at an edge, so
+/// the caller can hand the press on: Left off a row's start opens the rail.
+pub fn row_step(rows: &[usize], at: (usize, usize), dir: Direction) -> Option<(usize, usize)> {
+    let (row, col) = at;
+    let land = |r: usize| (r, col.min(rows[r] - 1));
+    match dir {
+        Direction::Left if col > 0 => Some((row, col - 1)),
+        Direction::Right if col + 1 < rows.get(row).copied().unwrap_or(0) => Some((row, col + 1)),
+        Direction::Up => (0..row).rev().find(|&r| rows[r] > 0).map(land),
+        Direction::Down => (row + 1..rows.len()).find(|&r| rows[r] > 0).map(land),
+        _ => None,
     }
 }
 
 #[derive(Clone, PartialEq)]
 enum Load {
     Loading,
-    Ready(HaStatus),
+    Ready(HomeStatus),
     Failed,
+}
+
+/// The open screen's state, for `press` to reach from the app's key handler.
+#[derive(Clone, Copy)]
+struct Handle {
+    load: RwSignal<Load>,
+    /// The light whose brightness panel is open.
+    panel: RwSignal<Option<String>>,
+    /// The lock waiting on a yes.
+    confirm: RwSignal<Option<String>>,
+    base: StoredValue<String>,
+}
+
+thread_local! {
+    static ON_SCREEN: Cell<Option<Handle>> = const { Cell::new(None) };
+}
+
+fn devices(status: &HomeStatus) -> impl Iterator<Item = &HomeDevice> {
+    status.house.iter().chain(status.rooms.iter().flat_map(|r| r.devices.iter()))
+}
+
+fn find_device(load: RwSignal<Load>, id: &str) -> Option<HomeDevice> {
+    load.with_untracked(|l| match l {
+        Load::Ready(s) => devices(s).find(|d| d.id == id).cloned(),
+        _ => None,
+    })
+}
+
+/// Change the shown status. The rows re-render, so focus that was on a tile is
+/// put back on the same one afterwards.
+fn update_status(load: RwSignal<Load>, f: impl FnOnce(&mut HomeStatus)) {
+    let had_focus = dom_nav::has_focus(HA_SCOPE);
+    load.update(|l| {
+        if let Load::Ready(s) = l {
+            f(s)
+        }
+    });
+    if had_focus {
+        dom_nav::after_render(|| dom_nav::enter(HA_SCOPE, NAV_KEY));
+    }
+}
+
+/// Swap in a device's fresh state wherever it shows (the house row and a room
+/// can hold the same one).
+fn replace_device(load: RwSignal<Load>, fresh: HomeDevice) {
+    update_status(load, |s| {
+        let all = s.house.iter_mut().chain(s.rooms.iter_mut().flat_map(|r| r.devices.iter_mut()));
+        for slot in all.filter(|d| d.id == fresh.id) {
+            *slot = fresh.clone();
+        }
+    });
+}
+
+fn focus_tile(id: &str) {
+    dom_nav::enter_at(HA_SCOPE, &format!("[data-nav=\"{id}\"]"));
+}
+
+fn set_level(h: Handle, id: String, pct: u8) {
+    // Shown at once, so presses in a row each step from the last, not from
+    // whatever Home Assistant has answered so far.
+    update_status(h.load, |s| {
+        let all = s.house.iter_mut().chain(s.rooms.iter_mut().flat_map(|r| r.devices.iter_mut()));
+        for d in all.filter(|d| d.id == id) {
+            d.level = Some(pct);
+            d.on = Some(pct > 0);
+        }
+    });
+    let base = h.base.get_value();
+    spawn_local(async move {
+        match api::set_device_level(&base, &id, pct).await {
+            Ok(fresh) => replace_device(h.load, fresh),
+            Err(e) => leptos::logging::warn!("home: {e}"),
+        }
+    });
+}
+
+fn open_confirm(h: Handle, id: String) {
+    h.confirm.set(Some(id));
+    dom_nav::release(HA_SCOPE);
+    // No first: Select straight after the press that asked must not unlock.
+    dom_nav::after_render(|| dom_nav::enter_at(CONFIRM_SCOPE, "[data-nav=no]"));
+}
+
+fn close_confirm(h: Handle) {
+    if let Some(id) = h.confirm.get_untracked() {
+        h.confirm.set(None);
+        dom_nav::after_render(move || focus_tile(&id));
+    }
+}
+
+fn press_device(h: Handle, d: &HomeDevice) {
+    let base = h.base.get_value();
+    let id = d.id.clone();
+    match d.kind.as_str() {
+        "lock" => match lock_press(d) {
+            LockPress::LockNow => spawn_local(async move {
+                match api::lock_device(&base, &id).await {
+                    Ok(fresh) => replace_device(h.load, fresh),
+                    Err(e) => leptos::logging::warn!("home: {e}"),
+                }
+            }),
+            LockPress::AskUnlock => open_confirm(h, id),
+            LockPress::Nothing => {}
+        },
+        "light" | "switch" | "media" => spawn_local(async move {
+            match api::activate_device(&base, &id).await {
+                Ok(fresh) => replace_device(h.load, fresh),
+                Err(e) => leptos::logging::warn!("home: {e}"),
+            }
+        }),
+        _ => {}
+    }
+}
+
+/// Move along the rows. False when the press went off an edge.
+fn step_rows(dir: Direction) -> bool {
+    let document = gloo_utils::document();
+    let Ok(row_list) = document.query_selector_all(&format!("{HA_SCOPE} .ha-row")) else { return false };
+    let rows: Vec<Vec<HtmlElement>> = (0..row_list.length())
+        .filter_map(|i| row_list.item(i))
+        .filter_map(|n| n.dyn_into::<web_sys::Element>().ok())
+        .map(|row| {
+            let Ok(list) = row.query_selector_all("[data-nav]:not([disabled])") else { return Vec::new() };
+            (0..list.length())
+                .filter_map(|i| list.item(i))
+                .filter_map(|n| n.dyn_into::<HtmlElement>().ok())
+                .collect()
+        })
+        .collect();
+    let active = document.active_element();
+    let at = rows.iter().enumerate().find_map(|(r, tiles)| {
+        tiles.iter().position(|el| Some(el.as_ref()) == active.as_ref()).map(|c| (r, c))
+    });
+    let Some(at) = at else {
+        // Focus was elsewhere (on the rail, or lost to a pointer): pick up where we were.
+        dom_nav::enter(HA_SCOPE, NAV_KEY);
+        return dom_nav::has_focus(HA_SCOPE);
+    };
+    let counts: Vec<usize> = rows.iter().map(Vec::len).collect();
+    match row_step(&counts, at, dir) {
+        Some((r, c)) => {
+            dom_nav::focus(&rows[r][c]);
+            true
+        }
+        None => false,
+    }
+}
+
+/// A key while the Home screen is up. True when the screen used it; false
+/// hands it back (Back closes the screen, Left off a row opens the rail).
+pub fn press(dir: Direction) -> bool {
+    let Some(h) = ON_SCREEN.get() else { return false };
+    let Some(confirm) = h.confirm.try_get_untracked() else { return false };
+    if confirm.is_some() {
+        match dir {
+            Direction::Left | Direction::Right => dom_nav::step(CONFIRM_SCOPE, dir),
+            Direction::Select => {
+                if !dom_nav::activate(CONFIRM_SCOPE) {
+                    // A pointer moved focus off; come back to No, never Yes.
+                    dom_nav::enter_at(CONFIRM_SCOPE, "[data-nav=no]");
+                }
+            }
+            Direction::Back | Direction::Menu => close_confirm(h),
+            _ => {}
+        }
+        return true;
+    }
+    if let Some(id) = h.panel.get_untracked() {
+        match dir {
+            Direction::Left | Direction::Right => {
+                let level = find_device(h.load, &id).and_then(|d| if d.on == Some(true) { d.level } else { Some(0) });
+                set_level(h, id, level_step(level, dir == Direction::Right));
+            }
+            Direction::Back | Direction::Select | Direction::Menu => h.panel.set(None),
+            _ => {}
+        }
+        return true;
+    }
+    match dir {
+        Direction::Select => {
+            if !dom_nav::activate(HA_SCOPE) {
+                dom_nav::enter(HA_SCOPE, NAV_KEY);
+            }
+            true
+        }
+        // A long press of Select arrives as Menu: on a light, its brightness.
+        Direction::Menu => {
+            let focused = gloo_utils::document().active_element();
+            let light = focused
+                .filter(|el| el.get_attribute("data-kind").as_deref() == Some("light"))
+                .and_then(|el| el.get_attribute("data-nav"));
+            if let Some(id) = light {
+                h.panel.set(Some(id));
+            }
+            true
+        }
+        Direction::Up | Direction::Down | Direction::Left | Direction::Right => step_rows(dir),
+        _ => false,
+    }
+}
+
+/// Where along `bar` a click landed, in percent.
+fn clicked_pct(ev: &MouseEvent) -> Option<u8> {
+    let bar = ev.current_target()?.dyn_into::<web_sys::Element>().ok()?;
+    let rect = bar.get_bounding_client_rect();
+    if rect.width() <= 0.0 {
+        return None;
+    }
+    let pct = (ev.client_x() as f64 - rect.left()) / rect.width() * 100.0;
+    Some(pct.round().clamp(0.0, 100.0) as u8)
+}
+
+fn device_tile(h: Handle, d: HomeDevice) -> impl IntoView {
+    // Closures, so a change of language reaches the tiles at once.
+    let (group, plain) = (d.group, d.name.clone());
+    let name = move || if group { t::home_ha_all_lights() } else { plain.clone() };
+    let labelled = d.clone();
+    let label = move || device_label(&labelled);
+    let is_light = d.kind == "light";
+    let shown_level = if d.on == Some(true) { d.level.unwrap_or(100) } else { 0 };
+    let id = d.id.clone();
+    let bar_id = d.id.clone();
+    let pressed = d.clone();
+    view! {
+        <button class="ha-tile" data-nav=d.id.clone() data-kind=d.kind.clone()
+                data-testid=format!("ha-{}", d.id)
+                class:on=d.on == Some(true) class:group=d.group
+                disabled=!d.reachable
+                on:click=move |_| press_device(h, &pressed)>
+            <span class="ha-name">{name}</span>
+            <span class="ha-state">{label}</span>
+            {is_light.then(|| view! {
+                // The pointer can set a level straight from the bar.
+                <span class="ha-bar" data-testid=format!("ha-bar-{id}")
+                      on:click=move |ev: MouseEvent| {
+                          ev.stop_propagation();
+                          if let Some(pct) = clicked_pct(&ev) {
+                              set_level(h, bar_id.clone(), pct);
+                          }
+                      }>
+                    <span class="ha-bar-fill" style=format!("width: {shown_level}%")></span>
+                </span>
+            })}
+        </button>
+    }
+}
+
+fn row(title: impl Fn() -> String + 'static, tiles: View) -> impl IntoView {
+    view! {
+        <div class="ha-row">
+            <h2 class="ha-heading">{move || title()}</h2>
+            <div class="ha-tiles">{tiles}</div>
+        </div>
+    }
+}
+
+fn rows_view(h: Handle, status: HomeStatus, done: RwSignal<Option<String>>) -> View {
+    let chip = status.evening.clone().map(|e| {
+        let next = !e.following;
+        view! {
+            <div class="ha-row ha-chip-row">
+                <button class="ha-chip" class:on=e.following data-nav="following" data-testid="ha-following"
+                        on:click=move |_| {
+                            let base = h.base.get_value();
+                            spawn_local(async move {
+                                match api::set_following(&base, next).await {
+                                    Ok(fresh) => update_status(h.load, |s| s.evening = Some(fresh)),
+                                    Err(e) => leptos::logging::warn!("home: {e}"),
+                                }
+                            });
+                        }>
+                    {move || following_chip(&e)}
+                </button>
+            </div>
+        }
+    });
+    let moods = (!status.moods.is_empty()).then(|| {
+        let tiles = status.moods.iter().enumerate().map(|(i, m)| {
+            let id = m.id.clone();
+            let shown = m.id.clone();
+            view! {
+                <button class="ha-tile ha-mood" data-nav=format!("mood:{}", m.id)
+                        data-testid=format!("ha-mood-{}", m.id) data-primary=(i == 0).then_some("")
+                        on:click=move |_| {
+                            let (base, id) = (h.base.get_value(), id.clone());
+                            spawn_local(async move {
+                                match api::run_mood(&base, &id).await {
+                                    Ok(()) => {
+                                        done.set(Some(id.clone()));
+                                        set_timeout(
+                                            move || {
+                                                if done.try_get_untracked().flatten().as_deref() == Some(id.as_str()) {
+                                                    done.set(None);
+                                                }
+                                            },
+                                            std::time::Duration::from_millis(DONE_MS),
+                                        );
+                                    }
+                                    Err(e) => leptos::logging::warn!("home: {e}"),
+                                }
+                            });
+                        }>
+                    <span class="ha-name">{m.name.clone()}</span>
+                    <span class="ha-state">
+                        {move || (done.get().as_deref() == Some(shown.as_str())).then(t::home_ha_done)}
+                    </span>
+                </button>
+            }
+        });
+        row(t::home_ha_moods, tiles.collect_view())
+    });
+    let house = (!status.house.is_empty()).then(|| {
+        row(t::home_ha_house, status.house.iter().cloned().map(|d| device_tile(h, d)).collect_view())
+    });
+    let rooms = status
+        .rooms
+        .into_iter()
+        .filter(|r| !r.devices.is_empty())
+        .map(|r| {
+            let name = r.name.clone();
+            row(move || name.clone(), r.devices.into_iter().map(|d| device_tile(h, d)).collect_view())
+        })
+        .collect_view();
+    view! { <div class="ha-rows">{chip}{moods}{house}{rooms}</div> }.into_view()
 }
 
 #[component]
 pub fn HomeAssistantScreen(base: String) -> impl IntoView {
-    let load = create_rw_signal(Load::Loading);
-    let alive = store_value(true);
-    on_cleanup(move || alive.set_value(false));
-
-    let fetch = {
-        let base = base.clone();
-        move || {
-            let base = base.clone();
-            spawn_local(async move {
-                let next = match api::fetch_home_assistant(&base).await {
-                    Ok(status) => Load::Ready(status),
-                    Err(e) => {
-                        leptos::logging::warn!("home assistant: {e}");
-                        Load::Failed
-                    }
-                };
-                if alive.get_value() {
-                    let first = load.get_untracked() == Load::Loading;
-                    load.set(next);
-                    if first {
-                        dom_nav::after_render(|| dom_nav::enter(HA_SCOPE, "home-assistant"));
-                    }
-                }
-            });
-        }
+    let h = Handle {
+        load: create_rw_signal(Load::Loading),
+        panel: create_rw_signal(None),
+        confirm: create_rw_signal(None),
+        base: store_value(base),
     };
-    fetch();
-    {
-        let fetch = fetch.clone();
-        let handle = set_interval_with_handle(
-            move || {
-                if alive.get_value() {
-                    fetch()
-                }
-            },
-            std::time::Duration::from_millis(REFRESH_MS),
-        );
-        if let Ok(handle) = handle {
-            on_cleanup(move || handle.clear());
-        }
-    }
+    let load = h.load;
+    let done = create_rw_signal(None::<String>);
+    ON_SCREEN.set(Some(h));
+    let alive = store_value(true);
+    on_cleanup(move || {
+        alive.set_value(false);
+        ON_SCREEN.set(None);
+    });
 
-    let activate = move |entity_id: String| {
-        let base = base.clone();
+    let fetch = move || {
+        let base = h.base.get_value();
         spawn_local(async move {
-            match api::activate_entity(&base, &entity_id).await {
-                Ok(fresh) => load.update(|l| {
-                    if let Load::Ready(status) = l {
-                        replace_entity(&mut status.entities, fresh);
-                    }
-                }),
-                Err(e) => leptos::logging::warn!("home assistant: {e}"),
+            let next = match api::fetch_home(&base).await {
+                Ok(status) => Load::Ready(status),
+                Err(e) => {
+                    leptos::logging::warn!("home: {e}");
+                    Load::Failed
+                }
+            };
+            if !alive.get_value() {
+                return;
+            }
+            let first = load.get_untracked() == Load::Loading;
+            // Unchanged states leave the rows alone, so nothing flickers.
+            if load.with_untracked(|l| *l == next) {
+                return;
+            }
+            let had_focus = dom_nav::has_focus(HA_SCOPE);
+            load.set(next);
+            if first || had_focus {
+                dom_nav::after_render(|| dom_nav::enter(HA_SCOPE, NAV_KEY));
             }
         });
+    };
+    fetch();
+    if let Ok(handle) = set_interval_with_handle(
+        move || {
+            if alive.get_value() {
+                fetch()
+            }
+        },
+        std::time::Duration::from_millis(REFRESH_MS),
+    ) {
+        on_cleanup(move || handle.clear());
+    }
+
+    let panel = move || {
+        let id = h.panel.get()?;
+        let d = load.with(|l| match l {
+            Load::Ready(s) => devices(s).find(|d| d.id == id).cloned(),
+            _ => None,
+        })?;
+        let level = if d.on == Some(true) { d.level.unwrap_or(100) } else { 0 };
+        let name = if d.group { t::home_ha_all_lights() } else { d.name.clone() };
+        Some(view! {
+            <div class="ha-panel" data-testid="ha-brightness">
+                <p class="ha-panel-title">{name} " · " {t::home_ha_brightness()}</p>
+                <div class="ha-panel-bar"><span class="ha-bar-fill" style=format!("width: {level}%")></span></div>
+                <p class="ha-panel-level">{i18n::format_percent(level as f64)}</p>
+            </div>
+        })
+    };
+
+    let confirm = move || {
+        let id = h.confirm.get()?;
+        let yes_id = id.clone();
+        Some(view! {
+            <div class="ha-confirm-veil">
+                <div class="ha-confirm" role="dialog" data-testid="ha-unlock-confirm">
+                    <p class="ha-confirm-ask">{t::home_ha_unlock_ask()}</p>
+                    <div class="ha-confirm-buttons">
+                        <button class="ha-confirm-button" data-nav="no" data-testid="ha-unlock-no"
+                                on:click=move |_| close_confirm(h)>
+                            {t::home_ha_no()}
+                        </button>
+                        <button class="ha-confirm-button" data-nav="yes" data-testid="ha-unlock-yes"
+                                on:click=move |_| {
+                                    let (base, id) = (h.base.get_value(), yes_id.clone());
+                                    close_confirm(h);
+                                    spawn_local(async move {
+                                        match api::unlock_device(&base, &id).await {
+                                            Ok(fresh) => replace_device(h.load, fresh),
+                                            Err(e) => leptos::logging::warn!("home: {e}"),
+                                        }
+                                    });
+                                }>
+                            {t::home_ha_yes()}
+                        </button>
+                    </div>
+                </div>
+            </div>
+        })
     };
 
     view! {
@@ -120,38 +543,18 @@ pub fn HomeAssistantScreen(base: String) -> impl IntoView {
             <h1 class="browse-title">{move || t::home_ha_title()}</h1>
             {move || match load.get() {
                 Load::Loading => view! { <p class="ha-note">{move || t::home_ha_loading()}</p> }.into_view(),
-                Load::Failed => view! {
-                    <p class="ha-note">{move || t::home_ha_failed()}</p>
-                }.into_view(),
+                Load::Failed => view! { <p class="ha-note">{move || t::home_ha_failed()}</p> }.into_view(),
                 Load::Ready(status) if !status.configured => view! {
                     <p class="ha-note">{move || i18n::with_code(t::home_ha_unconfigured("home_assistant"), "home_assistant")}</p>
                 }.into_view(),
-                Load::Ready(status) if status.entities.is_empty() => view! {
-                    <p class="ha-note">{move || i18n::with_code(t::home_ha_empty("home_player"), "home_player")}</p>
+                Load::Ready(status) if status.moods.is_empty() && status.house.is_empty()
+                    && status.rooms.iter().all(|r| r.devices.is_empty()) => view! {
+                    <p class="ha-note">{move || i18n::with_code(t::home_ha_empty("home_assistant.floor"), "home_assistant.floor")}</p>
                 }.into_view(),
-                Load::Ready(status) => {
-                    let activate = activate.clone();
-                    view! {
-                        <div class="ha-grid">
-                            {status.entities.into_iter().map(|e| {
-                                let id = e.entity_id.clone();
-                                let activate = activate.clone();
-                                let state_of = e.clone();
-                                view! {
-                                    <button class="ha-tile" data-nav=e.entity_id.clone()
-                                            data-testid=format!("ha-{}", e.entity_id)
-                                            class:on=e.on == Some(true)
-                                            disabled=!e.actionable
-                                            on:click=move |_| activate(id.clone())>
-                                        <span class="ha-name">{e.name.clone()}</span>
-                                        <span class="ha-state">{move || state_label(&state_of)}</span>
-                                    </button>
-                                }
-                            }).collect_view()}
-                        </div>
-                    }.into_view()
-                }
+                Load::Ready(status) => rows_view(h, status, done),
             }}
+            {panel}
+            {confirm}
         </section>
     }
 }
