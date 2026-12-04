@@ -97,6 +97,9 @@ class EveningLights:
         self._last_tick: datetime | None = None
         self._paused_since: datetime | None = None
         self._grace_until: datetime | None = None
+        # The end-of-run restore already failed once; one more try, then the
+        # room is left as it is rather than retried all night.
+        self._restore_failed = False
 
     # --- what the outside asks -------------------------------------------
 
@@ -235,8 +238,12 @@ class EveningLights:
                 and self._grace_until is not None
                 and now >= self._grace_until
             ):
-                if self._run == ENDING:
-                    await self._restore()
+                if self._run == ENDING and not await self._restore():
+                    if not self._restore_failed:
+                        # Home Assistant blinked: the next tick tries again.
+                        self._restore_failed = True
+                        return
+                    log.warning("evening lights: restore failed twice, giving up")
                 self._go_idle()
 
     # --- the rules ----------------------------------------------------------
@@ -271,6 +278,7 @@ class EveningLights:
             # same run, so no new snapshot.
             self._run_sessions.add(session)
             self._grace_until = None
+            self._restore_failed = False
             self._run = DIMMED
             await self._mood(self._config.film)
         elif self._run == HANDS_OFF:
@@ -326,6 +334,7 @@ class EveningLights:
         self._silenced.clear()
         self._paused_since = None
         self._grace_until = None
+        self._restore_failed = False
 
     # --- talking to the house ----------------------------------------------
 
@@ -335,11 +344,13 @@ class EveningLights:
         except HomeControlError:
             log.warning("evening lights: could not run %s", mood, exc_info=True)
 
-    async def _restore(self) -> None:
+    async def _restore(self) -> bool:
         try:
             await self._control.restore(SNAPSHOT, self._config.fade_s)
         except HomeControlError:
             log.warning("evening lights: could not restore the room", exc_info=True)
+            return False
+        return True
 
     async def _publish(
         self, session: str, kind: Kind | None, state: str, now: datetime

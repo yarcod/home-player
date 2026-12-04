@@ -381,13 +381,33 @@ async def test_publish_failure_is_only_logged():
     assert lights.status()["run"] == "dimmed"
 
 
-async def test_restore_failure_still_goes_idle():
+async def test_restore_failure_retries_once_then_goes_idle():
     lights, control, clock, _ = make()
     await lights.playing("s1", Kind.FILM, paused=False)
     await lights.ended("s1")
     control.failing.add("restore")
     clock.advance(60)
     await lights.tick()
+    assert lights.status()["run"] == "ending"
+    clock.advance(1)
+    await lights.tick()
+    assert lights.status()["run"] == "idle"
+    assert [c for c in control.light_calls() if c[0] == "restore"] == [("restore", SNAP, 4)] * 2
+    await run_ticks(lights, clock, 20)
+    assert [c for c in control.light_calls() if c[0] == "restore"] == [("restore", SNAP, 4)] * 2
+
+
+async def test_restore_that_fails_once_is_retried_on_the_next_tick():
+    lights, control, clock, _ = make()
+    await lights.playing("s1", Kind.FILM, paused=False)
+    await lights.ended("s1")
+    control.failing.add("restore")
+    clock.advance(60)
+    await lights.tick()
+    control.failing.clear()
+    clock.advance(1)
+    await lights.tick()
+    assert control.light_calls() == START + [("restore", SNAP, 4)] * 2
     assert lights.status()["run"] == "idle"
 
 
