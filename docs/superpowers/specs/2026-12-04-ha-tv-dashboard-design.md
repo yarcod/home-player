@@ -1,6 +1,6 @@
 # Home Assistant on the TV: moods, evening film lighting, and the house at a glance
 
-Date: 2026-12-04. Status: design, awaiting approval.
+Date: 2026-12-04. Status: approved 2026-12-04.
 
 ## Intent
 
@@ -139,19 +139,19 @@ after 19:00, games included, and apps too if they come for free):
 |---|---|---|---|---|
 | Film or episode in Home Player's player | first non-paused report | `is_paused` | `stopped` or silent 120 s | backend, `report_playback` |
 | Game stream (Moonlight) | stream started (first video) | none | stream ended | TV shell, `stream.rs` |
-| Android app (SVT Play, Netflix …) | app window opened | none | app window closed | TV shell, `android.rs` |
 
-- The shell already knows game and app starts and ends exactly. It reports
-  them to the backend as one small "activity" message (`kind`, `started` or
-  `ended`). These only come from the TV, so they need no client check.
-- Games and apps have no pause, so they get Film at the start and the restore
-  at the end. *(My call:)* one Film mood for all three. An optional
-  `evening_lights.moods_by_kind` can later give games their own scene without
-  a code change.
-- *(My call:)* the kinds that count are configurable
-  (`kinds: [film, game, app]`). The owner said SVT Play is mostly an
-  afternoon thing, so all three are on by default, and the 19:00 window keeps
-  afternoon use out.
+- Game streams are already reported to the backend by the TV's web UI
+  (`/system/stream-started`, `/system/stream-ended`). Their start and end are
+  exact.
+- **Android apps are deferred** (decided 2026-12-04, per the owner's "if it
+  coincides, otherwise it waits"). The shell knows exactly when an app has
+  drawn (`android.rs`), but it only guesses that an app has closed
+  (`OPEN` is a "may": an app can close from its own title bar unseen). A
+  missed close would leave the room dim, which is an anti-goal.
+- Games have no pause, so they get Film at the start and the restore at the
+  end. *(My call:)* one Film mood for both films and games.
+- *(My call:)* the kinds that count are configurable (`kinds: [film, game]`).
+- Every report says whether it came from the TV (`from_tv`). Only those count.
 
 A pure rules object, `EveningLights`. Its inputs are activity events (from
 `report_playback`, next to `PlaybackActivity.note`), a clock and the
@@ -322,7 +322,7 @@ evening_lights:
   film: scene.home_player_film
   pause: scene.home_player_paus
   goodnight: script.home_player_godnatt   # offered on a Power tap in the window
-  kinds: [film, game, app]
+  kinds: [film, game]
   pause_delay_s: 2
   end_grace_s: 60
   fade_s: 4
@@ -344,7 +344,7 @@ entity carries the label.
 ## Testing
 
 - `EveningLights` unit tests with a fake clock and a fake `HomeControl`
-  cover: game and app start and end; reports from another client ignored; a
+  cover: game start and end; reports from another client ignored; a
   silent session; before and after the window; pause debounce; resume; autoplay inside
   the grace period; restore after the grace period; hands-off after a manual
   mood; turned off for tonight and back on in the morning; a film already
@@ -353,8 +353,7 @@ entity carries the label.
   style).
 - Web tests for row navigation, long-press brightness and the unlock confirm.
 - Shell tests: a Power tap in the window shows the overlay; a tap outside it
-  sleeps at once; the timeout sleeps without Godnatt; activity messages for
-  stream and app start and end.
+  sleeps at once; the timeout sleeps without Godnatt.
 - A real check on the TV: start a film after 19:00, pause, resume, stop, and
   watch the living room.
 
