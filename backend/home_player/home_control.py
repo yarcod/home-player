@@ -36,6 +36,7 @@ class Room:
 class Mood:
     id: str
     name: str
+    icon: str  # a Home Player glyph key: film, pause, cozy, bright, night, mood
 
 
 class HomeControlError(Exception):

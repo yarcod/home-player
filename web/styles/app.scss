@@ -779,6 +779,7 @@ body:not(.keys) .overlay-panel .hero-btn:hover, body:not(.keys) .overlay-panel .
            min-height: 18rem; padding: 3rem; border-radius: 3rem; text-align: left; color: inherit; font: inherit; outline: none;
            background: var(--glass); border: .15rem solid var(--hair);
            transition: transform .18s ease, background .18s ease, box-shadow .18s ease; }
+.ha-glyph { width: 5rem; height: 5rem; flex: none; }
 .ha-tile.on { background: color-mix(in oklab, var(--paper) 30%, transparent); }
 .ha-tile:disabled { opacity: .7; }
 .ha-tile:focus, body:not(.keys) .ha-tile:not(:disabled):hover { background: var(--paper); color: var(--ink);

@@ -33,7 +33,7 @@ class FakeControl:
 
     async def moods(self):
         self._go("moods")
-        return [Mood("kväll", "Kväll")]
+        return [Mood("kväll", "Kväll", "cozy")]
 
     async def activate(self, device_id):
         self._go("activate", device_id)
@@ -70,7 +70,7 @@ def test_home_lists_moods_house_rooms():
     client, _ = _client()
     body = client.get("/home").json()
     assert body["configured"] is True
-    assert body["moods"] == [{"id": "kväll", "name": "Kväll"}]
+    assert body["moods"] == [{"id": "kväll", "name": "Kväll", "icon": "cozy"}]
     assert body["house"][0]["id"] == "door"
     assert body["rooms"][0]["devices"][0]["id"] == "lamp"
     assert body["evening"] is None

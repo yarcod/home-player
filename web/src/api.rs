@@ -739,6 +739,9 @@ pub struct HomeRoom {
 pub struct HomeMood {
     pub id: String,
     pub name: String,
+    /// A Home Player glyph key; older backends send none.
+    #[serde(default)]
+    pub icon: String,
 }
 
 /// Where the evening lights stand: whether they follow the film tonight.

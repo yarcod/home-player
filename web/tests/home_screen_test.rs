@@ -94,6 +94,17 @@ fn following_chip_reads_the_hour() {
 }
 
 #[wasm_bindgen_test]
+fn mood_glyph_has_a_path_for_every_key_and_falls_back() {
+    let keys = ["film", "pause", "cozy", "bright", "night", "mood"];
+    for k in keys {
+        assert!(!mood_glyph(k).is_empty(), "{k}");
+    }
+    let distinct: std::collections::HashSet<_> = keys.iter().map(|k| mood_glyph(k)).collect();
+    assert_eq!(distinct.len(), keys.len());
+    assert_eq!(mood_glyph("whatever"), mood_glyph("mood"));
+}
+
+#[wasm_bindgen_test]
 fn rows_walk_up_down_and_along() {
     // Chip, moods (3), house (2), one room (4).
     let rows = [1, 3, 2, 4];
@@ -113,10 +124,10 @@ fn rows_walk_up_down_and_along() {
 
 // --- the mounted screen, against a fake backend -----------------------------------
 
-use home_player_web::components::home_assistant::{press, HomeAssistantScreen};
+use home_player_web::components::home_assistant::{mood_glyph, press, HomeAssistantScreen};
 
 const HOME_JSON: &str = r#"{"configured": true,
-  "moods": [{"id": "film", "name": "Film"}, {"id": "mys", "name": "Mys"}],
+  "moods": [{"id": "film", "name": "Film", "icon": "film"}, {"id": "mys", "name": "Mys", "icon": "bogus"}],
   "house": [{"id": "lock.ytterdorr", "name": "Ytterdörr", "kind": "lock", "on": false, "level": null,
              "reachable": true, "group": false, "state": "locked"}],
   "rooms": [{"id": "kok", "name": "Kök", "devices": [
@@ -168,6 +179,12 @@ async fn the_screen_walks_rows_and_never_unlocks_without_a_yes() {
     fake_backend();
     let (container, _guard) = mount_screen();
     until_focused().await;
+
+    // Each mood tile carries its glyph above the name.
+    for id in ["film", "mys"] {
+        let sel = format!("[data-testid=ha-mood-{id}] svg path");
+        assert!(container.query_selector(&sel).unwrap().is_some(), "{id}");
+    }
 
     // Arrives on the first mood; the chip reads the evening hour.
     assert_eq!(focused_nav().as_deref(), Some("mood:film"));

@@ -70,6 +70,7 @@ async def test_creates_missing_moods():
     assert fake.config["scene:home_player_film"] == {
         "id": "home_player_film",
         "name": "Film",
+        "icon": "mdi:movie-open",
         "entities": {
             "light.vardagsrum_vardagsrum": {"state": "on", "brightness": 38},
             "light.kok_kok": {"state": "on", "brightness": 26, "color_temp_kelvin": 2700},
@@ -79,6 +80,7 @@ async def test_creates_missing_moods():
     }
     assert fake.config["script:home_player_godnatt"] == {
         "alias": "Godnatt",
+        "icon": "mdi:weather-night",
         "sequence": [
             {
                 "action": "light.turn_off",
@@ -94,6 +96,13 @@ async def test_creates_missing_moods():
         ],
     }
     assert fake.config["scene:home_player_allt_ljust"]["name"] == "Allt ljust"
+    icons = {k: v["icon"] for k, v in fake.config.items() if k.startswith("scene:")}
+    assert icons == {
+        "scene:home_player_film": "mdi:movie-open",
+        "scene:home_player_paus": "mdi:pause-circle",
+        "scene:home_player_mys": "mdi:candle",
+        "scene:home_player_allt_ljust": "mdi:white-balance-sunny",
+    }
 
 
 async def test_scene_is_created_under_full_name_then_renamed():
@@ -112,6 +121,7 @@ async def test_scene_is_created_under_full_name_then_renamed():
     posts = [b for m, p, b in fake.log if m == "POST"]
     assert [b["name"] for b in posts] == ["Home Player Film", "Film"]
     assert posts[0]["entities"] == posts[1]["entities"]
+    assert [b["icon"] for b in posts] == ["mdi:movie-open", "mdi:movie-open"]
 
 
 async def test_never_overwrites_existing():

@@ -110,6 +110,26 @@ async def test_house_keeps_config_order_and_drops_unknown():
     ]
 
 
+@pytest.mark.parametrize(
+    "ha_icon,glyph",
+    [
+        ("mdi:movie-open", "film"), ("mdi:movie", "film"), ("mdi:filmstrip", "film"),
+        ("mdi:pause-circle", "pause"), ("mdi:pause", "pause"),
+        ("mdi:candle", "cozy"), ("mdi:sofa", "cozy"), ("mdi:fireplace", "cozy"),
+        ("mdi:white-balance-sunny", "bright"), ("mdi:lightbulb-on", "bright"),
+        ("mdi:weather-night", "night"), ("mdi:power-sleep", "night"), ("mdi:bed", "night"),
+        ("mdi:unheard-of", "mood"), (None, "mood"),
+    ],
+)
+async def test_mood_icon_maps_to_glyph(ha_icon, glyph):
+    attrs = {"friendly_name": "X"}
+    if ha_icon:
+        attrs["icon"] = ha_icon
+    ha = FakeHA([_state("scene.x", "scening", **attrs)])
+    client = _client(ha, moods=["scene.x"])
+    assert [m.icon for m in await client.moods()] == [glyph]
+
+
 async def test_moods_named_by_friendly_name_in_config_order():
     client = _client(_ha(), moods=["script.film", "scene.gone", "scene.kvall"])
     moods = await client.moods()

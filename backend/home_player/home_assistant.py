@@ -133,6 +133,21 @@ def _device(state: dict) -> Device:
     )
 
 
+# The household picks a mood's icon in HA; Home Player draws its own small
+# glyph set, so the mdi names stop here.
+_MOOD_GLYPHS = {
+    "mdi:movie-open": "film", "mdi:movie": "film", "mdi:filmstrip": "film",
+    "mdi:pause-circle": "pause", "mdi:pause": "pause",
+    "mdi:candle": "cozy", "mdi:sofa": "cozy", "mdi:fireplace": "cozy",
+    "mdi:white-balance-sunny": "bright", "mdi:lightbulb-on": "bright",
+    "mdi:weather-night": "night", "mdi:power-sleep": "night", "mdi:bed": "night",
+}
+
+
+def _mood_glyph(icon: object) -> str:
+    return _MOOD_GLYPHS.get(icon, "mood") if isinstance(icon, str) else "mood"
+
+
 class HomeAssistantClient:
     def __init__(self, config: HomeAssistantConfig, client: httpx.AsyncClient | None = None):
         self._config = config
@@ -225,7 +240,11 @@ class HomeAssistantClient:
     async def moods(self) -> list[Mood]:
         by_id = await self._all_states()
         return [
-            Mood(id=i, name=(by_id[i].get("attributes") or {}).get("friendly_name") or i)
+            Mood(
+                id=i,
+                name=(by_id[i].get("attributes") or {}).get("friendly_name") or i,
+                icon=_mood_glyph((by_id[i].get("attributes") or {}).get("icon")),
+            )
             for i in self._config.moods
             if i in by_id
         ]

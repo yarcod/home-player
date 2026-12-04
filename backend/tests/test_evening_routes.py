@@ -46,7 +46,7 @@ class FakeControl:
         return []
 
     async def moods(self):
-        return [Mood("kväll", "Kväll")]
+        return [Mood("kväll", "Kväll", "mood")]
 
     async def activate(self, device_id):
         kind = "lock" if device_id.startswith("lock.") else "light"

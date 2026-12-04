@@ -37,6 +37,22 @@ const REVEAL_MARGIN_PX: f64 = 40.0;
 /// A light's next level in 10 % steps, clamped to 0..=100. `level` is what
 /// [`current_level`] gives; None counts as 0, so Right from a dark light comes
 /// up at 10 %.
+/// The path of a mood's glyph, for a 24x24 box filled with currentColor so it
+/// inverts with the tile. Unknown keys get the generic sparkle.
+pub fn mood_glyph(key: &str) -> &'static str {
+    match key {
+        // Clapperboard: slate bar over a body.
+        "film" => "M3.2 4.6l15.4-1.6.5 3.2L3.7 7.8zM4 9h16v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z",
+        "pause" => "M6.5 4h4v16h-4zM13.5 4h4v16h-4z",
+        // Candle: flame over a stub.
+        "cozy" => "M12 2c2.5 3 4 4.8 4 7a4 4 0 0 1-8 0c0-2.2 1.5-4 4-7zM8 15h8v6a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1z",
+        // Sun: disc and eight rays.
+        "bright" => "M12 8a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM11 1.5h2v3h-2zM11 19.5h2v3h-2zM1.5 11h3v2h-3zM19.5 11h3v2h-3zM4.2 5.6l1.4-1.4 2.1 2.1-1.4 1.4zM16.3 6.3l2.1-2.1 1.4 1.4-2.1 2.1zM4.2 18.4l2.1-2.1 1.4 1.4-2.1 2.1zM16.3 17.7l1.4-1.4 2.1 2.1-1.4 1.4z",
+        "night" => "M12.3 3a9 9 0 1 0 8.7 11.4A7.5 7.5 0 0 1 12.3 3z",
+        _ => "M12 2l2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4z",
+    }
+}
+
 pub fn level_step(level: Option<u8>, up: bool) -> u8 {
     let at = level.unwrap_or(0).min(100);
     if up {
@@ -497,6 +513,7 @@ fn rows_view(h: Handle, status: HomeStatus, done: RwSignal<Option<String>>) -> V
                                 }
                             });
                         }>
+                    <svg class="ha-glyph" viewBox="0 0 24 24" fill="currentColor"><path d=mood_glyph(&m.icon)/></svg>
                     <span class="ha-name">{m.name.clone()}</span>
                     <span class="ha-state">
                         {move || (done.get().as_deref() == Some(shown.as_str())).then(t::home_ha_done)}

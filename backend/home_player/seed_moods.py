@@ -32,11 +32,12 @@ def _on(brightness: int, *, warm: bool = False) -> dict:
     return cfg
 
 
-# (config id, short name, entities). The living room is brightness only.
-SCENES: list[tuple[str, str, dict]] = [
+# (config id, short name, HA icon, entities). The living room is brightness only.
+SCENES: list[tuple[str, str, str, dict]] = [
     (
         "home_player_film",
         "Film",
+        "mdi:movie-open",
         {
             LIVING: _on(38),
             KITCHEN: _on(26, warm=True),
@@ -47,16 +48,19 @@ SCENES: list[tuple[str, str, dict]] = [
     (
         "home_player_paus",
         "Paus",
+        "mdi:pause-circle",
         {LIVING: _on(102), KITCHEN: _on(64, warm=True), HALL: {"state": "off"}},
     ),
     (
         "home_player_mys",
         "Mys",
+        "mdi:candle",
         {LIVING: _on(102), KITCHEN: _on(77, warm=True), HALL: _on(51, warm=True)},
     ),
     (
         "home_player_allt_ljust",
         "Allt ljust",
+        "mdi:white-balance-sunny",
         {LIVING: _on(255), KITCHEN: _on(255, warm=True), HALL: _on(255, warm=True)},
     ),
 ]
@@ -64,6 +68,7 @@ SCENES: list[tuple[str, str, dict]] = [
 SCRIPT_ID = "home_player_godnatt"
 SCRIPT = {
     "alias": "Godnatt",
+    "icon": "mdi:weather-night",
     "sequence": [
         {"action": "light.turn_off", "target": {"entity_id": GROUPS}},
         {"action": "lock.lock", "target": {"entity_id": "lock.ytterdorr"}},
@@ -109,14 +114,14 @@ async def seed(
     created: list[str] = []
     errors = errors if errors is not None else []
 
-    for cid, name, entities in SCENES:
+    for cid, name, icon, entities in SCENES:
         try:
             if await _exists(client, url, "scene", cid):
                 continue
             if not dry_run:
                 # HA derives the entity id from the name at creation, so create
                 # under the long name, then rename; the id survives renames.
-                full = {"id": cid, "name": f"Home Player {name}", "entities": entities}
+                full = {"id": cid, "name": f"Home Player {name}", "icon": icon, "entities": entities}
                 await _post(client, url, "scene", cid, full)
                 if not await _wait_for_scene(client, url, cid, sleep):
                     raise RuntimeError(f"scene.{cid} never appeared, left under its long name")
