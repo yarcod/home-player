@@ -19,7 +19,7 @@ from home_player.config import AppConfig, load_config
 from home_player.home_assistant import HomeAssistantClient, HomeAssistantConfig
 from home_player.main import create_app
 
-from .test_home_assistant import TOKEN, FakeHA
+from .ha_fake import TOKEN, FakeHA
 
 UNCLAIMED = textwrap.dedent(
     """\

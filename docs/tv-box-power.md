@@ -112,8 +112,8 @@ The same WoL "wake" can be triggered from a Flic/Zigbee button or the phone HA
 app — anything that flips the `switch.home_player_box`.
 
 ### 5. Let the homescreen talk to Home Assistant (optional)
-The backend can drive the TV and receiver through HA too, and show a small
-"Home Assistant" section of tagged entities. Add to the backend's
+The backend can drive the TV and receiver through HA too, and show
+the rooms of one floor. Add to the backend's
 `~/.config/home-player/config.yaml`:
 ```yaml
 home_assistant:
@@ -121,13 +121,14 @@ home_assistant:
   token: ${env:HA_TOKEN}            # HA profile → Security → long-lived access token
   tv: media_player.living_room_tv   # optional: enables POST /home-assistant/tv/{on,off}
   receiver: media_player.receiver   # optional: enables POST /home-assistant/receiver/volume
-  label: home_player                # entities carrying this HA label are shown (default)
-  entities: []                      # optional explicit list; when non-empty it wins over label
+  floor: entreplan                  # the HA floor whose rooms are listed (default)
+  house: []                         # devices for the house page, in order
+  moods: []                         # scenes/scripts offered as moods, in order
+  hidden: []                        # entities to keep out of the rooms
 ```
-Leave the key out and the section says Home Assistant isn't connected. To choose what appears, give
-entities the `home_player` label in HA (Settings → Labels) — no backend
-restart needed. Lights, switches, fans, covers, scenes, scripts, buttons, locks,
-media players and automations are pressable; sensors are shown read-only.
+Leave the key out and Home Assistant is treated as not connected. Rooms, and
+which lights, switches, locks and media players are in them, come from HA's own
+floors and areas.
 
 ## Suspend / resume behavior
 

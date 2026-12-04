@@ -29,14 +29,12 @@ from home_player.config import AppConfig, load_config
 from home_player.gpu_manager import GpuManagerClient
 from home_player.gpu_profiles import GpuProfileStore
 from home_player.home_assistant import (
-    ENTITY_ID,
     HomeAssistantClient,
     HomeAssistantError,
     ReceiverVolume,
     UnknownEntity,
     VolumeAboveLimit,
     VolumeTooFast,
-    is_actionable,
 )
 from home_player.icons import MEDIA_TYPES, find_icon
 from home_player.identity import read_caller_identity
@@ -607,31 +605,6 @@ def create_app(
                 raise HTTPException(status_code=404, detail="Home Assistant is not configured")
             _home_assistant["client"] = HomeAssistantClient(_config.home_assistant)
         return _home_assistant["client"]
-
-    @app.get("/home-assistant")
-    async def home_assistant_entities():
-        if _home_assistant["client"] is None and _config.home_assistant is None:
-            # Not an error: the UI asks unconditionally and hides the section.
-            return {"configured": False, "entities": []}
-        ha = _require_home_assistant()
-        try:
-            return {"configured": True, "entities": await ha.entities()}
-        except HomeAssistantError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
-
-    @app.post("/home-assistant/entities/{entity_id}/activate")
-    async def home_assistant_activate(entity_id: str):
-        ha = _require_home_assistant()
-        if not ENTITY_ID.match(entity_id):
-            raise HTTPException(status_code=400, detail="Invalid entity id")
-        if not is_actionable(entity_id):
-            raise HTTPException(status_code=400, detail="Entity cannot be activated")
-        try:
-            return await ha.activate(entity_id)
-        except UnknownEntity as exc:
-            raise HTTPException(status_code=404, detail="Unknown entity") from exc
-        except HomeAssistantError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     def _receiver_volume_for(ha: HomeAssistantClient) -> ReceiverVolume:
         if _receiver_volume["rv"] is None:
