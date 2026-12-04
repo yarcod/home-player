@@ -133,3 +133,11 @@ def test_unlock_without_confirmation_is_422():
     r = client.post("/home/devices/door/unlock", json={"confirmed": False})
     assert r.status_code == 422
     assert not [c for c in control.calls if c[0] == "unlock"]
+
+
+def test_mood_run_refuses_anything_not_offered():
+    # Only the moods on screen run; any other scene or script (one that
+    # unlocks the door, say) is unknown here.
+    client, control = _client()
+    assert client.post("/home/moods/script.unlock_door/run").status_code == 404
+    assert not [c for c in control.calls if c[0] == "run_mood"]

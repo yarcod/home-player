@@ -318,3 +318,13 @@ def test_first_report_as_progress_does_not_dim(tmp_path):
         time.sleep(0.2)
         assert control.lights() == []
         assert client.get("/home/evening").json()["run"] == "idle"
+
+
+def test_mood_run_takes_the_evening_moods_too(tmp_path):
+    client, control, _ = _client(tmp_path)
+    with client:
+        assert client.post(f"/home/moods/{FILM}/run").status_code == 204
+        assert client.post("/home/moods/scene.home_player_paus/run").status_code == 204
+        assert client.post(f"/home/moods/{GODNATT}/run").status_code == 204
+        assert client.post("/home/moods/script.unlock_door/run").status_code == 404
+    assert ("run_mood", "script.unlock_door", 0) not in control.calls

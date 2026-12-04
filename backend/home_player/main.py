@@ -787,7 +787,16 @@ def create_app(
 
     @app.post("/home/moods/{mood_id}/run", status_code=204)
     async def home_mood_run(mood_id: str):
-        await _home_call(_require_home().run_mood(mood_id))
+        control = _require_home()
+        # Only what the screen offers runs: the household's moods and the
+        # evening's own. Any other scene or script (one that unlocks the
+        # door, say) is unknown here.
+        allowed = {m.id for m in await _home_call(control.moods())}
+        if (evening := _config.evening_lights) is not None:
+            allowed |= {evening.film, evening.pause, evening.goodnight}
+        if mood_id not in allowed:
+            raise HTTPException(status_code=404, detail=f"No such mood: {mood_id}")
+        await _home_call(control.run_mood(mood_id))
         _touched(None)
         return Response(status_code=204)
 
