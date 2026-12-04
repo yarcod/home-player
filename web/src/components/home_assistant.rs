@@ -28,15 +28,30 @@ const NAV_KEY: &str = "home-assistant";
 const REFRESH_MS: u64 = 5_000;
 /// How long a mood's tile says "Done" after it ran.
 const DONE_MS: u64 = 2_000;
+/// How long Yes ignores presses after the unlock confirm opens. An air-mouse
+/// double click on the door lands its second click where Yes appears.
+pub const YES_GUARD_MS: f64 = 600.0;
+/// Room left around a revealed tile, in px, for its focus scale and glow.
+const REVEAL_MARGIN_PX: f64 = 40.0;
 
-/// A light's next level in 10 % steps, clamped to 0..=100. An unknown level
-/// counts as off, so Right from a dark light comes up at 10 %.
+/// A light's next level in 10 % steps, clamped to 0..=100. `level` is what
+/// [`current_level`] gives; None counts as 0, so Right from a dark light comes
+/// up at 10 %.
 pub fn level_step(level: Option<u8>, up: bool) -> u8 {
     let at = level.unwrap_or(0).min(100);
     if up {
         (at + 10).min(100)
     } else {
         at.saturating_sub(10)
+    }
+}
+
+/// The level a light is at as far as stepping and its bar go: 0 while off,
+/// and full when on without a reported level (a light that only switches).
+pub fn current_level(d: &HomeDevice) -> Option<u8> {
+    match d.on {
+        Some(true) => Some(d.level.unwrap_or(100).min(100)),
+        _ => Some(0),
     }
 }
 
@@ -120,6 +135,8 @@ struct Handle {
     panel: RwSignal<Option<String>>,
     /// The lock waiting on a yes.
     confirm: RwSignal<Option<String>>,
+    /// When the confirm opened (ms since the epoch), for Yes's guard.
+    confirm_at: StoredValue<f64>,
     base: StoredValue<String>,
 }
 
@@ -187,6 +204,7 @@ fn set_level(h: Handle, id: String, pct: u8) {
 }
 
 fn open_confirm(h: Handle, id: String) {
+    h.confirm_at.set_value(js_sys::Date::now());
     h.confirm.set(Some(id));
     dom_nav::release(HA_SCOPE);
     // No first: Select straight after the press that asked must not unlock.
@@ -197,6 +215,67 @@ fn close_confirm(h: Handle) {
     if let Some(id) = h.confirm.get_untracked() {
         h.confirm.set(None);
         dom_nav::after_render(move || focus_tile(&id));
+    }
+}
+
+/// Yes on the unlock confirm, by key or pointer. Too soon after it opened is
+/// the tail of a double click and is ignored; a door no longer locked (someone
+/// opened it meanwhile, or it jammed) closes the question without unlocking.
+fn confirm_yes(h: Handle) {
+    if js_sys::Date::now() - h.confirm_at.get_value() < YES_GUARD_MS {
+        return;
+    }
+    let Some(id) = h.confirm.get_untracked() else { return };
+    let still_locked = find_device(h.load, &id).is_some_and(|d| d.reachable && lock_press(&d) == LockPress::AskUnlock);
+    close_confirm(h);
+    if !still_locked {
+        return;
+    }
+    let base = h.base.get_value();
+    spawn_local(async move {
+        match api::unlock_device(&base, &id).await {
+            Ok(fresh) => replace_device(h.load, fresh),
+            Err(e) => leptos::logging::warn!("home: {e}"),
+        }
+    });
+}
+
+/// Scroll the focused tile's row fully into view on the page, and the tile
+/// into view along its row. Done by hand on each scroller rather than with
+/// `scrollIntoView`, whose smooth scrolls cancel each other when two run.
+fn reveal(tile: &web_sys::Element) {
+    let smooth = |el: &web_sys::Element, left: f64, top: f64| {
+        let opts = web_sys::ScrollToOptions::new();
+        opts.set_behavior(web_sys::ScrollBehavior::Smooth);
+        opts.set_left(left);
+        opts.set_top(top);
+        el.scroll_by_with_scroll_to_options(&opts);
+    };
+    // How far `inner` must move to sit inside `outer`, keeping its start in
+    // view when it can't fit.
+    let shift = |start: f64, end: f64, lo: f64, hi: f64| {
+        if start < lo {
+            start - lo
+        } else if end > hi {
+            (end - hi).min(start - lo)
+        } else {
+            0.0
+        }
+    };
+    let m = REVEAL_MARGIN_PX;
+    if let (Some(row), Ok(Some(page))) = (tile.closest(".ha-row").ok().flatten(), tile.closest(".ha-screen")) {
+        let (r, p) = (row.get_bounding_client_rect(), page.get_bounding_client_rect());
+        let dy = shift(r.top(), r.bottom(), p.top() + m, p.bottom() - m);
+        if dy != 0.0 {
+            smooth(&page, 0.0, dy);
+        }
+    }
+    if let Ok(Some(track)) = tile.closest(".ha-tiles") {
+        let (t, k) = (tile.get_bounding_client_rect(), track.get_bounding_client_rect());
+        let dx = shift(t.left(), t.right(), k.left() + m, k.right() - m);
+        if dx != 0.0 {
+            smooth(&track, dx, 0.0);
+        }
     }
 }
 
@@ -280,7 +359,7 @@ pub fn press(dir: Direction) -> bool {
     if let Some(id) = h.panel.get_untracked() {
         match dir {
             Direction::Left | Direction::Right => {
-                let level = find_device(h.load, &id).and_then(|d| if d.on == Some(true) { d.level } else { Some(0) });
+                let level = find_device(h.load, &id).and_then(|d| current_level(&d));
                 set_level(h, id, level_step(level, dir == Direction::Right));
             }
             Direction::Back | Direction::Select | Direction::Menu => h.panel.set(None),
@@ -329,7 +408,10 @@ fn device_tile(h: Handle, d: HomeDevice) -> impl IntoView {
     let labelled = d.clone();
     let label = move || device_label(&labelled);
     let is_light = d.kind == "light";
-    let shown_level = if d.on == Some(true) { d.level.unwrap_or(100) } else { 0 };
+    let shown_level = current_level(&d).unwrap_or(0);
+    // A lock in an odd state ("jammed") has nothing safe to do, so it can't be pressed.
+    let pressable = d.reachable && !(d.kind == "lock" && lock_press(&d) == LockPress::Nothing);
+    let reachable = d.reachable;
     let id = d.id.clone();
     let bar_id = d.id.clone();
     let pressed = d.clone();
@@ -337,7 +419,7 @@ fn device_tile(h: Handle, d: HomeDevice) -> impl IntoView {
         <button class="ha-tile" data-nav=d.id.clone() data-kind=d.kind.clone()
                 data-testid=format!("ha-{}", d.id)
                 class:on=d.on == Some(true) class:group=d.group
-                disabled=!d.reachable
+                disabled=!pressable
                 on:click=move |_| press_device(h, &pressed)>
             <span class="ha-name">{name}</span>
             <span class="ha-state">{label}</span>
@@ -346,6 +428,9 @@ fn device_tile(h: Handle, d: HomeDevice) -> impl IntoView {
                 <span class="ha-bar" data-testid=format!("ha-bar-{id}")
                       on:click=move |ev: MouseEvent| {
                           ev.stop_propagation();
+                          if !reachable {
+                              return;
+                          }
                           if let Some(pct) = clicked_pct(&ev) {
                               set_level(h, bar_id.clone(), pct);
                           }
@@ -442,15 +527,19 @@ pub fn HomeAssistantScreen(base: String) -> impl IntoView {
         load: create_rw_signal(Load::Loading),
         panel: create_rw_signal(None),
         confirm: create_rw_signal(None),
+        confirm_at: store_value(0.0),
         base: store_value(base),
     };
     let load = h.load;
     let done = create_rw_signal(None::<String>);
     ON_SCREEN.set(Some(h));
-    let alive = store_value(true);
+    // Only the screen on show refreshes; one left behind (or replaced by a
+    // newer mount) must not pull focus onto the new one's tiles.
+    let current = move || ON_SCREEN.get().is_some_and(|c| c.load == load);
     on_cleanup(move || {
-        alive.set_value(false);
-        ON_SCREEN.set(None);
+        if current() {
+            ON_SCREEN.set(None);
+        }
     });
 
     let fetch = move || {
@@ -463,7 +552,7 @@ pub fn HomeAssistantScreen(base: String) -> impl IntoView {
                     Load::Failed
                 }
             };
-            if !alive.get_value() {
+            if !current() {
                 return;
             }
             let first = load.get_untracked() == Load::Loading;
@@ -481,7 +570,7 @@ pub fn HomeAssistantScreen(base: String) -> impl IntoView {
     fetch();
     if let Ok(handle) = set_interval_with_handle(
         move || {
-            if alive.get_value() {
+            if current() {
                 fetch()
             }
         },
@@ -496,20 +585,29 @@ pub fn HomeAssistantScreen(base: String) -> impl IntoView {
             Load::Ready(s) => devices(s).find(|d| d.id == id).cloned(),
             _ => None,
         })?;
-        let level = if d.on == Some(true) { d.level.unwrap_or(100) } else { 0 };
+        let level = current_level(&d).unwrap_or(0);
         let name = if d.group { t::home_ha_all_lights() } else { d.name.clone() };
+        let bar_id = d.id.clone();
+        // The veil keeps a pointer off the tiles behind; a click on it closes.
         Some(view! {
-            <div class="ha-panel" data-testid="ha-brightness">
-                <p class="ha-panel-title">{name} " · " {t::home_ha_brightness()}</p>
-                <div class="ha-panel-bar"><span class="ha-bar-fill" style=format!("width: {level}%")></span></div>
-                <p class="ha-panel-level">{i18n::format_percent(level as f64)}</p>
+            <div class="ha-panel-veil" data-testid="ha-brightness-veil" on:click=move |_| h.panel.set(None)>
+                <div class="ha-panel" data-testid="ha-brightness" on:click=|ev: MouseEvent| ev.stop_propagation()>
+                    <p class="ha-panel-title">{name} " · " {t::home_ha_brightness()}</p>
+                    <div class="ha-panel-bar" on:click=move |ev: MouseEvent| {
+                        if let Some(pct) = clicked_pct(&ev) {
+                            set_level(h, bar_id.clone(), pct);
+                        }
+                    }>
+                        <span class="ha-bar-fill" style=format!("width: {level}%")></span>
+                    </div>
+                    <p class="ha-panel-level">{i18n::format_percent(level as f64)}</p>
+                </div>
             </div>
         })
     };
 
     let confirm = move || {
-        let id = h.confirm.get()?;
-        let yes_id = id.clone();
+        h.confirm.get()?;
         Some(view! {
             <div class="ha-confirm-veil">
                 <div class="ha-confirm" role="dialog" data-testid="ha-unlock-confirm">
@@ -520,16 +618,7 @@ pub fn HomeAssistantScreen(base: String) -> impl IntoView {
                             {t::home_ha_no()}
                         </button>
                         <button class="ha-confirm-button" data-nav="yes" data-testid="ha-unlock-yes"
-                                on:click=move |_| {
-                                    let (base, id) = (h.base.get_value(), yes_id.clone());
-                                    close_confirm(h);
-                                    spawn_local(async move {
-                                        match api::unlock_device(&base, &id).await {
-                                            Ok(fresh) => replace_device(h.load, fresh),
-                                            Err(e) => leptos::logging::warn!("home: {e}"),
-                                        }
-                                    });
-                                }>
+                                on:click=move |_| confirm_yes(h)>
                             {t::home_ha_yes()}
                         </button>
                     </div>
@@ -539,7 +628,15 @@ pub fn HomeAssistantScreen(base: String) -> impl IntoView {
     };
 
     view! {
-        <section class="ha-screen" data-testid="home-assistant">
+        // Every way focus reaches a tile (keys, a refresh, a layer closing)
+        // ends here, so the tile is always brought fully on screen.
+        <section class="ha-screen" data-testid="home-assistant"
+                 on:focusin=move |ev: web_sys::FocusEvent| {
+                     let tile = ev.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok());
+                     if let Some(tile) = tile.filter(|t| t.closest(HA_SCOPE).ok().flatten().is_some()) {
+                         reveal(&tile);
+                     }
+                 }>
             <h1 class="browse-title">{move || t::home_ha_title()}</h1>
             {move || match load.get() {
                 Load::Loading => view! { <p class="ha-note">{move || t::home_ha_loading()}</p> }.into_view(),

@@ -793,11 +793,13 @@ body:not(.keys) .overlay-panel .hero-btn:hover, body:not(.keys) .overlay-panel .
 .ha-tile:focus .ha-bar { background: color-mix(in oklab, var(--ink) 25%, transparent); }
 .ha-bar-fill { display: block; height: 100%; background: var(--paper); border-radius: inherit; transition: width .2s ease; }
 .ha-tile:focus .ha-bar-fill { background: var(--ink); }
-.ha-panel { position: fixed; left: 50%; bottom: 8rem; transform: translateX(-50%); z-index: 2; width: 70rem; padding: 3rem 4rem;
+// Same veil as the confirm, lighter: the rows stay readable behind the panel.
+.ha-panel-veil { position: fixed; inset: 0; z-index: 2; background: color-mix(in oklab, #000 30%, transparent); }
+.ha-panel { position: absolute; left: 50%; bottom: 8rem; transform: translateX(-50%); width: 70rem; padding: 3rem 4rem;
             border-radius: 3rem; background: color-mix(in oklab, var(--a1) 94%, var(--paper)); border: .15rem solid var(--hair);
             box-shadow: 0 1.2rem 5rem var(--glow); text-align: center; }
 .ha-panel-title { margin: 0 0 2rem; font-size: 2.8rem; font-weight: 600; }
-.ha-panel-bar { height: 2rem; border-radius: 99rem; overflow: hidden; background: color-mix(in oklab, var(--paper) 22%, transparent); }
+.ha-panel-bar { cursor: pointer; height: 2rem; border-radius: 99rem; overflow: hidden; background: color-mix(in oklab, var(--paper) 22%, transparent); }
 .ha-panel-level { margin: 1.6rem 0 0; font-size: 4rem; font-weight: 600; }
 .ha-confirm-veil { position: fixed; inset: 0; z-index: 3; display: grid; place-items: center;
                    background: color-mix(in oklab, #000 55%, transparent); }

@@ -2,7 +2,7 @@
 
 use home_player_web::api::{EveningStatus, HomeDevice};
 use home_player_web::components::home_assistant::{
-    device_label, following_chip, level_step, lock_press, row_step, LockPress,
+    current_level, device_label, following_chip, level_step, lock_press, row_step, LockPress, YES_GUARD_MS,
 };
 use home_player_web::i18n::{format_percent, set_language};
 use home_player_web::nav::Direction;
@@ -43,6 +43,17 @@ fn level_step_moves_by_ten_and_clamps() {
     assert_eq!(level_step(Some(0), false), 0);
     assert_eq!(level_step(None, true), 10);
     assert_eq!(level_step(None, false), 0);
+}
+
+#[wasm_bindgen_test]
+fn a_light_on_without_a_level_steps_down_from_full() {
+    let on_no_level = device("light", "on", Some(true), None);
+    assert_eq!(current_level(&on_no_level), Some(100));
+    assert_eq!(level_step(current_level(&on_no_level), false), 90);
+    let off = device("light", "off", Some(false), Some(70));
+    assert_eq!(current_level(&off), Some(0));
+    assert_eq!(level_step(current_level(&off), true), 10);
+    assert_eq!(current_level(&device("light", "on", Some(true), Some(40))), Some(40));
 }
 
 #[wasm_bindgen_test]
@@ -152,15 +163,11 @@ async fn settle() {
 
 #[wasm_bindgen_test]
 async fn the_screen_walks_rows_and_never_unlocks_without_a_yes() {
+    let _one_at_a_time = serial().await;
     set_language("sv");
     fake_backend();
-    let container = gloo_utils::document().create_element("div").unwrap();
-    gloo_utils::body().append_child(&container).unwrap();
-    let el: web_sys::HtmlElement = wasm_bindgen::JsCast::unchecked_into(container.clone());
-    let handle = leptos::mount_to(el, || {
-        leptos::view! { <HomeAssistantScreen base="http://127.0.0.1:1".to_string() /> }
-    });
-    settle().await;
+    let (container, _guard) = mount_screen();
+    until_focused().await;
 
     // Arrives on the first mood; the chip reads the evening hour.
     assert_eq!(focused_nav().as_deref(), Some("mood:film"));
@@ -201,6 +208,7 @@ async fn the_screen_walks_rows_and_never_unlocks_without_a_yes() {
     settle().await;
     press(Direction::Right);
     assert_eq!(focused_nav().as_deref(), Some("yes"));
+    past_yes_guard().await;
     press(Direction::Select);
     settle().await;
     let unlock: Vec<_> = calls().into_iter().filter(|c| c.contains("/unlock")).collect();
@@ -227,7 +235,174 @@ async fn the_screen_walks_rows_and_never_unlocks_without_a_yes() {
     // With nothing open, Back is the app's: it closes the screen.
     assert!(!press(Direction::Back));
 
-    drop(handle);
     container.remove();
-    js_sys::eval("window.fetch = window.__realFetch; delete window.__realFetch").unwrap();
+}
+
+async fn past_yes_guard() {
+    gloo_timers::future::TimeoutFuture::new(YES_GUARD_MS as u32 + 100).await;
+}
+
+fn mount_screen() -> (web_sys::Element, impl Drop) {
+    // dom_nav remembers the last tile per screen; each test starts fresh.
+    home_player_web::dom_nav::enter(".nothing-here", "another-screen");
+    let container = gloo_utils::document().create_element("div").unwrap();
+    gloo_utils::body().append_child(&container).unwrap();
+    let el: web_sys::HtmlElement = wasm_bindgen::JsCast::unchecked_into(container.clone());
+    let handle = leptos::mount_to(el, || {
+        leptos::view! { <HomeAssistantScreen base="http://127.0.0.1:1".to_string() /> }
+    });
+    (container, Guard(Some(handle)))
+}
+
+/// Unmounts and puts the real fetch back, whatever the test did.
+struct Guard<T>(Option<T>);
+impl<T> Drop for Guard<T> {
+    fn drop(&mut self) {
+        drop(self.0.take());
+        let _ = js_sys::eval("if (window.__realFetch) { window.fetch = window.__realFetch; delete window.__realFetch }");
+    }
+}
+
+fn click(container: &web_sys::Element, selector: &str) {
+    let el = container.query_selector(selector).unwrap().expect(selector);
+    wasm_bindgen::JsCast::unchecked_into::<web_sys::HtmlElement>(el).click();
+}
+
+fn unlocks() -> usize {
+    calls().iter().filter(|c| c.contains("/unlock")).count()
+}
+
+#[wasm_bindgen_test]
+async fn a_double_click_on_the_door_never_lands_on_yes() {
+    let _one_at_a_time = serial().await;
+    fake_backend();
+    let (container, _guard) = mount_screen();
+    until_focused().await;
+    // The pointer's two clicks: the door, then where Yes has just appeared.
+    click(&container, "[data-nav='lock.ytterdorr']");
+    settle().await;
+    click(&container, "[data-testid=ha-unlock-yes]");
+    settle().await;
+    assert_eq!(unlocks(), 0, "{:?}", calls());
+    assert!(container.query_selector("[data-testid=ha-unlock-confirm]").unwrap().is_some(), "the question stays up");
+    // Select on Yes is held off the same way.
+    press(Direction::Right);
+    press(Direction::Select);
+    settle().await;
+    assert_eq!(unlocks(), 0);
+    // A deliberate yes, later, unlocks.
+    past_yes_guard().await;
+    click(&container, "[data-testid=ha-unlock-yes]");
+    settle().await;
+    let unlock: Vec<_> = calls().into_iter().filter(|c| c.contains("/unlock")).collect();
+    assert_eq!(unlock, vec![r#"POST http://127.0.0.1:1/home/devices/lock.ytterdorr/unlock {"confirmed":true}"#]);
+    container.remove();
+}
+
+#[wasm_bindgen_test]
+async fn yes_rechecks_the_door_and_odd_locks_cannot_be_pressed() {
+    let _one_at_a_time = serial().await;
+    fake_backend();
+    let (container, _guard) = mount_screen();
+    until_focused().await;
+    click(&container, "[data-nav='lock.ytterdorr']");
+    settle().await;
+    // Meanwhile the door jams; the next refresh (every 5 s) brings it in.
+    js_sys::eval("window.__home.house[0].state = 'jammed'; window.__home.house[0].on = null;").unwrap();
+    gloo_timers::future::TimeoutFuture::new(5_300).await;
+    click(&container, "[data-testid=ha-unlock-yes]");
+    settle().await;
+    assert_eq!(unlocks(), 0, "a door no longer locked is not unlocked: {:?}", calls());
+    assert!(container.query_selector("[data-testid=ha-unlock-confirm]").unwrap().is_none());
+    let door = container.query_selector("[data-nav='lock.ytterdorr']").unwrap().unwrap();
+    assert!(door.has_attribute("disabled"), "a jammed lock can't be pressed");
+    container.remove();
+}
+
+#[wasm_bindgen_test]
+async fn the_focused_tile_is_brought_on_screen() {
+    let _one_at_a_time = serial().await;
+    fake_backend();
+    // Many rooms of wide tiles in a short screen, so both scrollers must move.
+    js_sys::eval(
+        r#"const lamp = (r, i) => ({id: `light.${r}_${i}`, name: `L${i}`, kind: 'light', on: false, level: 0,
+                                    reachable: true, group: false, state: 'off'});
+           window.__home.rooms = [...Array(6).keys()].map(r => ({id: `r${r}`, name: `Rum ${r}`,
+               devices: [...Array(8).keys()].map(i => lamp(r, i))}));"#,
+    )
+    .unwrap();
+    let style = gloo_utils::document().create_element("style").unwrap();
+    style.set_text_content(Some(
+        ".ha-screen { position: fixed; top: 0; left: 0; width: 600px; height: 300px; overflow: auto; }
+         .ha-tiles { display: flex; overflow-x: auto; gap: 10px; }
+         .ha-tile { flex: 0 0 200px; height: 120px; }",
+    ));
+    gloo_utils::head().append_child(&style).unwrap();
+    let (container, _guard) = mount_screen();
+    until_focused().await;
+    for _ in 0..5 {
+        press(Direction::Down);
+    }
+    for _ in 0..5 {
+        press(Direction::Right);
+    }
+    gloo_timers::future::TimeoutFuture::new(1_200).await;
+    let tile = gloo_utils::document().active_element().unwrap();
+    assert_eq!(tile.get_attribute("data-nav").as_deref(), Some("light.3_5"));
+    let screen = container.query_selector(".ha-screen").unwrap().unwrap();
+    let row = tile.closest(".ha-row").unwrap().unwrap();
+    let track = tile.closest(".ha-tiles").unwrap().unwrap();
+    let (s, r) = (screen.get_bounding_client_rect(), row.get_bounding_client_rect());
+    assert!(screen.scroll_top() > 0);
+    // The whole row, heading and room for the focus glow included, not just
+    // the tile edge the browser's own focus scroll settles for.
+    assert!(r.top() >= s.top() + 30.0 && r.bottom() <= s.bottom() - 30.0, "row {}..{} in screen {}..{}", r.top(), r.bottom(), s.top(), s.bottom());
+    let (t, k) = (tile.get_bounding_client_rect(), track.get_bounding_client_rect());
+    assert!(track.scroll_left() > 0);
+    assert!(t.left() >= k.left() + 30.0 && t.right() <= k.right() - 30.0, "tile {}..{} in track {}..{}", t.left(), t.right(), k.left(), k.right());
+
+    // The browser scrolls a focused tile into view on its own, but not its
+    // row's heading. Leave the tile showing with the heading cut off at the
+    // top, then move along the row: the whole row comes back.
+    let heading = row.query_selector(".ha-heading").unwrap().unwrap();
+    let cut = heading.get_bounding_client_rect().bottom() - s.top() + 2.0;
+    screen.set_scroll_top(screen.scroll_top() + cut as i32);
+    gloo_timers::future::TimeoutFuture::new(100).await;
+    assert!(heading.get_bounding_client_rect().top() < s.top(), "heading is cut off before the move");
+    press(Direction::Left);
+    gloo_timers::future::TimeoutFuture::new(1_200).await;
+    let r = row.get_bounding_client_rect();
+    assert!(r.top() >= s.top() + 30.0, "row top {} back below screen top {}", r.top(), s.top());
+    style.remove();
+    container.remove();
+}
+
+thread_local! {
+    static MOUNTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// wasm-bindgen-test runs async tests concurrently, but these share the page,
+/// its fetch and the one screen on show; each waits for the last to finish.
+async fn serial() -> impl Drop {
+    while MOUNTED.with(|m| m.replace(true)) {
+        gloo_timers::future::TimeoutFuture::new(20).await;
+    }
+    struct Release;
+    impl Drop for Release {
+        fn drop(&mut self) {
+            MOUNTED.with(|m| m.set(false));
+        }
+    }
+    Release
+}
+
+/// Wait for the first render to land focus on a tile, however busy the machine.
+async fn until_focused() {
+    for _ in 0..100 {
+        if focused_nav().is_some() {
+            return;
+        }
+        gloo_timers::future::TimeoutFuture::new(20).await;
+    }
+    panic!("the screen never took focus");
 }
