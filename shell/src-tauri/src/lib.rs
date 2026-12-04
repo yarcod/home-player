@@ -20,7 +20,8 @@ use bridge::Bridge;
 use commands::AppState;
 use home_player_shell_core::input::RemoteKey;
 use home_player_shell_core::tv::{
-    key_acts, tap_action, wait_for_tv_on, PowerButton, PowerPress, Tap, TvAnswer, TvState, TvWake, LONG_PRESS,
+    self as tv, key_acts, sleep_tap, tap_action, wait_for_tv_on, PowerButton, PowerPress, SleepTap, Tap, TvAnswer,
+    TvState, TvWake, LONG_PRESS,
 };
 #[cfg(target_os = "linux")]
 use input::remote::RemoteEvent;
@@ -104,6 +105,10 @@ const TV_ON_LOOKS: u32 = 30;
 const TV_STATE: &str = "/home-assistant/tv";
 const TV_ON: &str = "/home-assistant/tv/on";
 const TV_OFF: &str = "/home-assistant/tv/off";
+/// Whether it is the evening window, for the Godnatt prompt on a Power tap.
+const EVENING: &str = "/home/evening";
+/// A tap must still feel like a tap: a backend that takes longer sleeps as ever.
+const EVENING_WAIT: Duration = Duration::from_secs(1);
 
 /// The receiver step a volume key asks for.
 pub fn volume_step(key: RemoteKey) -> Option<&'static str> {
@@ -127,6 +132,23 @@ pub fn tv_answer(status: Result<u16, String>) -> TvAnswer {
         Err(e) => {
             eprintln!("POST {TV_ON}: {e}");
             TvAnswer::Failed
+        }
+    }
+}
+
+/// Whether it is the evening window, as the backend says within a second;
+/// None when it cannot say (unreachable, or evening lights not configured).
+fn evening_in_window(backend: &str) -> Option<bool> {
+    match backend_http::get_within(backend, EVENING, EVENING_WAIT) {
+        Ok((200, body)) => tv::evening_in_window(&body),
+        Ok((404, _)) => None,
+        Ok((code, _)) => {
+            eprintln!("GET {EVENING}: backend answered {code}");
+            None
+        }
+        Err(e) => {
+            eprintln!("GET {EVENING}: {e}");
+            None
         }
     }
 }
@@ -278,15 +300,32 @@ impl Remote {
             }
             Some(PowerPress::Short) => {
                 let me = self.clone();
-                std::thread::spawn(move || match tap_action(tv_state(&me.backend)) {
-                    Tap::WakeTv => {
-                        me.with_tv(|tv| tv.ask());
-                        me.ask_tv_on();
+                std::thread::spawn(move || {
+                    // The Godnatt prompt is up, so the TV is on: no need to ask it.
+                    if windows::goodnight_open(&me.app) {
+                        return me.on_sleep_tap(true);
                     }
-                    Tap::Sleep => me.sleep(),
+                    match tap_action(tv_state(&me.backend)) {
+                        Tap::WakeTv => {
+                            me.with_tv(|tv| tv.ask());
+                            me.ask_tv_on();
+                        }
+                        Tap::Sleep => me.on_sleep_tap(false),
+                    }
                 });
             }
             None => {}
+        }
+    }
+
+    /// A tap that would sleep the box: in the evening window it first asks
+    /// "Godnatt?", and a second tap while that is up chooses the focused button.
+    fn on_sleep_tap(&self, goodnight_open: bool) {
+        let in_window = if goodnight_open { None } else { evening_in_window(&self.backend) };
+        match sleep_tap(in_window, goodnight_open) {
+            SleepTap::AskGoodnight => windows::show_overlay(&self.app, windows::OverlayMode::Goodnight),
+            SleepTap::Choose => windows::click_focused_in_overlay(&self.app),
+            SleepTap::Sleep => self.sleep(),
         }
     }
 

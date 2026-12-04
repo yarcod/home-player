@@ -183,6 +183,36 @@ pub fn tap_action(state: TvState) -> Tap {
     }
 }
 
+/// What a tap of Power that would put the box to sleep does instead, in the
+/// evening: offer Godnatt first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SleepTap {
+    /// The TV off and the box to sleep, as always.
+    Sleep,
+    /// Show the "Godnatt?" prompt.
+    AskGoodnight,
+    /// The prompt is up: this tap chooses the focused button.
+    Choose,
+}
+
+/// `in_window` is the backend's word on the evening window; None when it
+/// could not say (unreachable, unconfigured), and then Power sleeps as ever.
+pub fn sleep_tap(in_window: Option<bool>, goodnight_open: bool) -> SleepTap {
+    if goodnight_open {
+        return SleepTap::Choose;
+    }
+    match in_window {
+        Some(true) => SleepTap::AskGoodnight,
+        Some(false) | None => SleepTap::Sleep,
+    }
+}
+
+/// `in_window` from the backend's `GET /home/evening` body; None when it does
+/// not read.
+pub fn evening_in_window(body: &str) -> Option<bool> {
+    serde_json::from_str::<serde_json::Value>(body).ok()?.get("in_window")?.as_bool()
+}
+
 /// What a press of Power came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PowerPress {
@@ -263,6 +293,32 @@ mod tests {
         assert_eq!(tap_action(TvState::Standby), Tap::WakeTv);
         assert_eq!(tap_action(TvState::On), Tap::Sleep);
         assert_eq!(tap_action(TvState::Unknown), Tap::Sleep);
+    }
+
+    #[test]
+    fn sleep_tap_asks_only_in_window() {
+        assert_eq!(sleep_tap(Some(true), false), SleepTap::AskGoodnight);
+        assert_eq!(sleep_tap(Some(false), false), SleepTap::Sleep);
+    }
+
+    #[test]
+    fn sleep_tap_unreachable_backend_sleeps() {
+        assert_eq!(sleep_tap(None, false), SleepTap::Sleep);
+    }
+
+    #[test]
+    fn second_tap_chooses_focused() {
+        assert_eq!(sleep_tap(Some(true), true), SleepTap::Choose);
+        assert_eq!(sleep_tap(None, true), SleepTap::Choose);
+        assert_eq!(sleep_tap(Some(false), true), SleepTap::Choose);
+    }
+
+    #[test]
+    fn the_evening_window_from_the_backend() {
+        assert_eq!(evening_in_window(r#"{"in_window":true,"following":true}"#), Some(true));
+        assert_eq!(evening_in_window(r#"{"in_window":false}"#), Some(false));
+        assert_eq!(evening_in_window(r#"{"following":true}"#), None);
+        assert_eq!(evening_in_window("<html>"), None);
     }
 
     #[test]

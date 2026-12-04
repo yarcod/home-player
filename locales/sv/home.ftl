@@ -88,3 +88,7 @@ home-ha-following-off = Följer filmen efter { $hour } · Av
 home-ha-yes = Ja
 home-ha-no = Nej
 home-ha-brightness = Ljusstyrka
+home-ha-goodnight-ask = Godnatt?
+home-ha-goodnight-and-sleep = Godnatt och sov
+home-ha-just-sleep = Bara sov
+home-ha-goodnight-failed = Kunde inte nå Home Assistant

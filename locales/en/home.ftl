@@ -88,3 +88,7 @@ home-ha-following-off = Follows the film after { $hour } · Off
 home-ha-yes = Yes
 home-ha-no = No
 home-ha-brightness = Brightness
+home-ha-goodnight-ask = Goodnight?
+home-ha-goodnight-and-sleep = Goodnight and sleep
+home-ha-just-sleep = Just sleep
+home-ha-goodnight-failed = Couldn't reach Home Assistant

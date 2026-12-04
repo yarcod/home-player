@@ -27,6 +27,8 @@ pub enum OverlayMode {
     Volume,
     /// "Louder than the safe limit?" — takes focus like the menus.
     Limit,
+    /// "Godnatt?" — an evening Power tap asks before the box sleeps.
+    Goodnight,
 }
 
 impl OverlayMode {
@@ -36,6 +38,7 @@ impl OverlayMode {
             OverlayMode::Game => "game",
             OverlayMode::Volume => "volume",
             OverlayMode::Limit => "limit",
+            OverlayMode::Goodnight => "goodnight",
         }
     }
 }
@@ -83,6 +86,27 @@ pub fn overlay_open(app: &AppHandle) -> bool {
         && overlay_window(app).is_some_and(|w| w.is_visible().unwrap_or(false))
 }
 
+/// Whether the overlay is up on the Godnatt prompt: a second Power tap then
+/// chooses its focused button instead of sleeping.
+pub fn goodnight_open(app: &AppHandle) -> bool {
+    GOODNIGHT.load(Ordering::SeqCst) && overlay_open(app)
+}
+
+/// The JS that clicks whatever has focus in the overlay's page.
+pub const CLICK_FOCUSED_JS: &str = "document.activeElement && document.activeElement.click();";
+
+/// Click the focused button in the overlay: the Godnatt prompt's choice.
+pub fn click_focused_in_overlay(app: &AppHandle) {
+    if let Some(w) = overlay_window(app) {
+        let _ = w.eval(CLICK_FOCUSED_JS);
+    }
+}
+
+/// Has the overlay's page put down whatever it shows: not a mode it knows.
+const CLOSE_PAGE_JS: &str = "window.__HOMEPLAYER_OVERLAY__ && window.__HOMEPLAYER_OVERLAY__(\"closed\");";
+
+/// The overlay was last opened on the Godnatt prompt.
+static GOODNIGHT: AtomicBool = AtomicBool::new(false);
 /// The overlay is showing only the volume bar.
 static VOLUME_ONLY: AtomicBool = AtomicBool::new(false);
 /// Bumped by every volume press; the hide after the last one checks it.
@@ -135,6 +159,7 @@ pub fn main_in_front(app: &AppHandle) -> bool {
 
 pub fn show_overlay(app: &AppHandle, mode: OverlayMode) {
     if let Some(w) = overlay_window(app) {
+        GOODNIGHT.store(mode == OverlayMode::Goodnight, Ordering::SeqCst);
         leave_volume_only(&w);
         let _ = w.eval(&overlay_js(mode));
         let _ = w.show();
@@ -143,7 +168,13 @@ pub fn show_overlay(app: &AppHandle, mode: OverlayMode) {
 }
 
 pub fn hide_overlay(app: &AppHandle) {
+    let was_goodnight = GOODNIGHT.swap(false, Ordering::SeqCst);
     if let Some(w) = overlay_window(app) {
+        if was_goodnight {
+            // Hidden from here (Home, a game coming forward), the prompt is
+            // closed too: its "Bara sov" timer must not sleep the box unseen.
+            let _ = w.eval(CLOSE_PAGE_JS);
+        }
         let _ = w.hide();
         leave_volume_only(&w);
     }
@@ -217,6 +248,7 @@ mod tests {
         assert!(overlay_js(OverlayMode::Game).ends_with(r#"("game");"#));
         assert!(overlay_js(OverlayMode::Volume).ends_with(r#"("volume");"#));
         assert!(overlay_js(OverlayMode::Limit).ends_with(r#"("limit");"#));
+        assert!(overlay_js(OverlayMode::Goodnight).ends_with(r#"("goodnight");"#));
     }
 
     #[test]

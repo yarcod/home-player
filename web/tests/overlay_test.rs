@@ -469,3 +469,17 @@ fn overlay_follows_a_live_language_change() {
     assert_eq!(text_of("[data-testid=overlay-play]"), "Play");
     container.remove();
 }
+
+// ─── The Godnatt prompt (system overlay) ───────────────────────────────────
+
+use home_player_web::components::system_overlay::{goodnight_timeout_choice, OverlayMode as SystemMode};
+
+#[wasm_bindgen_test]
+fn goodnight_mode_parses() {
+    assert_eq!(SystemMode::from_str("goodnight"), Some(SystemMode::Goodnight));
+}
+
+#[wasm_bindgen_test]
+fn timeout_is_just_sleep() {
+    assert_eq!(goodnight_timeout_choice(), "just-sleep");
+}
