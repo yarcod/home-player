@@ -11,6 +11,7 @@ import yaml
 from pydantic import BaseModel, Field
 
 from home_player.cec import CecConfig
+from home_player.evening_lights import EveningConfig
 from home_player.home_assistant import HomeAssistantConfig
 from home_player.sunshine import SunshineConfig
 
@@ -217,6 +218,9 @@ class AppConfig(BaseModel):
     # Optional: drives the TV's power over HDMI-CEC, ahead of Home Assistant.
     # Absent means TV power goes through Home Assistant alone.
     cec: CecConfig | None = None
+    # Optional: the living room dims for films and games started after dark.
+    # Absent means no evening lighting; it also needs Home Assistant.
+    evening_lights: EveningConfig | None = None
 
 
 def load_config(path: Path) -> AppConfig:

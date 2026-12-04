@@ -68,3 +68,19 @@ def test_corrupt_settings_file_reads_as_default(tmp_path, content):
     path = tmp_path / "settings.json"
     path.write_text(content)
     assert SettingsStore(path).language() == "sv"
+
+
+def test_settings_round_trip_evening_off_until(tmp_path):
+    from datetime import datetime
+
+    from home_player.settings_store import SettingsStore
+
+    store = SettingsStore(tmp_path / "settings.json")
+    assert store.evening_off_until() is None
+    when = datetime(2026, 12, 5, 5, 0)
+    store.set_evening_off_until(when)
+    assert SettingsStore(tmp_path / "settings.json").evening_off_until() == when
+    # The language beside it is untouched.
+    assert store.language() == "sv"
+    store.set_evening_off_until(None)
+    assert store.evening_off_until() is None

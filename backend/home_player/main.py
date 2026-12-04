@@ -9,7 +9,9 @@ import logging
 import re
 import socket
 import time
+from collections.abc import Callable
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlencode
@@ -37,6 +39,7 @@ from home_player.home_assistant import (
     VolumeAboveLimit,
     VolumeTooFast,
 )
+from home_player.evening_lights import EveningLights, Kind
 from home_player.home_control import (
     Device,
     DeviceKind,
@@ -128,6 +131,16 @@ class PlaybackReport(BaseModel):
     play_method: str = "direct"
     is_paused: bool = False
     runtime_ticks: int = 0
+    # Only the TV's own player dims the room; a phone watching does not.
+    from_tv: bool = False
+
+
+class StreamBody(BaseModel):
+    from_tv: bool = False
+
+
+class EveningBody(BaseModel):
+    following: bool
 
 
 def _dump_for_client(items: list[Item], caps: set[str]) -> list[dict]:
@@ -281,9 +294,20 @@ def _submit_pin_later(sunshine, pin: str, device_name: str) -> None:
         except Exception:
             logger.exception("Sunshine pairing raised unexpectedly")
 
-    task = asyncio.create_task(_submit())
+    _spawn(_submit())
+
+
+def _spawn(coro) -> None:
+    """Run `coro` unawaited, keeping it alive and logging how it fails."""
+    task = asyncio.create_task(coro)
     _background_tasks.add(task)
-    task.add_done_callback(_background_tasks.discard)
+
+    def _done(t: asyncio.Task) -> None:
+        _background_tasks.discard(t)
+        if not t.cancelled() and t.exception() is not None:
+            logger.error("background task failed", exc_info=t.exception())
+
+    task.add_done_callback(_done)
 
 
 def create_app(
@@ -304,6 +328,7 @@ def create_app(
     home_control: HomeControl | None = None,
     cec_tv: CecTv | None = None,
     game_states: GameStateRelay | None = None,
+    evening_clock: Callable[[], datetime] | None = None,
 ) -> FastAPI:
     _cache = cache or RowCache()
     _config = config or AppConfig()
@@ -442,6 +467,11 @@ def create_app(
                 )
             )
 
+        # A steady beat for the whole life of the app: EveningLights reads the
+        # gap between beats to notice that the box slept.
+        if _evening() is not None:
+            _poll_tasks.append(asyncio.create_task(_evening_ticker()))
+
         yield
 
         # Shutdown: cancel poll loops, teardown providers, close proxy client
@@ -517,19 +547,23 @@ def create_app(
         return {"busy": bool(reasons), "reasons": reasons}
 
     @app.post("/system/stream-started", status_code=204)
-    async def system_stream_started() -> None:
+    async def system_stream_started(body: StreamBody | None = None) -> None:
         """The shell's Moonlight is streaming what was last launched."""
+        if body is not None and body.from_tv:
+            _evening_later(lambda e: e.playing("stream", Kind.GAME, False))
         if _stream["app"]:
             _stream["live"] = True
 
     @app.post("/system/stream-ended", status_code=204)
-    async def system_stream_ended() -> None:
+    async def system_stream_ended(body: StreamBody | None = None) -> None:
         """The shell's Moonlight exited: this box is no longer streaming.
 
         A stream that was up hands its claim to the grace countdown, as Back
         on a game's page does, so the PC stays ready for a while and is then
         let go. One that never came up (Back on its launch) is left to the
         page it was started from, which already kept or cancelled it."""
+        if body is not None and body.from_tv:
+            _evening_later(lambda e: e.ended("stream"))
         was_live = bool(_stream["live"])
         _stream["live"] = False
         _game_states.stop()
@@ -648,10 +682,49 @@ def create_app(
             raise HTTPException(status_code=404, detail="No smart home is configured")
         return control
 
-    # Evening lighting hears about every hand on a light or a mood; a no-op
-    # until it is wired in.
-    def _touched(kind: DeviceKind | None) -> None:
-        pass
+    _evening_box: dict[str, EveningLights | None] = {"e": None}
+
+    def _evening() -> EveningLights | None:
+        """The evening rules, or None without config or a house to light."""
+        if _evening_box["e"] is None and _config.evening_lights is not None:
+            control = _home()
+            if control is not None:
+                _evening_box["e"] = EveningLights(
+                    control,
+                    _config.evening_lights,
+                    evening_clock or datetime.now,
+                    _settings.evening_off_until,
+                    _settings.set_evening_off_until,
+                )
+        return _evening_box["e"]
+
+    def _require_evening() -> EveningLights:
+        evening = _evening()
+        if evening is None:
+            raise HTTPException(status_code=404, detail="Evening lights are not configured")
+        return evening
+
+    def _evening_later(call) -> None:
+        """Tell the evening rules without waiting: they hold a lock while Home
+        Assistant answers, and playback reporting must never queue behind it."""
+        evening = _evening()
+        if evening is not None:
+            _spawn(call(evening))
+
+    async def _evening_ticker() -> None:
+        evening = _evening()
+        while True:
+            try:
+                await evening.tick()
+            except Exception:
+                logger.exception("evening tick failed")
+            await asyncio.sleep(1)
+
+    # Evening lighting hears about every hand on a light or a mood.
+    async def _touched(kind: DeviceKind | None) -> None:
+        evening = _evening()
+        if evening is not None:
+            await evening.touched()
 
     async def _home_call(coro):
         try:
@@ -676,21 +749,21 @@ def create_app(
             "moods": [asdict(m) for m in moods],
             "house": [asdict(d) for d in house],
             "rooms": [asdict(r) for r in rooms],
-            "evening": None,
+            "evening": evening.status() if (evening := _evening()) else None,
         }
 
-    def _after(device: Device) -> dict:
+    async def _after(device: Device) -> dict:
         if device.kind == "light":
-            _touched("light")
+            await _touched("light")
         return asdict(device)
 
     @app.post("/home/devices/{device_id}/activate")
     async def home_activate(device_id: str):
-        return _after(await _home_call(_require_home().activate(device_id)))
+        return await _after(await _home_call(_require_home().activate(device_id)))
 
     @app.post("/home/devices/{device_id}/level")
     async def home_level(device_id: str, body: LevelBody):
-        return _after(await _home_call(_require_home().set_level(device_id, body.pct)))
+        return await _after(await _home_call(_require_home().set_level(device_id, body.pct)))
 
     @app.post("/home/devices/{device_id}/lock")
     async def home_lock(device_id: str):
@@ -705,7 +778,28 @@ def create_app(
     @app.post("/home/moods/{mood_id}/run", status_code=204)
     async def home_mood_run(mood_id: str):
         await _home_call(_require_home().run_mood(mood_id))
-        _touched(None)
+        await _touched(None)
+        return Response(status_code=204)
+
+    @app.get("/home/evening")
+    async def home_evening_status():
+        return _require_evening().status()
+
+    @app.post("/home/evening")
+    async def home_evening_set(body: EveningBody):
+        evening = _require_evening()
+        await evening.set_following(body.following)
+        return evening.status()
+
+    @app.post("/home/goodnight", status_code=204)
+    async def home_goodnight():
+        await _home_call(_require_evening().goodnight())
+        return Response(status_code=204)
+
+    # The box is about to sleep: the run ends where it stands, nothing restored.
+    @app.post("/home/evening/sleeping", status_code=204)
+    async def home_evening_sleeping():
+        await _require_evening().end_run()
         return Response(status_code=204)
 
     # Someone said yes on screen to going louder than the safe limit: lift it
@@ -1284,6 +1378,14 @@ def create_app(
         # Before forwarding: the TV is in use even when Jellyfin is unreachable.
         _playback.note(report.event, report.play_session_id, app.state.clock(),
                        paused=report.is_paused)
+        if report.from_tv:
+            # The web sends "stopped" with is_paused set; that is an end.
+            if report.event == "stopped":
+                _evening_later(lambda e: e.ended(report.play_session_id))
+            else:
+                _evening_later(
+                    lambda e: e.playing(report.play_session_id, Kind.FILM, report.is_paused)
+                )
         try:
             await forward(
                 item_id=item_id,

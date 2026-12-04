@@ -6,6 +6,7 @@ import contextlib
 import json
 import os
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 DEFAULT_LANGUAGE = "sv"
@@ -27,8 +28,24 @@ class SettingsStore:
         return value if isinstance(value, str) and value else DEFAULT_LANGUAGE
 
     def set_language(self, tag: str) -> None:
+        self._update("language", tag)
+
+    def evening_off_until(self) -> datetime | None:
+        value = self._read().get("evening_off_until")
+        try:
+            return datetime.fromisoformat(value) if isinstance(value, str) else None
+        except ValueError:
+            return None
+
+    def set_evening_off_until(self, value: datetime | None) -> None:
+        self._update("evening_off_until", value.isoformat() if value else None)
+
+    def _update(self, key: str, value: str | None) -> None:
         data = self._read()
-        data["language"] = tag
+        if value is None:
+            data.pop(key, None)
+        else:
+            data[key] = value
         self._path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=self._path.parent)
         try:
