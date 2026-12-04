@@ -2,7 +2,8 @@
 
 use home_player_web::api::{EveningStatus, HomeDevice};
 use home_player_web::components::home_assistant::{
-    current_level, device_label, following_chip, level_step, lock_press, row_step, LockPress, YES_GUARD_MS,
+    current_level, device_label, following_chip, level_step, lock_press, row_step, LockPress, REFRESH_MS,
+    YES_GUARD_MS,
 };
 use home_player_web::i18n::{format_percent, set_language};
 use home_player_web::nav::Direction;
@@ -422,4 +423,21 @@ async fn until_focused() {
         gloo_timers::future::TimeoutFuture::new(20).await;
     }
     panic!("the screen never took focus");
+}
+
+#[wasm_bindgen_test]
+async fn a_refresh_waits_for_the_last_one_to_answer() {
+    let _one_at_a_time = serial().await;
+    // A Home Assistant that never answers: refreshes must not pile up behind
+    // the first request (and answer out of order when it comes back).
+    js_sys::eval(
+        "window.__realFetch = window.fetch; window.__calls = [];
+         window.fetch = (input) => { window.__calls.push('GET ' + (typeof input === 'string' ? input : input.url)); return new Promise(() => {}); };",
+    )
+    .unwrap();
+    let (container, _guard) = mount_screen();
+    gloo_timers::future::TimeoutFuture::new(REFRESH_MS as u32 + 700).await;
+    let homes = calls().iter().filter(|c| c.ends_with("/home")).count();
+    assert_eq!(homes, 1, "{:?}", calls());
+    container.remove();
 }

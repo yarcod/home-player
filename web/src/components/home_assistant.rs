@@ -25,7 +25,7 @@ const CONFIRM_SCOPE: &str = ".ha-confirm";
 const NAV_KEY: &str = "home-assistant";
 /// How often an open screen re-reads states, so a light switched from a phone
 /// shows here too.
-const REFRESH_MS: u64 = 5_000;
+pub const REFRESH_MS: u64 = 5_000;
 /// How long a mood's tile says "Done" after it ran.
 const DONE_MS: u64 = 2_000;
 /// How long Yes ignores presses after the unlock confirm opens. An air-mouse
@@ -34,9 +34,6 @@ pub const YES_GUARD_MS: f64 = 600.0;
 /// Room left around a revealed tile, in px, for its focus scale and glow.
 const REVEAL_MARGIN_PX: f64 = 40.0;
 
-/// A light's next level in 10 % steps, clamped to 0..=100. `level` is what
-/// [`current_level`] gives; None counts as 0, so Right from a dark light comes
-/// up at 10 %.
 /// The path of a mood's glyph, for a 24x24 box filled with currentColor so it
 /// inverts with the tile. Unknown keys get the generic sparkle.
 pub fn mood_glyph(key: &str) -> &'static str {
@@ -53,6 +50,9 @@ pub fn mood_glyph(key: &str) -> &'static str {
     }
 }
 
+/// A light's next level in 10 % steps, clamped to 0..=100. `level` is what
+/// [`current_level`] gives; None counts as 0, so Right from a dark light comes
+/// up at 10 %.
 pub fn level_step(level: Option<u8>, up: bool) -> u8 {
     let at = level.unwrap_or(0).min(100);
     if up {
@@ -559,10 +559,20 @@ pub fn HomeAssistantScreen(base: String) -> impl IntoView {
         }
     });
 
+    // One read at a time: with Home Assistant slow or gone, a refresh every
+    // few seconds would pile up requests that then answer out of order.
+    let in_flight = store_value(false);
     let fetch = move || {
+        if in_flight.get_value() {
+            return;
+        }
+        in_flight.set_value(true);
         let base = h.base.get_value();
         spawn_local(async move {
-            let next = match api::fetch_home(&base).await {
+            let answer = api::fetch_home(&base).await;
+            // The screen may be gone, taking the stored flag with it.
+            let _ = in_flight.try_set_value(false);
+            let next = match answer {
                 Ok(status) => Load::Ready(status),
                 Err(e) => {
                     leptos::logging::warn!("home: {e}");
