@@ -22,6 +22,8 @@ enum Busy {
     Sleeping,
     Restarting,
     ShuttingDown,
+    /// Home Assistant did not answer Godnatt; the box sleeps anyway.
+    GoodnightFailed,
 }
 
 impl Busy {
@@ -31,6 +33,7 @@ impl Busy {
             Busy::Sleeping => t::games_busy_sleeping(),
             Busy::Restarting => t::games_busy_restarting(),
             Busy::ShuttingDown => t::games_busy_shutting_down(),
+            Busy::GoodnightFailed => t::home_ha_goodnight_failed(),
         }
     }
 }
@@ -41,6 +44,8 @@ pub enum OverlayMode {
     Game,
     /// "Louder than the safe limit?", brought up by the volume bar.
     Limit,
+    /// "Godnatt?", brought up by a Power tap in the evening window.
+    Goodnight,
 }
 
 impl OverlayMode {
@@ -49,9 +54,70 @@ impl OverlayMode {
             "power" => Some(OverlayMode::Power),
             "game" => Some(OverlayMode::Game),
             "limit" => Some(OverlayMode::Limit),
+            "goodnight" => Some(OverlayMode::Goodnight),
             _ => None,
         }
     }
+}
+
+/// How long the Godnatt prompt waits for an answer before choosing for itself.
+pub const GOODNIGHT_TIMEOUT_MS: u32 = 15_000;
+/// How long Godnatt waits for Home Assistant before the box sleeps anyway.
+const GOODNIGHT_WAIT_MS: u32 = 5_000;
+/// How long "could not reach Home Assistant" stays up before the box sleeps.
+const GOODNIGHT_FAILED_SHOWN_MS: u32 = 1_500;
+/// How long the evening run gets to hear that the box is going to sleep.
+const EVENING_SLEEPING_WAIT_MS: u32 = 1_000;
+
+/// What the Godnatt prompt chooses when nobody answers: the `data-nav` of
+/// "Bara sov". Leaving the lights as they are is the household's default.
+pub fn goodnight_timeout_choice() -> &'static str {
+    "just-sleep"
+}
+
+/// Whether a Godnatt choice made when the overlay's open/close count was
+/// `chosen_at` should still sleep the box now that it is `opened_now`. Back,
+/// Home or a long press for the power menu during the wait for Home Assistant
+/// close or reopen the overlay, and the person no longer means sleep then.
+pub fn choice_still_wanted(chosen_at: u64, opened_now: u64) -> bool {
+    chosen_at == opened_now
+}
+
+/// `fut`'s answer, or None if it takes longer than `ms`.
+async fn within<T>(ms: u32, fut: impl std::future::Future<Output = T>) -> Option<T> {
+    use futures::future::{select, Either};
+    let fut = Box::pin(fut);
+    let timer = gloo_timers::future::TimeoutFuture::new(ms);
+    match select(fut, timer).await {
+        Either::Left((answer, _)) => Some(answer),
+        Either::Right(_) => None,
+    }
+}
+
+/// Click the overlay's button with `data-nav` `nav`, as a person would.
+fn click_nav(nav: &str) {
+    let found = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.query_selector(&format!("{SYSTEM_SCOPE} [data-nav=\"{nav}\"]")).ok().flatten())
+        .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok());
+    if let Some(el) = found {
+        el.click();
+    }
+}
+
+/// Unanswered for GOODNIGHT_TIMEOUT_MS, the prompt chooses "Bara sov". Any key,
+/// a close, or the overlay opening again bumps `asked` and so calls it off.
+fn time_out_goodnight(asked: RwSignal<u64>, mode: RwSignal<Option<OverlayMode>>, busy: RwSignal<Option<Busy>>) {
+    let at = asked.get_untracked();
+    spawn_local(async move {
+        gloo_timers::future::TimeoutFuture::new(GOODNIGHT_TIMEOUT_MS).await;
+        if asked.get_untracked() == at
+            && mode.get_untracked() == Some(OverlayMode::Goodnight)
+            && busy.get_untracked().is_none()
+        {
+            click_nav(goodnight_timeout_choice());
+        }
+    });
 }
 
 /// Whether this page is the overlay window's rather than the homescreen's.
@@ -128,6 +194,12 @@ pub fn SystemOverlay() -> impl IntoView {
     // Quit game asks where to go before anything is quit.
     let confirm_quit = create_rw_signal(false);
     let streamed = create_rw_signal(api::Streamed::default());
+    // Bumped by every key, close and opening: what the Godnatt timer checks.
+    let asked = create_rw_signal(0u64);
+    // Bumped only when the shell opens or closes the overlay (not by keys: an
+    // impatient Select during the wait must not call off a sleep that was
+    // chosen). What a choice under way checks before it sleeps.
+    let opened = create_rw_signal(0u64);
     let base = backend_base_url();
     let base_for_limit = base.clone();
 
@@ -138,10 +210,15 @@ pub fn SystemOverlay() -> impl IntoView {
             let next = m.as_string().as_deref().and_then(OverlayMode::from_str);
             busy.set(None);
             confirm_quit.set(false);
+            asked.update(|n| *n += 1);
+            opened.update(|n| *n += 1);
             if next == Some(OverlayMode::Game) {
                 read_streamed(base.clone(), streamed);
             }
             mode.set(next);
+            if next == Some(OverlayMode::Goodnight) {
+                time_out_goodnight(asked, mode, busy);
+            }
             dom_nav::after_render(|| dom_nav::enter_at(SYSTEM_SCOPE, "[data-primary]"));
         });
         if let Some(win) = web_sys::window() {
@@ -158,21 +235,28 @@ pub fn SystemOverlay() -> impl IntoView {
             read_streamed(base.clone(), streamed);
         }
         mode.set(Some(m));
+        if m == OverlayMode::Goodnight {
+            time_out_goodnight(asked, mode, busy);
+        }
         dom_nav::after_render(|| dom_nav::enter_at(SYSTEM_SCOPE, "[data-primary]"));
     }
 
-    input::register_input(move |dir| match overlay_input(dir) {
-        Some(OverlayInput::Step) => dom_nav::step(SYSTEM_SCOPE, dir),
-        Some(OverlayInput::Activate) => {
-            dom_nav::activate(SYSTEM_SCOPE);
+    input::register_input(move |dir| {
+        // Any key means someone is there: the Godnatt prompt no longer times out.
+        asked.update(|n| *n += 1);
+        match overlay_input(dir) {
+            Some(OverlayInput::Step) => dom_nav::step(SYSTEM_SCOPE, dir),
+            Some(OverlayInput::Activate) => {
+                dom_nav::activate(SYSTEM_SCOPE);
+            }
+            // Back out of the quit dialog is back to the menu, as its Cancel.
+            Some(OverlayInput::Close) if confirm_quit.get_untracked() => back_to_menu(confirm_quit),
+            Some(OverlayInput::Close) => close(),
+            Some(OverlayInput::Home) => spawn_local(async {
+                let _ = bridge::go_home().await;
+            }),
+            None => {}
         }
-        // Back out of the quit dialog is back to the menu, as its Cancel.
-        Some(OverlayInput::Close) if confirm_quit.get_untracked() => back_to_menu(confirm_quit),
-        Some(OverlayInput::Close) => close(),
-        Some(OverlayInput::Home) => spawn_local(async {
-            let _ = bridge::go_home().await;
-        }),
-        None => {}
     });
 
     // Sleep and shut down take the TV with them; a TV Home Assistant can't
@@ -213,6 +297,48 @@ pub fn SystemOverlay() -> impl IntoView {
                     Some(source) if closed.is_ok() => bridge::open_store(&source).await,
                     _ => end_stream_and_come_back().await,
                 }
+            });
+        }
+    };
+    // Godnatt prompt: with `ask_ha`, run Godnatt (up to GOODNIGHT_WAIT_MS; if
+    // Home Assistant does not answer, say so a moment). Either way the evening
+    // run ends where it stands, then the box sleeps as the power menu's Sleep.
+    let goodnight = {
+        let base = base.clone();
+        let power = power.clone();
+        move |ask_ha: bool| {
+            let base = base.clone();
+            let power = power.clone();
+            asked.update(|n| *n += 1);
+            let chosen_at = opened.get_untracked();
+            busy.set(Some(Busy::Sleeping));
+            spawn_local(async move {
+                if ask_ha {
+                    let failed = match within(GOODNIGHT_WAIT_MS, api::goodnight(&base)).await {
+                        Some(Ok(())) => false,
+                        Some(Err(e)) => {
+                            leptos::logging::warn!("goodnight: {e}");
+                            true
+                        }
+                        None => {
+                            leptos::logging::warn!("goodnight: no answer in {GOODNIGHT_WAIT_MS} ms");
+                            true
+                        }
+                    };
+                    if failed {
+                        busy.set(Some(Busy::GoodnightFailed));
+                        gloo_timers::future::TimeoutFuture::new(GOODNIGHT_FAILED_SHOWN_MS).await;
+                    }
+                }
+                // Best effort: an evening run must not restore the lights later.
+                if let Some(Err(e)) = within(EVENING_SLEEPING_WAIT_MS, api::evening_sleeping(&base)).await {
+                    leptos::logging::warn!("evening sleeping: {e}");
+                }
+                if !choice_still_wanted(chosen_at, opened.get_untracked()) {
+                    leptos::logging::log!("goodnight: the overlay closed meanwhile; not sleeping");
+                    return;
+                }
+                power("suspend", Busy::Sleeping, true);
             });
         }
     };
@@ -306,6 +432,24 @@ pub fn SystemOverlay() -> impl IntoView {
                                             mode.set(Some(OverlayMode::Power));
                                             dom_nav::after_render(|| dom_nav::enter_at(SYSTEM_SCOPE, "[data-primary]"));
                                         }>{move || t::games_menu_power()}</button>
+                            </div>
+                        </div>
+                    }.into_view()
+                }
+                (Some(OverlayMode::Goodnight), None) => {
+                    let and_sleep = goodnight.clone();
+                    let just_sleep = goodnight.clone();
+                    view! {
+                        <div class="system-panel goodnight" data-testid="goodnight">
+                            <p class="goodnight-title">{move || t::home_ha_goodnight_ask()}</p>
+                            <div class="system-small">
+                                <button class="hero-btn primary" data-nav="goodnight" data-primary data-testid="goodnight-and-sleep"
+                                        on:click=move |_| and_sleep(true)>
+                                    <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12.3 3a9 9 0 1 0 8.7 11.4A7.5 7.5 0 0 1 12.3 3z"/></svg>
+                                    {move || t::home_ha_goodnight_and_sleep()}
+                                </button>
+                                <button class="hero-btn" data-nav="just-sleep" data-testid="goodnight-just-sleep"
+                                        on:click=move |_| just_sleep(false)>{move || t::home_ha_just_sleep()}</button>
                             </div>
                         </div>
                     }.into_view()

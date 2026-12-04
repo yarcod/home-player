@@ -343,6 +343,7 @@ pub fn PlayerView(
                                 media_source_id: sess.media_source_id,
                                 play_method: res.play_method.clone(),
                                 runtime_ticks: sess.runtime_ticks.unwrap_or(0),
+                                from_tv: crate::bridge::is_tv(),
                             })));
                         }
                         if let Some(cb) = on_frame_rate {

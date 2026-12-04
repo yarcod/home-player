@@ -1,13 +1,11 @@
 //! The remote's ≡ key, the Home Assistant screen and the overlay window's menus.
 
-use home_player_web::api::HaEntity;
 use home_player_web::components::context_menu::{
     has_resume_point, offers_info, offers_prepare, opens_menu, primary_label, watched_label, watched_target,
     ContextMenu,
 };
 use leptos::*;
 use wasm_bindgen::JsCast;
-use home_player_web::components::home_assistant::{replace_entity, state_label};
 use home_player_web::components::system_overlay::{overlay_input, OverlayInput, OverlayMode};
 use home_player_web::dom_nav::grid_index;
 use home_player_web::model::{Action, ActionType, Item, ItemType};
@@ -29,19 +27,6 @@ fn item(kind: ItemType) -> Item {
         progress: None,
         metadata: serde_json::Value::Null,
         action: Action { action_type: ActionType::Url, value: "u".into() },
-    }
-}
-
-fn entity(domain: &str, state: &str, on: Option<bool>) -> HaEntity {
-    HaEntity {
-        entity_id: format!("{domain}.x"),
-        name: "X".into(),
-        domain: domain.into(),
-        state: state.into(),
-        on,
-        actionable: true,
-        brightness: None,
-        unit: None,
     }
 }
 
@@ -199,31 +184,6 @@ fn home_assistant_sits_with_the_sections_before_settings() {
     assert_eq!(ha + 1, settings);
     assert_eq!(Section::HomeAssistant.label(), "Home Assistant");
     assert_eq!(Section::HomeAssistant.list_kind(), None);
-}
-
-#[wasm_bindgen_test]
-fn tile_states_read_plainly() {
-    home_player_web::i18n::set_language("en");
-    assert_eq!(state_label(&entity("switch", "on", Some(true))), "On");
-    assert_eq!(state_label(&entity("switch", "off", Some(false))), "Off");
-    let dimmed = HaEntity { brightness: Some(40), ..entity("light", "on", Some(true)) };
-    assert_eq!(state_label(&dimmed), "On · 40%");
-    assert_eq!(state_label(&entity("scene", "scening", None)), "Run");
-    assert_eq!(state_label(&entity("lock", "locked", Some(false))), "Locked");
-    assert_eq!(state_label(&entity("cover", "open", Some(true))), "Open");
-    assert_eq!(state_label(&entity("media_player", "playing", Some(true))), "Playing");
-    let temp = HaEntity { unit: Some("°C".into()), actionable: false, ..entity("sensor", "21.5", None) };
-    assert_eq!(state_label(&temp), "21.5 °C");
-    assert_eq!(state_label(&entity("sensor", "not_home", None)), "Not home");
-}
-
-#[wasm_bindgen_test]
-fn a_fresh_state_replaces_only_its_own_tile() {
-    home_player_web::i18n::set_language("en");
-    let mut list = vec![entity("light", "off", Some(false)), entity("switch", "off", Some(false))];
-    replace_entity(&mut list, entity("light", "on", Some(true)));
-    assert_eq!(list[0].on, Some(true));
-    assert_eq!(list[1].on, Some(false));
 }
 
 #[wasm_bindgen_test]
@@ -488,11 +448,9 @@ async fn no_library_where_the_game_has_none() {
 }
 
 #[wasm_bindgen_test]
-fn sections_and_tile_states_speak_swedish() {
+fn sections_speak_swedish() {
     home_player_web::i18n::set_language("sv");
     assert_eq!(Section::Home.label(), "Hem");
-    assert_eq!(state_label(&entity("switch", "on", Some(true))), "På");
-    assert_eq!(state_label(&entity("lock", "locked", Some(false))), "Låst");
 }
 
 #[wasm_bindgen_test]

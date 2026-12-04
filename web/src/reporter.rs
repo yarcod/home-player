@@ -22,6 +22,9 @@ pub struct ReportContext {
     pub media_source_id: String,
     pub play_method: String,
     pub runtime_ticks: u64,
+    /// Played on the living-room TV, which the evening lights follow. Passed
+    /// in rather than read here, so the body stays a pure function.
+    pub from_tv: bool,
 }
 
 /// Jellyfin ticks (100ns) from video.currentTime seconds. NaN/negative → 0.
@@ -51,6 +54,7 @@ pub fn report_body(ctx: &ReportContext, event: &str, position_seconds: f64, is_p
         "play_method": ctx.play_method,
         "is_paused": is_paused,
         "runtime_ticks": ctx.runtime_ticks,
+        "from_tv": ctx.from_tv,
     })
 }
 

@@ -3,7 +3,8 @@
 Home Assistant already talks to the TV and the receiver, so it is where
 volume comes from, and TV power where CEC is not set up or fails (see
 home_player.cec and docs/tv-box-power.md). The same connection lets the UI show
-whatever lights and switches the household tagged for it.
+the rooms of one floor, through HomeAssistantClient's HomeControl face
+(home_player.home_control); nothing outside this module needs to know HA.
 """
 
 from __future__ import annotations
@@ -20,30 +21,20 @@ from collections.abc import Awaitable, Callable, Sequence
 import httpx
 from pydantic import BaseModel, Field
 
+from home_player.home_control import (
+    Device,
+    DeviceKind,
+    HomeControlError,
+    Mood,
+    Room,
+    UnknownDevice,
+)
+
 logger = logging.getLogger(__name__)
 
 # Entity ids end up in the HA URL path; anything outside HA's own id format is
 # refused before it gets there.
 ENTITY_ID = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
-
-# What pressing an entity on the homescreen does, by domain. Anything not here
-# (sensors, binary sensors, ...) is shown but not pressable.
-_SERVICES = {
-    "light": "toggle",
-    "switch": "toggle",
-    "fan": "toggle",
-    "input_boolean": "toggle",
-    "cover": "toggle",
-    "automation": "toggle",
-    "scene": "turn_on",
-    "script": "turn_on",
-    "button": "press",
-    "input_button": "press",
-    "media_player": "media_play_pause",
-    # Locks have no toggle service; which way to go depends on the state.
-    "lock": None,
-}
-
 
 class HomeAssistantConfig(BaseModel):
     url: str
@@ -54,14 +45,19 @@ class HomeAssistantConfig(BaseModel):
     # 0-98 scale (a Denon/Marantz front panel's absolute volume). Going past it
     # takes a yes on screen. None for no limit.
     volume_limit: int | None = Field(default=60, ge=0, le=98)
-    # Entities shown in the UI, picked by an HA label so the household can
-    # change the selection from HA without touching this config.
-    label: str = "home_player"
-    # An explicit list wins over the label when non-empty, in this order.
-    entities: list[str] = Field(default_factory=list)
+    # The floor whose rooms the TV screen lists. HA's own areas and floors
+    # decide what is in each room, so the household edits that in HA.
+    floor: str = "entreplan"
+    # Devices shown on the house page rather than in a room, in this order.
+    house: list[str] = Field(default_factory=list)
+    # Scenes and scripts offered as moods, in this order.
+    moods: list[str] = Field(default_factory=list)
+    # Entities that live in a room's area but are not for people (a screen
+    # state switch, say).
+    hidden: list[str] = Field(default_factory=list)
 
 
-class HomeAssistantError(Exception):
+class HomeAssistantError(HomeControlError):
     """Home Assistant could not be reached or refused the request."""
 
 
@@ -77,37 +73,79 @@ class VolumeTooFast(Exception):
     """More volume steps up than anyone pressing a key could send."""
 
 
-def is_actionable(entity_id: str) -> bool:
-    return entity_id.split(".", 1)[0] in _SERVICES
+_KINDS: dict[str, DeviceKind] = {
+    "light": "light",
+    "switch": "switch",
+    "lock": "lock",
+    "media_player": "media",
+}
+# The domains a room lists.
+_SHOWN = frozenset(_KINDS)
+_UNREACHABLE = ("unavailable", "unknown")
 
 
-def _is_on(domain: str, state: str) -> bool | None:
-    if state in ("on", "playing", "unlocked"):
-        return True
-    if state in ("off", "locked"):
-        return False
-    if domain == "cover" and state in ("open", "closed"):
-        return state == "open"
-    return None
+def _domain(entity_id: str) -> str:
+    return entity_id.split(".", 1)[0]
 
 
-def to_entity(state: dict) -> dict:
-    """An HA state object in the shape the UI renders."""
+def _checked(entity_id: str) -> str:
+    # Ids end up in a URL path: anything not shaped like an HA id never leaves.
+    if not isinstance(entity_id, str) or not ENTITY_ID.match(entity_id):
+        raise UnknownDevice(str(entity_id))
+    return entity_id
+
+
+def _device(state: dict) -> Device:
     entity_id = state["entity_id"]
-    domain = entity_id.split(".", 1)[0]
+    domain = _domain(entity_id)
+    raw = state.get("state", "")
     attrs = state.get("attributes") or {}
-    brightness = attrs.get("brightness") if domain == "light" else None
-    return {
-        "entity_id": entity_id,
-        "name": attrs.get("friendly_name") or entity_id,
-        "domain": domain,
-        "state": state.get("state", ""),
-        "on": _is_on(domain, state.get("state", "")),
-        "actionable": is_actionable(entity_id),
-        # HA reports 0-255; a percentage is what a person reads.
-        "brightness": round(brightness * 100 / 255) if isinstance(brightness, int | float) else None,
-        "unit": attrs.get("unit_of_measurement"),
-    }
+    reachable = raw not in _UNREACHABLE
+    on: bool | None
+    if not reachable:
+        on = None
+    elif domain == "media_player":
+        on = raw not in ("off", "standby")
+    elif raw in ("on", "unlocked"):
+        on = True
+    elif raw in ("off", "locked"):
+        on = False
+    else:
+        on = None
+    level = None
+    if domain == "light" and reachable:
+        brightness = attrs.get("brightness")
+        if isinstance(brightness, int | float):
+            # HA reports 0-255; a percentage is what a person reads.
+            level = round(brightness * 100 / 255)
+        elif raw == "off":
+            level = 0
+    return Device(
+        id=entity_id,
+        name=attrs.get("friendly_name") or entity_id,
+        kind=_KINDS.get(domain, "other"),
+        on=on,
+        level=level,
+        reachable=reachable,
+        group=domain == "light"
+        and (attrs.get("is_hue_group") is True or isinstance(attrs.get("entity_id"), list)),
+        state=raw,
+    )
+
+
+# The household picks a mood's icon in HA; Home Player draws its own small
+# glyph set, so the mdi names stop here.
+_MOOD_GLYPHS = {
+    "mdi:movie-open": "film", "mdi:movie": "film", "mdi:filmstrip": "film",
+    "mdi:pause-circle": "pause", "mdi:pause": "pause",
+    "mdi:candle": "cozy", "mdi:sofa": "cozy", "mdi:fireplace": "cozy",
+    "mdi:white-balance-sunny": "bright", "mdi:lightbulb-on": "bright",
+    "mdi:weather-night": "night", "mdi:power-sleep": "night", "mdi:bed": "night",
+}
+
+
+def _mood_glyph(icon: object) -> str:
+    return _MOOD_GLYPHS.get(icon, "mood") if isinstance(icon, str) else "mood"
 
 
 class HomeAssistantClient:
@@ -150,29 +188,66 @@ class HomeAssistantClient:
         except ValueError as exc:
             raise HomeAssistantError("Home Assistant sent an unreadable answer") from exc
 
-    async def _labelled_ids(self) -> list[str]:
-        # The REST API has no label lookup; the template engine does.
-        template = f"{{{{ label_entities({json.dumps(self._config.label)}) | list | tojson }}}}"
+    async def _all_states(self) -> dict[str, dict]:
+        states = await self._json("GET", "/api/states")
+        return {s.get("entity_id"): s for s in states if isinstance(s, dict)}
+
+    async def _device_state(self, entity_id: str) -> dict:
+        try:
+            return await self.state(_checked(entity_id))
+        except UnknownEntity as exc:
+            raise UnknownDevice(entity_id) from exc
+
+    async def floor_rooms(self) -> list[Room]:
+        # The REST API has no floor or area lookup; the template engine does.
+        # Entities assigned through their device's area are included by it.
+        template = (
+            "{% set ns = namespace(rooms=[]) %}"
+            f"{{% for a in floor_areas({json.dumps(self._config.floor)}) %}}"
+            '{% set ns.rooms = ns.rooms + [{"id": a, "name": area_name(a), '
+            '"entities": area_entities(a)}] %}'
+            "{% endfor %}{{ ns.rooms | tojson }}"
+        )
         resp = await self._ok("POST", "/api/template", json={"template": template})
         try:
-            ids = json.loads(resp.text)
+            areas = json.loads(resp.text)
         except ValueError as exc:
-            raise HomeAssistantError("Home Assistant sent an unreadable label list") from exc
-        if not isinstance(ids, list):
-            raise HomeAssistantError("Home Assistant sent an unreadable label list")
-        return [i for i in ids if isinstance(i, str)]
+            raise HomeAssistantError("Home Assistant sent an unreadable room list") from exc
+        if not isinstance(areas, list):
+            raise HomeAssistantError("Home Assistant sent an unreadable room list")
+        by_id = await self._all_states()
+        # Not for the rooms: those on the house page, and what is hidden.
+        left_out = {*self._config.house, *self._config.hidden}
+        rooms = []
+        for area in areas:
+            devices = [
+                _device(by_id[i])
+                for i in area.get("entities") or []
+                if i in by_id and _domain(i) in _SHOWN and i not in left_out
+            ]
+            # The room's own group is the tile that answers "the lights in
+            # here"; the rest follow by name.
+            devices.sort(key=lambda d: (not d.group, d.name.casefold()))
+            rooms.append(Room(id=area["id"], name=area.get("name") or area["id"], devices=devices))
+        return rooms
 
-    async def entities(self) -> list[dict]:
-        explicit = bool(self._config.entities)
-        ids = self._config.entities if explicit else await self._labelled_ids()
-        states = await self._json("GET", "/api/states")
-        by_id = {s.get("entity_id"): s for s in states if isinstance(s, dict)}
+    async def house(self) -> list[Device]:
+        by_id = await self._all_states()
         # An id HA does not know (renamed, removed) is dropped rather than
         # shown as a dead tile.
-        found = [to_entity(by_id[i]) for i in ids if i in by_id]
-        if not explicit:
-            found.sort(key=lambda e: e["name"].casefold())
-        return found
+        return [_device(by_id[i]) for i in self._config.house if i in by_id]
+
+    async def moods(self) -> list[Mood]:
+        by_id = await self._all_states()
+        return [
+            Mood(
+                id=i,
+                name=(by_id[i].get("attributes") or {}).get("friendly_name") or i,
+                icon=_mood_glyph((by_id[i].get("attributes") or {}).get("icon")),
+            )
+            for i in self._config.moods
+            if i in by_id
+        ]
 
     async def state(self, entity_id: str) -> dict:
         resp = await self._request("GET", f"/api/states/{entity_id}")
@@ -188,15 +263,87 @@ class HomeAssistantClient:
     async def call(self, domain: str, service: str, data: dict) -> None:
         await self._ok("POST", f"/api/services/{domain}/{service}", json=data)
 
-    async def activate(self, entity_id: str) -> dict:
-        """Do the obvious thing for that entity, and return how it is now."""
-        domain = entity_id.split(".", 1)[0]
-        service = _SERVICES[domain]
-        if domain == "lock":
-            current = await self.state(entity_id)
-            service = "unlock" if current.get("state") == "locked" else "lock"
-        await self.call(domain, service, {"entity_id": entity_id})
-        return to_entity(await self.state(entity_id))
+    async def _act(self, entity_id: str, domain: str, service: str, data: dict | None = None) -> Device:
+        await self.call(domain, service, {"entity_id": entity_id, **(data or {})})
+        return _device(await self._device_state(entity_id))
+
+    async def _reachable(self, entity_id: str, *domains: str) -> dict:
+        state = await self._device_state(entity_id)
+        if _domain(entity_id) not in domains:
+            raise HomeControlError(f"{entity_id} cannot do that")
+        if state.get("state") in _UNREACHABLE:
+            raise HomeControlError(f"{entity_id} is not reachable")
+        return state
+
+    async def activate(self, device_id: str) -> Device:
+        """Toggle a light, switch or media player; a lock needs a direction."""
+        if _domain(_checked(device_id)) == "lock":
+            raise ValueError("a lock is locked or unlocked, not toggled")
+        await self._reachable(device_id, "light", "switch", "media_player")
+        return await self._act(device_id, _domain(device_id), "toggle")
+
+    async def set_level(self, device_id: str, pct: int) -> Device:
+        await self._reachable(device_id, "light")
+        if pct <= 0:
+            return await self._act(device_id, "light", "turn_off")
+        return await self._act(device_id, "light", "turn_on", {"brightness_pct": min(pct, 100)})
+
+    async def lock(self, device_id: str) -> Device:
+        await self._reachable(device_id, "lock")
+        return await self._act(device_id, "lock", "lock")
+
+    async def unlock(self, device_id: str) -> Device:
+        # Only a door that is plainly locked is opened; a jammed or unknown
+        # lock is not something to send a command to blind.
+        state = await self._device_state(device_id)
+        if _domain(device_id) != "lock" or state.get("state") != "locked":
+            raise HomeControlError(f"{device_id} is not locked")
+        return await self._act(device_id, "lock", "unlock")
+
+    async def run_mood(self, mood_id: str, fade_s: float = 0) -> None:
+        domain = _domain(_checked(mood_id))
+        if domain == "scene":
+            await self.call("scene", "turn_on", {"entity_id": mood_id, "transition": fade_s})
+        elif domain == "script":
+            await self.call("script", "turn_on", {"entity_id": mood_id})
+        else:
+            raise HomeControlError(f"{mood_id} is not a scene or script")
+
+    async def snapshot(self, name: str, of_mood: str) -> None:
+        """Save how the lights a mood touches are now, to come back to."""
+        _checked(f"scene.{name}")
+        state = await self._device_state(of_mood)
+        entities = (state.get("attributes") or {}).get("entity_id")
+        if not isinstance(entities, list):
+            raise HomeControlError(f"{of_mood} does not say which entities it touches")
+        by_id = await self._all_states()
+        saved: list[str] = []
+        for e in entities:
+            if not isinstance(e, str):
+                continue
+            members = (by_id.get(e, {}).get("attributes") or {}).get("entity_id")
+            if _domain(e) == "light" and isinstance(members, list | tuple) and members:
+                # A room group restores every member at one level, lighting a
+                # lamp that was off before the film; save each member instead.
+                # One that cannot answer now has no state worth saving.
+                saved += [
+                    m for m in members
+                    if isinstance(m, str) and by_id.get(m, {}).get("state") not in (*_UNREACHABLE, None)
+                ]
+            else:
+                saved.append(e)
+        await self.call(
+            "scene", "create", {"scene_id": name, "snapshot_entities": list(dict.fromkeys(saved))}
+        )
+
+    async def restore(self, name: str, fade_s: float = 0) -> None:
+        entity_id = _checked(f"scene.{name}")
+        await self.call("scene", "turn_on", {"entity_id": entity_id, "transition": fade_s})
+
+    async def publish(self, event: str, data: dict) -> None:
+        if not re.fullmatch(r"[a-z0-9_]+", event):
+            raise HomeControlError("invalid event name")
+        await self._ok("POST", f"/api/events/{event}", json=data)
 
     async def volume(self, receiver: str, step: str) -> None:
         if step == "mute":

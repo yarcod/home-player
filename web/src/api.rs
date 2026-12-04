@@ -338,26 +338,23 @@ pub async fn prepare_game(base: &str, item_id: &str) -> Result<(), LaunchError> 
 
 /// Tell the backend this box's Moonlight is streaming, so the TV counts as in
 /// use. Not on launch: a game's page starts one only to wake the PC.
-pub async fn report_stream_started(base: &str) -> Result<(), String> {
+/// `from_tv` says the stream is on the living-room screen, which the evening
+/// lights follow; a browser elsewhere streaming must not dim the room.
+pub async fn report_stream_started(base: &str, from_tv: bool) -> Result<(), String> {
     let url = format!("{}/system/stream-started", base.trim_end_matches('/'));
-    let resp = Request::post(&url)
-        .send()
-        .await
-        .map_err(|e| format!("POST {url} failed: {e}"))?;
-    if !resp.ok() {
-        return Err(format!("{url} returned {}", resp.status()));
-    }
-    Ok(())
+    post_json_ok(&url, json!({ "from_tv": from_tv })).await
 }
 
 /// Tell the backend this box's Moonlight has exited, so a game left running on
 /// the VM no longer counts as someone using the TV.
-pub async fn report_stream_ended(base: &str) -> Result<(), String> {
+pub async fn report_stream_ended(base: &str, from_tv: bool) -> Result<(), String> {
     let url = format!("{}/system/stream-ended", base.trim_end_matches('/'));
-    let resp = Request::post(&url)
-        .send()
-        .await
-        .map_err(|e| format!("POST {url} failed: {e}"))?;
+    post_json_ok(&url, json!({ "from_tv": from_tv })).await
+}
+
+async fn post_json_ok(url: &str, body: serde_json::Value) -> Result<(), String> {
+    let req = Request::post(url).json(&body).map_err(|e| e.to_string())?;
+    let resp = req.send().await.map_err(|e| format!("POST {url} failed: {e}"))?;
     if !resp.ok() {
         return Err(format!("{url} returned {}", resp.status()));
     }
@@ -656,29 +653,6 @@ pub async fn refresh(base: &str) -> Result<(), String> {
 
 // --- Home Assistant -------------------------------------------------------------
 
-/// One entity the backend lets the homescreen show, as Home Assistant has it.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct HaEntity {
-    pub entity_id: String,
-    pub name: String,
-    pub domain: String,
-    pub state: String,
-    /// On or off, for the entities that are one or the other.
-    pub on: Option<bool>,
-    /// Whether Select does something with it.
-    pub actionable: bool,
-    /// A light's brightness in percent, while it is on.
-    pub brightness: Option<u8>,
-    /// A sensor's unit.
-    pub unit: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct HaStatus {
-    pub configured: bool,
-    pub entities: Vec<HaEntity>,
-}
-
 fn ha_url(base: &str, path: &str) -> String {
     format!("{}/home-assistant{path}", base.trim_end_matches('/'))
 }
@@ -699,26 +673,6 @@ pub struct Notice {
 pub async fn fetch_update_status(base: &str) -> Result<UpdateStatus, String> {
     let url = format!("{}/system/update-status", base.trim_end_matches('/'));
     let resp = Request::get(&url).send().await.map_err(|e| format!("GET {url} failed: {e}"))?;
-    if !resp.ok() {
-        return Err(format!("{url} returned {}", resp.status()));
-    }
-    resp.json().await.map_err(|e| e.to_string())
-}
-
-pub async fn fetch_home_assistant(base: &str) -> Result<HaStatus, String> {
-    let url = ha_url(base, "");
-    let resp = Request::get(&url).send().await.map_err(|e| format!("GET {url} failed: {e}"))?;
-    if !resp.ok() {
-        return Err(format!("{url} returned {}", resp.status()));
-    }
-    resp.json().await.map_err(|e| e.to_string())
-}
-
-/// Do the obvious thing with an entity (toggle a light, run a scene, …) and
-/// get it back as it is now.
-pub async fn activate_entity(base: &str, entity_id: &str) -> Result<HaEntity, String> {
-    let url = ha_url(base, &format!("/entities/{entity_id}/activate"));
-    let resp = Request::post(&url).send().await.map_err(|e| format!("POST {url} failed: {e}"))?;
     if !resp.ok() {
         return Err(format!("{url} returned {}", resp.status()));
     }
@@ -751,4 +705,130 @@ pub async fn receiver_volume_unlock(base: &str) -> Result<(), String> {
 /// Turn the TV "on" or "off".
 pub async fn tv_power(base: &str, action: &str) -> Result<(), String> {
     ha_post(ha_url(base, &format!("/tv/{action}")), None).await
+}
+
+// --- Home (moods, house, rooms, evening lights) ----------------------------------
+
+/// A light, switch, lock or media device, as the backend's `Device` has it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct HomeDevice {
+    /// Home Assistant's id, e.g. `light.kok_kok`.
+    pub id: String,
+    pub name: String,
+    /// "light", "switch", "lock", "media" or "other".
+    pub kind: String,
+    /// On or off; for a lock, true is unlocked.
+    pub on: Option<bool>,
+    /// Brightness 0–100, lights only.
+    pub level: Option<u8>,
+    pub reachable: bool,
+    /// A whole room's light group.
+    pub group: bool,
+    /// The raw word, for states with no on/off ("jammed").
+    pub state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct HomeRoom {
+    pub id: String,
+    pub name: String,
+    pub devices: Vec<HomeDevice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct HomeMood {
+    pub id: String,
+    pub name: String,
+    /// A Home Player glyph key; older backends send none.
+    #[serde(default)]
+    pub icon: String,
+}
+
+/// Where the evening lights stand: whether they follow the film tonight.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct EveningStatus {
+    pub in_window: bool,
+    pub following: bool,
+    /// "HH:MM".
+    pub start: String,
+    pub end: String,
+    /// The rules' current run, e.g. "idle" or "dimmed".
+    pub run: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct HomeStatus {
+    pub configured: bool,
+    pub moods: Vec<HomeMood>,
+    pub house: Vec<HomeDevice>,
+    pub rooms: Vec<HomeRoom>,
+    pub evening: Option<EveningStatus>,
+}
+
+fn home_url(base: &str, path: &str) -> String {
+    format!("{}/home{path}", base.trim_end_matches('/'))
+}
+
+async fn home_post<T: serde::de::DeserializeOwned>(url: String, body: Option<serde_json::Value>) -> Result<T, String> {
+    let req = Request::post(&url);
+    let resp = match body {
+        Some(body) => req.json(&body).map_err(|e| e.to_string())?.send().await,
+        None => req.send().await,
+    }
+    .map_err(|e| format!("POST {url} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("{url} returned {}", resp.status()));
+    }
+    resp.json().await.map_err(|e| format!("decode {url}: {e}"))
+}
+
+pub async fn fetch_home(base: &str) -> Result<HomeStatus, String> {
+    let url = home_url(base, "");
+    let resp = Request::get(&url).send().await.map_err(|e| format!("GET {url} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("{url} returned {}", resp.status()));
+    }
+    resp.json().await.map_err(|e| format!("decode {url}: {e}"))
+}
+
+/// The obvious thing for a device (toggle a light, power a receiver), and the
+/// device as it is now. Not for a lock: the backend refuses.
+pub async fn activate_device(base: &str, id: &str) -> Result<HomeDevice, String> {
+    home_post(home_url(base, &format!("/devices/{id}/activate")), None).await
+}
+
+pub async fn set_device_level(base: &str, id: &str, pct: u8) -> Result<HomeDevice, String> {
+    home_post(home_url(base, &format!("/devices/{id}/level")), Some(json!({ "pct": pct.min(100) }))).await
+}
+
+pub async fn lock_device(base: &str, id: &str) -> Result<HomeDevice, String> {
+    home_post(home_url(base, &format!("/devices/{id}/lock")), None).await
+}
+
+/// Only after someone said yes on screen. The backend wants the explicit flag
+/// in a JSON body, so nothing opens the door by accident.
+pub async fn unlock_device(base: &str, id: &str) -> Result<HomeDevice, String> {
+    home_post(home_url(base, &format!("/devices/{id}/unlock")), Some(json!({ "confirmed": true }))).await
+}
+
+pub async fn run_mood(base: &str, id: &str) -> Result<(), String> {
+    let url = home_url(base, &format!("/moods/{id}/run"));
+    send_ok(&url, Request::post(&url)).await
+}
+
+/// Whether the evening lights follow the film tonight.
+pub async fn set_following(base: &str, on: bool) -> Result<EveningStatus, String> {
+    home_post(home_url(base, "/evening"), Some(json!({ "following": on }))).await
+}
+
+/// Lights out for the night.
+pub async fn goodnight(base: &str) -> Result<(), String> {
+    let url = home_url(base, "/goodnight");
+    send_ok(&url, Request::post(&url)).await
+}
+
+/// The box is about to sleep: the evening run ends where it stands.
+pub async fn evening_sleeping(base: &str) -> Result<(), String> {
+    let url = home_url(base, "/evening/sleeping");
+    send_ok(&url, Request::post(&url)).await
 }
