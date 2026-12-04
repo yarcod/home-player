@@ -101,7 +101,7 @@ def test_level_out_of_range_is_422():
 
 def test_unlock_passes_through():
     client, control = _client()
-    r = client.post("/home/devices/door/unlock")
+    r = client.post("/home/devices/door/unlock", json={"confirmed": True})
     assert r.status_code == 200 and r.json()["on"] is True
     assert ("unlock", "door") in control.calls
     assert client.post("/home/devices/door/lock").json()["on"] is False
@@ -125,3 +125,11 @@ def test_mood_run_is_204():
     r = client.post("/home/moods/kväll/run")
     assert r.status_code == 204 and r.content == b""
     assert ("run_mood", "kväll") in control.calls
+
+
+def test_unlock_without_confirmation_is_422():
+    client, control = _client()
+    assert client.post("/home/devices/door/unlock").status_code == 422
+    r = client.post("/home/devices/door/unlock", json={"confirmed": False})
+    assert r.status_code == 422
+    assert not [c for c in control.calls if c[0] == "unlock"]

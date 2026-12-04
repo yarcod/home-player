@@ -112,6 +112,10 @@ class LevelBody(BaseModel):
     pct: int = Field(ge=0, le=100)
 
 
+class UnlockBody(BaseModel):
+    confirmed: Literal[True]
+
+
 class VolumeBody(BaseModel):
     step: Literal["up", "down", "mute"]
 
@@ -692,8 +696,10 @@ def create_app(
     async def home_lock(device_id: str):
         return asdict(await _home_call(_require_home().lock(device_id)))
 
+    # A JSON body forces a CORS preflight, so a foreign page cannot open the
+    # door with a bare cross-origin POST; the explicit flag is the server-side yes.
     @app.post("/home/devices/{device_id}/unlock")
-    async def home_unlock(device_id: str):
+    async def home_unlock(device_id: str, body: UnlockBody):
         return asdict(await _home_call(_require_home().unlock(device_id)))
 
     @app.post("/home/moods/{mood_id}/run", status_code=204)
