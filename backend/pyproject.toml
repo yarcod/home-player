@@ -28,6 +28,7 @@ dev = [
 
 [project.scripts]
 home-player-backend = "home_player.main:cli"
+home-player-seed-moods = "home_player.seed_moods:cli"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
