@@ -20,8 +20,8 @@ use bridge::Bridge;
 use commands::AppState;
 use home_player_shell_core::input::RemoteKey;
 use home_player_shell_core::tv::{
-    self as tv, choose_falls_through, key_acts, sleep_tap, tap_action, wait_for_tv_on, PowerButton, PowerPress, SleepTap, Tap, TvAnswer,
-    TvState, TvWake, LONG_PRESS,
+    self as tv, choose_falls_through, key_acts, picture_wait, sleep_tap, tap_action, wait_for_tv_on, PowerButton, PowerPress, SleepTap,
+    Tap, TvAnswer, TvState, TvWake, LONG_PRESS,
 };
 #[cfg(target_os = "linux")]
 use input::remote::RemoteEvent;
@@ -192,15 +192,15 @@ impl Remote {
     fn on_events(self: &Arc<Self>, events: &[RemoteEvent]) {
         // The box may have woken a moment ago without the watcher noticing yet.
         resume::notice();
-        // Before the press below changes it: this key found the TV off.
-        let holding = self.tv.lock().unwrap().holds_keys();
+        // Before the press below changes it: this key found the TV off, or on its way.
+        let found = self.tv.lock().unwrap().clone();
         let power = events.contains(&RemoteEvent::Key(RemoteKey::Power));
         for event in events {
             match *event {
                 // Power decides about the TV itself, when it knows what the press is.
                 RemoteEvent::Person if !power => self.person(),
                 RemoteEvent::Person => {}
-                RemoteEvent::Key(key) if key_acts(holding, key) => self.on_key(key),
+                RemoteEvent::Key(key) if key_acts(&found, key) => self.on_key(key),
                 RemoteEvent::Key(_) => {}
                 RemoteEvent::PowerReleased => {
                     let press = self.power.lock().unwrap().release(Instant::now());
@@ -229,10 +229,13 @@ impl Remote {
 
     /// Ask for the TV, on the calling thread; the box must already be asking.
     fn ask_tv_on(&self) {
+        let asked = Instant::now();
         let answer = tv_answer(backend_http::post(&self.backend, TV_ON, ""));
         if answer == TvAnswer::On {
-            // Keep holding the keys until there is a picture to steer by.
+            // Keep holding the keys until there is a picture to steer by. The
+            // TV says "on" long before it shows one, so give it its time too.
             wait_for_tv_on(|| tv_state(&self.backend), || std::thread::sleep(TV_ON_LOOK_EVERY), TV_ON_LOOKS);
+            std::thread::sleep(picture_wait(asked.elapsed()));
         }
         self.with_tv(|tv| tv.answered(answer, Instant::now()));
     }
