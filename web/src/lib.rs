@@ -1077,6 +1077,12 @@ pub fn App() -> impl IntoView {
     // cancel, from acting on the wrong session.
     let active_launch: ActiveLaunch = Rc::new(RefCell::new(None));
     provide_context(installs);
+    // Download progress for incoming titles, keyed by identity. `None` until
+    // the first snapshot arrives over the WS; until then cards read the
+    // progress the rows were fetched with. Its own signal, so a ticking
+    // percent never rebuilds a row and resets its scroll.
+    let downloads = create_rw_signal(None::<std::collections::HashMap<String, crate::model::Download>>);
+    provide_context(downloads);
     // A game's page whose install finished while it was up: the game as it is
     // now, so Play appears there, and the PC starts getting ready then.
     let fresh_game = create_rw_signal(None::<Item>);
@@ -1325,7 +1331,7 @@ pub fn App() -> impl IntoView {
         }, move |state: game_state::GameState| {
             game_state::remember(&state);
             launcher.game_state(&state.item_id, &state.phase);
-        });
+        }, move |snapshot| downloads.set(Some(snapshot)));
     }
 
     // Browser and WebView Back.

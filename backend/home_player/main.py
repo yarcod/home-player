@@ -29,6 +29,8 @@ from home_player.cache import RowCache
 from home_player.capabilities import parse_client_capabilities
 from home_player.cec import CecError, CecTv
 from home_player.config import AppConfig, load_config
+from home_player.downloads import DownloadWatcher, WakeWatcher
+from home_player.arr_events import ArrEvents
 from home_player.gpu_manager import GpuManagerClient
 from home_player.gpu_profiles import GpuProfileStore
 from home_player.home_assistant import (
@@ -53,7 +55,7 @@ from home_player.game_state import GameStateRelay
 from home_player.installs import InstallRelay
 from home_player.launch import LaunchManager
 from home_player.letters import letter_starts, sort_key
-from home_player.models import ActionType, Item
+from home_player.models import ActionType, Item, ItemType
 from home_player.providers.waydroid import DEFAULT_ICON_DIR as DEFAULT_WAYDROID_ICON_DIR
 from home_player.providers.waydroid import icon_path
 from home_player.settings_store import SettingsStore
@@ -65,7 +67,7 @@ from home_player.sunshine import (
     generate_pin,
     needs_pairing,
 )
-from home_player.upcoming import compose_upcoming, requested_only
+from home_player.upcoming import compose_upcoming, identity, requested_only
 
 if TYPE_CHECKING:
     from home_player.providers import ProviderRegistry
@@ -217,6 +219,26 @@ async def poll_provider(provider, cache: RowCache, on_update=None) -> None:
         except Exception:
             logger.exception("Poll failed for provider %s", provider.id)
         await asyncio.sleep(provider.poll_interval)
+
+
+def with_downloads(rows: list, snapshot: dict[str, dict]) -> list:
+    """Stamp each incoming title with its download progress.
+
+    The WebSocket keeps it live; this is so a page that has just loaded shows
+    the bar at once instead of after the next change.
+    """
+    if not snapshot:
+        return rows
+    out = []
+    for row in rows:
+        items = []
+        for item in row.items:
+            progress = snapshot.get(identity(item) or "") if item.type == ItemType.UPCOMING else None
+            if progress is not None:
+                item = item.model_copy(update={"metadata": {**item.metadata, "download": progress}})
+            items.append(item)
+        out.append(row.model_copy(update={"items": items}))
+    return out
 
 
 _STALE_SECONDS = 3 * 24 * 3600
@@ -421,6 +443,71 @@ def create_app(
         # X-Client-Capabilities header so resolution is always per-client-correct.
         await _ws_manager.broadcast({"type": "rows_updated"})
 
+    async def repoll(provider_ids: set[str] | None = None) -> None:
+        """Poll these providers (all, if None) now, then tell clients.
+
+        One dead upstream must not stop the others refreshing.
+        """
+        if registry is None:
+            return
+        for provider in registry.all():
+            if provider_ids is not None and provider.id not in provider_ids:
+                continue
+            try:
+                _cache.update(provider.id, await provider.poll())
+            except Exception:
+                logger.exception("refresh failed for provider %s", provider.id)
+        await broadcast_rows()
+
+    # Seerr follows the same downloads, and Jellyfin is where a finished one
+    # lands: a title joining or leaving a queue makes all three stale.
+    _FOLLOWS_DOWNLOADS = {"jellyfin", "jellyseerr"}
+
+    async def downloads_changed(source_ids: set[str]) -> None:
+        await repoll(source_ids | _FOLLOWS_DOWNLOADS)
+        catch_up_jellyfin()
+
+    # Jellyfin hears of an import from Radarr/Sonarr and then scans, so the
+    # file can take a little while to show up there. Look again a couple of
+    # times rather than trusting the first answer. One catch-up at a time: a
+    # newer change restarts it.
+    _JELLYFIN_CATCH_UP = (10.0, 30.0)
+    _catch_up: dict[str, asyncio.Task | None] = {"task": None}
+
+    async def _catch_up_jellyfin() -> None:
+        waited = 0.0
+        for at in _JELLYFIN_CATCH_UP:
+            await asyncio.sleep(at - waited)
+            waited = at
+            jellyfin = registry.get("jellyfin") if registry else None
+            if jellyfin is not None and hasattr(jellyfin, "watched_ids"):
+                try:
+                    app.state.watched_ids = await jellyfin.watched_ids()
+                except Exception:
+                    logger.exception("watched refresh after an import failed")
+            await repoll({"jellyfin"})
+
+    def catch_up_jellyfin() -> None:
+        task = _catch_up["task"]
+        if task is not None and not task.done():
+            task.cancel()
+        _catch_up["task"] = asyncio.create_task(_catch_up_jellyfin())
+
+    def library_changed_by(source_id: str):
+        async def changed() -> None:
+            await repoll({source_id} | _FOLLOWS_DOWNLOADS)
+            await _downloads.tick()
+            catch_up_jellyfin()
+        return changed
+
+    # Sources are filled in at startup, once providers are set up.
+    _downloads = DownloadWatcher([], _ws_manager.broadcast, on_change=downloads_changed)
+
+    async def after_wake() -> None:
+        await repoll()
+        await _downloads.tick()
+
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         nonlocal _proxy_client
@@ -444,6 +531,26 @@ def create_app(
                     poll_provider(provider, _cache, broadcast_rows)
                 )
                 _poll_tasks.append(task)
+
+            # Progress while titles come down, and a re-poll the moment one
+            # is grabbed or lands, rather than waiting out a 15-minute poll.
+            _downloads.sources = [p for p in registry.all() if hasattr(p, "queue_progress")]
+            if _downloads.sources:
+                _poll_tasks.append(asyncio.create_task(_downloads.run()))
+            # The poll loops sleep on a clock that stops while the box is
+            # suspended; without this, waking shows the rows of last night.
+            _poll_tasks.append(asyncio.create_task(WakeWatcher(after_wake).run()))
+
+            # Radarr and Sonarr push their own changes: a grab or an import
+            # reaches the TV in seconds instead of on the next poll.
+            for source in _downloads.sources:
+                source_config = _config.providers.get(source.id) or {}
+                if source_config.get("url") and source_config.get("api_token"):
+                    _poll_tasks.append(asyncio.create_task(ArrEvents(
+                        source.id, source_config["url"], source_config["api_token"],
+                        on_queue=_downloads.tick,
+                        on_library=library_changed_by(source.id),
+                    ).run()))
 
             jellyfin = registry.get("jellyfin")
             if jellyfin is not None and hasattr(jellyfin, "watched_ids"):
@@ -513,6 +620,7 @@ def create_app(
     app.state.ws_manager = _ws_manager
     app.state.registry = registry
     app.state.broadcast_rows = broadcast_rows
+    app.state.downloads = _downloads
     app.state.gpu_profiles = _gpu_profiles
     app.state.launch_manager = _launch_manager
     # Refreshed by the Jellyfin poll loop; /rows must not wait on a
@@ -1071,6 +1179,7 @@ def create_app(
         rows = _cache.get_all(order=_config.rows.order, hide_empty=True)
         rows = compose_upcoming(rows, getattr(app.state, "watched_ids", set()),
                                 _arrivals.celebrated())
+        rows = with_downloads(rows, _downloads.snapshot)
         resolved = resolve_rows(rows, caps)
         return [row.model_dump(exclude=_ITEM_EXCLUDE) for row in resolved]
 
@@ -1116,6 +1225,11 @@ def create_app(
         await _forward(provider.cancel_install(job_id))
         return Response(status_code=204)
 
+    @app.get("/downloads")
+    async def list_downloads() -> dict:
+        """What Radarr and Sonarr are fetching, keyed by title identity."""
+        return {"items": _downloads.snapshot}
+
     @app.get("/installs")
     async def list_installs():
         provider = _gamesync_or_503()
@@ -1136,14 +1250,7 @@ def create_app(
             return {"status": "debounced"}
         _last_refresh["at"] = now
 
-        if registry is not None:
-            for provider in registry.all():
-                try:
-                    _cache.update(provider.id, await provider.poll())
-                except Exception:
-                    # One dead upstream must not stop the others refreshing.
-                    logger.exception("refresh failed for provider %s", provider.id)
-            await broadcast_rows()
+        await repoll()
         return {"status": "refreshed"}
 
     async def _jellyfin_item_write(item_id: str, write: str, *args) -> Response:

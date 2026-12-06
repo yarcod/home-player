@@ -84,3 +84,12 @@ fn parse_settings_updated_reads_language() {
     assert_eq!(parse_settings_updated(r#"{"type":"rows_updated"}"#), None);
     assert_eq!(parse_settings_updated("nope"), None);
 }
+
+
+#[wasm_bindgen_test]
+fn the_downloads_snapshot_parses() {
+    let msg = r#"{"type":"downloads","items":{"tmdb:7":{"state":"blocked","percent":100.0,"seconds_left":0,"reason":"Manual Import required."}}}"#;
+    let items = home_player_web::live::parse_downloads(msg).expect("a downloads message");
+    assert_eq!(items["tmdb:7"].state, "blocked");
+    assert!(home_player_web::live::parse_downloads(r#"{"type":"rows_updated"}"#).is_none());
+}

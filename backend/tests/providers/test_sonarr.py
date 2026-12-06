@@ -293,3 +293,52 @@ class TestSonarrSeriesCards:
         bare = _episode(1, 2, 1)
         del bare["series"]
         assert await self._items(provider, [bare]) == []
+
+
+class TestSonarrQueue:
+    @pytest.fixture
+    async def provider(self):
+        p = SonarrProvider()
+        await p.setup({"url": "http://sonarr:8989", "api_token": "test"})
+        return p
+
+    SERIES = {"id": 9, "title": "Bluey", "tvdbId": 353546, "images": []}
+
+    def _record(self, episode_number, **kw):
+        record = {"seriesId": 9, "series": self.SERIES, "status": "downloading",
+                  "trackedDownloadState": "downloading", "trackedDownloadStatus": "ok",
+                  "size": 100, "sizeleft": 50,
+                  "episode": {"seasonNumber": 1, "episodeNumber": episode_number,
+                              "airDateUtc": "2018-10-01T00:00:00Z", "title": "Magic Xylophone"}}
+        record.update(kw)
+        return record
+
+    async def _poll(self, provider, calendar, records):
+        async def fake_get(path, **params):
+            return {"records": records} if "queue" in path else calendar
+
+        with patch.object(provider, "_get", new=fake_get):
+            return await provider.poll()
+
+    async def test_a_back_catalogue_series_coming_down_gets_a_card(self, provider):
+        rows = await self._poll(provider, [], [self._record(1), self._record(2)])
+        [item] = rows[0].items
+        assert item.title == "Bluey"
+        assert item.metadata["request_state"] == "downloading"
+        assert item.metadata["tvdb_id"] == 353546
+
+    async def test_a_calendar_series_in_the_queue_is_downloading(self, provider):
+        calendar = [{"id": 1, "seriesId": 9, "seasonNumber": 3, "episodeNumber": 1,
+                     "series": self.SERIES, "airDateUtc": "2099-01-01T00:00:00Z", "hasFile": False}]
+        rows = await self._poll(provider, calendar, [self._record(1)])
+        [item] = rows[0].items
+        assert item.metadata["request_state"] == "downloading"
+
+    async def test_queue_progress_sums_a_series(self, provider):
+        async def fake_get(path, **params):
+            assert params.get("includeSeries") == "true"
+            return {"records": [self._record(1, sizeleft=100), self._record(2, sizeleft=0)]}
+
+        with patch.object(provider, "_get", new=fake_get):
+            progress = await provider.queue_progress()
+        assert progress == {"tvdb:353546": {"state": "downloading", "percent": 50.0, "seconds_left": None}}

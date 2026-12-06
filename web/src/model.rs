@@ -209,6 +209,30 @@ impl InstallJob {
     }
 }
 
+/// How far an incoming film or series has got, from Radarr's or Sonarr's queue.
+///
+/// `state` is one of `downloading`, `queued`, `stalled`, `importing` or
+/// `blocked` (finished, but waiting for a person to import it by hand).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Download {
+    pub state: String,
+    #[serde(default)]
+    pub percent: Option<f64>,
+    #[serde(default)]
+    pub seconds_left: Option<u64>,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// Every download in flight, pushed over `/ws` as `{type:"downloads",items:{…}}`
+/// whenever any of it changes. Keyed by title identity, see [`Item::identity`].
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct DownloadsMsg {
+    #[serde(rename = "type")]
+    pub msg_type: String,
+    pub items: std::collections::HashMap<String, Download>,
+}
+
 /// Live install progress, pushed over `/ws` as `{type:"install_job",...}`.
 /// Deliberately the same shape family as [`LaunchSession`] so the app handles
 /// "a long operation is progressing" one way rather than two.
@@ -224,6 +248,21 @@ pub struct InstallJobMsg {
 impl Item {
     fn metadata_str(&self, key: &str) -> Option<&str> {
         self.metadata.get(key)?.as_str()
+    }
+
+    /// The key the backend merges incoming titles on, and keys download
+    /// progress by: TVDB first (a series), then TMDB.
+    pub fn identity(&self) -> Option<String> {
+        let id = |k: &str| self.metadata.get(k).filter(|v| !v.is_null()).map(|v| match v {
+            serde_json::Value::String(s) => s.clone(),
+            other => other.to_string(),
+        });
+        id("tvdb_id").map(|v| format!("tvdb:{v}")).or_else(|| id("tmdb_id").map(|v| format!("tmdb:{v}")))
+    }
+
+    /// Download progress as of when the rows were fetched.
+    pub fn download(&self) -> Option<Download> {
+        serde_json::from_value(self.metadata.get("download")?.clone()).ok()
     }
 
     /// game-sync's install state: `installed`, `not_installed`, `installing`, …

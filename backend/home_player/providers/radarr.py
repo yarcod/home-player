@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 
 from home_player.models import Action, ActionCandidate, ActionType, Capability, CardStyle, Item, ItemType, Row
+from home_player.downloads import progress_by_identity
 from home_player.providers import Provider
 
 logger = logging.getLogger(__name__)
@@ -33,31 +34,46 @@ class RadarrProvider(Provider):
     async def teardown(self) -> None:
         await self._client.aclose()
 
-    async def _queued_movie_ids(self) -> set[int]:
-        """Movie ids Radarr is actively fetching.
+    async def _queue_records(self) -> list[dict]:
+        """What Radarr is fetching right now, each with its movie attached.
 
         Without this "not here yet" is indistinguishable from "downloading
         right now", which is the difference between waiting patiently and
         wondering whether something is broken.
         """
-        try:
-            queue = await self._get("/api/v3/queue", pageSize=200)
-        except Exception:
-            logger.warning("Radarr queue lookup failed; treating nothing as downloading")
-            return set()
-        ids = set()
-        for record in queue.get("records", []) if isinstance(queue, dict) else []:
-            movie_id = (record.get("movie") or {}).get("id") or record.get("movieId")
-            if movie_id:
-                ids.add(movie_id)
-        return ids
+        queue = await self._get("/api/v3/queue", pageSize=200, includeMovie="true")
+        return [r for r in queue.get("records", [])] if isinstance(queue, dict) else []
+
+    async def queue_progress(self) -> dict[str, dict]:
+        """Progress per title, keyed as the upcoming composer keys it."""
+        def key(record: dict) -> str | None:
+            tmdb = (record.get("movie") or {}).get("tmdbId")
+            return f"tmdb:{tmdb}" if tmdb else None
+        return progress_by_identity((key(r), r) for r in await self._queue_records())
 
     async def poll(self) -> list[Row]:
         now = datetime.now(timezone.utc)
         start = now.strftime("%Y-%m-%d")
         end = (now + timedelta(days=30)).strftime("%Y-%m-%d")
-        data = await self._get("/api/v3/calendar", start=start, end=end)
-        queued = await self._queued_movie_ids()
+        data = list(await self._get("/api/v3/calendar", start=start, end=end))
+        try:
+            records = await self._queue_records()
+        except Exception:
+            logger.warning("Radarr queue lookup failed; treating nothing as downloading")
+            records = []
+        queued = set()
+        listed = {movie["id"] for movie in data}
+        for record in records:
+            movie = record.get("movie") or {}
+            movie_id = movie.get("id") or record.get("movieId")
+            if not movie_id:
+                continue
+            queued.add(movie_id)
+            # A film released long ago is off the calendar, but while it is
+            # coming down it is as much "on its way" as next week's.
+            if movie.get("id") and movie_id not in listed and not movie.get("hasFile"):
+                data.append(movie)
+                listed.add(movie_id)
 
         items = []
         for movie in data:

@@ -263,6 +263,12 @@ body:not(.keys) .capsule-tracks:hover {
 .install-badge { z-index: 2; }
 .badge { right: 1.2rem; }
 .install-badge { left: 1.2rem; }
+// How far an incoming title has come down. Thin enough to sit under the art
+// without hiding it; amber when it is finished but waiting on a person.
+.download-bar { position: absolute; inset: auto 0 0; height: 1.3rem; background: rgba(0,0,0,.72); z-index: 1;
+  span { display: block; height: 100%; background: var(--paper); border-radius: 0 .65rem .65rem 0; box-shadow: 0 0 1.4rem var(--glow); transition: width 1s ease; }
+  &.blocked span { background: #f0a020; box-shadow: none; }
+}
 
 // Install ring: a rainbow that runs clockwise from top centre, one lap = 100%.
 // It lives inside the card's edge because .card clips. Filling is static: it
