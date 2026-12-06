@@ -73,7 +73,7 @@ pub fn install_progress(item: &Item) -> Option<(String, Option<f64>)> {
     Some((label, fraction))
 }
 
-/// What the card's ring is doing while a game installs.
+/// What the card's ring is doing while a game installs or a title downloads.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RingPhase {
     /// Waiting its turn: a faint outline, no colour.
@@ -84,6 +84,8 @@ pub enum RingPhase {
     Spinning,
     /// Checking files: a full ring that breathes, never a smaller fill.
     Verifying,
+    /// The bytes are here but a person has to let them in: a still amber ring.
+    Blocked,
 }
 
 /// The ring for a job, or None when it is not running.
@@ -96,6 +98,53 @@ pub fn ring_phase(job: &InstallJob) -> Option<RingPhase> {
         }),
         "verifying" => Some(RingPhase::Verifying),
         _ => None,
+    }
+}
+
+/// The ring around a card, for whatever is arriving: a game installing or a
+/// film coming down.
+///
+/// While it fills, the rest of the lap carries a faint, slowly breathing
+/// trail of the same colours, so a ring at 2 % still reads as "working on
+/// it" rather than an empty edge. The breathing is stepped so the TV
+/// repaints a few times a second, not every frame.
+///
+/// The ring element exists only while there is something to show, and is
+/// then updated in place: percent changes touch its style, not its node.
+fn ring_view(phase: Signal<Option<RingPhase>>, bloom: Signal<bool>) -> impl IntoView {
+    let visible = create_memo(move |_| phase.get().is_some() || bloom.get());
+    let filling = create_memo(move |_| matches!(phase.get(), Some(RingPhase::Filling(_))));
+    let still = move || crate::motion::level() == crate::motion::Level::Fades;
+    move || {
+        visible.get().then(|| {
+            let class = move || {
+                let mut c = String::from("install-ring");
+                match phase.get() {
+                    Some(RingPhase::Queued) => c.push_str(" queued"),
+                    Some(RingPhase::Filling(_)) => c.push_str(" filling"),
+                    Some(RingPhase::Spinning) => c.push_str(" spinning"),
+                    Some(RingPhase::Verifying) => c.push_str(" verifying"),
+                    Some(RingPhase::Blocked) => c.push_str(" blocked"),
+                    None => c.push_str(" bloom"),
+                }
+                if still() {
+                    c.push_str(" still");
+                }
+                c
+            };
+            let style = move || match phase.get() {
+                Some(RingPhase::Filling(f)) => format!("--p:{}", (f * 100.0 + 1e-6).floor() as i64),
+                Some(RingPhase::Queued) => "--p:0".to_string(),
+                _ => "--p:100".to_string(),
+            };
+            let trail = move || filling.get().then(|| view! {
+                <div class="install-trail" class:still=still data-testid="ring-trail" />
+            });
+            view! {
+                {trail}
+                <div class=class style=style data-testid="progress-ring"><div class="install-glow" /></div>
+            }
+        })
     }
 }
 
@@ -147,33 +196,7 @@ fn install_view(item: &Item) -> impl IntoView {
         }
         prev.set_value(phase);
     });
-    // The ring element exists only while there is something to show, and is
-    // then updated in place: percent changes touch its style, not its node.
-    let visible = create_memo(move |_| state.get().0.is_some() || bloom.get());
-    let ring = move || {
-        visible.get().then(|| {
-            let class = move || {
-                let mut c = String::from("install-ring");
-                match state.get().0 {
-                    Some(RingPhase::Queued) => c.push_str(" queued"),
-                    Some(RingPhase::Filling(_)) => c.push_str(" filling"),
-                    Some(RingPhase::Spinning) => c.push_str(" spinning"),
-                    Some(RingPhase::Verifying) => c.push_str(" verifying"),
-                    None => c.push_str(" bloom"),
-                }
-                if crate::motion::level() == crate::motion::Level::Fades {
-                    c.push_str(" still");
-                }
-                c
-            };
-            let style = move || match state.get().0 {
-                Some(RingPhase::Filling(f)) => format!("--p:{}", (f * 100.0 + 1e-6).floor() as i64),
-                Some(RingPhase::Queued) => "--p:0".to_string(),
-                _ => "--p:100".to_string(),
-            };
-            view! { <div class=class style=style><div class="install-glow" /></div> }
-        })
-    };
+    let ring = ring_view(Signal::derive(move || state.get().0), bloom.into());
     let badge = move || {
         let (label, _) = install_progress(&current())?;
         Some(view! { <span class="install-badge">{label}</span> })
@@ -263,27 +286,25 @@ pub fn current_download(item: &Item, live: Option<RwSignal<Option<HashMap<String
     }
 }
 
-/// How much of the bar is filled, or `None` for no bar. Finished-but-blocked
-/// keeps a full bar, so "it is here, someone has to let it in" reads at a glance.
-pub fn download_fill(download: &Download) -> Option<f64> {
-    match download.state.as_str() {
-        "importing" | "blocked" => Some(1.0),
-        _ => Some((download.percent.unwrap_or(0.0) / 100.0).clamp(0.0, 1.0)),
-    }
+/// The ring for a download. Finished-but-blocked is a full amber lap, so
+/// "it is here, someone has to let it in" reads at a glance.
+pub fn download_phase(download: &Download) -> Option<RingPhase> {
+    Some(match download.state.as_str() {
+        "queued" => RingPhase::Queued,
+        "importing" => RingPhase::Verifying,
+        "blocked" => RingPhase::Blocked,
+        // Stalled keeps what it has; it is the badge that says it stopped.
+        "downloading" | "stalled" => match download.percent {
+            Some(p) => RingPhase::Filling((p / 100.0).clamp(0.0, 1.0)),
+            None => RingPhase::Spinning,
+        },
+        _ => return None,
+    })
 }
 
-fn download_bar(download: impl Fn() -> Option<Download> + 'static) -> impl IntoView {
-    move || {
-        download().and_then(|d| {
-            let fill = download_fill(&d)?;
-            let blocked = d.state == "blocked";
-            Some(view! {
-                <div class="download-bar" class:blocked=blocked data-testid="download-bar">
-                    <span style=format!("width: {:.1}%", fill * 100.0)></span>
-                </div>
-            })
-        })
-    }
+fn download_ring(download: impl Fn() -> Option<Download> + 'static) -> impl IntoView {
+    let phase = Signal::derive(move || download().and_then(|d| download_phase(&d)));
+    ring_view(phase, Signal::derive(|| false))
 }
 
 fn badge_text(item: &Item, download: Option<Download>) -> Option<String> {
@@ -411,7 +432,7 @@ pub fn LandscapeCard(
              on:click=move |_| on_click.call(())>
             <CardArt src contain />
             {move || badge().map(|b| view! { <span class="badge">{b}</span> })}
-            {download_bar(download.clone())}
+            {download_ring(download.clone())}
             <div class="card-caption">
                 <span class="card-title">{item.title.clone()}</span>
                 {item.subtitle.is_some().then(|| view! { <span class="card-subtitle">{move || subtitle_line(&sub_item)}</span> })}
@@ -546,7 +567,7 @@ pub fn PosterCard(
                 src => view! { <CardArt src /> }.into_view(),
             }}
             {move || badge().map(|b| view! { <span class="badge">{b}</span> })}
-            {download_bar(download.clone())}
+            {download_ring(download.clone())}
             <span class="card-title poster-title">{item.title.clone()}</span>
             {install}
         </div>

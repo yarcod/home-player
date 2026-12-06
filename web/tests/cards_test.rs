@@ -1,5 +1,5 @@
 use home_player_web::components::cards::{
-    current_download, download_badge, download_fill, subtitle_line,
+    current_download, download_badge, download_phase, subtitle_line,
     card_image_src, install_progress, request_badge_at, ring_phase, RingPhase, LandscapeCard, LandscapeInsetCard,
     PosterCard,
 };
@@ -716,6 +716,7 @@ async fn ring_shows_percent_in_place_and_replaces_the_bar() {
     assert!(ring.get_attribute("style").unwrap().contains("--p:57"), "same element updated");
     assert!(ring.is_connected());
     assert!(glow.is_connected(), "glow not recreated");
+    assert!(host.query_selector(".install-trail").unwrap().is_some(), "filling glows along the rest of the lap");
 }
 
 #[wasm_bindgen_test]
@@ -983,9 +984,12 @@ fn waiting_states_have_words_not_numbers() {
 }
 
 #[wasm_bindgen_test]
-fn the_bar_is_full_once_the_bytes_are_here() {
-    assert_eq!(download_fill(&dl("blocked", None)), Some(1.0));
-    assert_eq!(download_fill(&dl("downloading", Some(25.0))), Some(0.25));
+fn a_download_rides_the_same_ring_as_an_install() {
+    assert_eq!(download_phase(&dl("blocked", None)), Some(RingPhase::Blocked));
+    assert_eq!(download_phase(&dl("downloading", Some(25.0))), Some(RingPhase::Filling(0.25)));
+    assert_eq!(download_phase(&dl("downloading", None)), Some(RingPhase::Spinning));
+    assert_eq!(download_phase(&dl("importing", Some(100.0))), Some(RingPhase::Verifying));
+    assert_eq!(download_phase(&dl("queued", None)), Some(RingPhase::Queued));
 }
 
 #[wasm_bindgen_test]
@@ -1013,15 +1017,29 @@ fn a_series_is_matched_by_tvdb_before_tmdb() {
 }
 
 #[wasm_bindgen_test]
-fn an_incoming_card_draws_its_download_bar() {
+fn an_incoming_card_draws_the_ring_with_its_trail() {
     home_player_web::i18n::set_language("en");
     let item = upcoming_with(Some("downloading"),
         r#","tmdb_id":7,"download":{"state":"downloading","percent":40.0}"#);
     let container = mount_card(CardStyle::Poster, item, "");
-    let bar = container.query_selector("[data-testid='download-bar'] span").unwrap()
-        .expect("an incoming title being fetched must show a bar");
-    assert_eq!(bar.get_attribute("style").as_deref(), Some("width: 40.0%"));
+    let ring = container.query_selector(".install-ring.filling").unwrap()
+        .expect("an incoming title being fetched must show the ring");
+    assert!(ring.get_attribute("style").unwrap().contains("--p:40"));
+    assert!(container.query_selector(".install-trail").unwrap().is_some(),
+        "the rest of the lap must glow so a low percent still looks alive");
+    assert!(container.query_selector(".progress").unwrap().is_none(),
+        "a download must not look like watch progress");
     let badge = container.query_selector(".badge").unwrap().unwrap().text_content().unwrap();
     assert_eq!(badge, "Downloading 40%");
+    remove_container(&container);
+}
+
+#[wasm_bindgen_test]
+fn a_blocked_import_is_a_full_amber_ring_without_a_trail() {
+    let item = upcoming_with(Some("downloading"),
+        r#","tmdb_id":7,"download":{"state":"blocked","percent":100.0}"#);
+    let container = mount_card(CardStyle::Poster, item, "");
+    assert!(container.query_selector(".install-ring.blocked").unwrap().is_some());
+    assert!(container.query_selector(".install-trail").unwrap().is_none());
     remove_container(&container);
 }
