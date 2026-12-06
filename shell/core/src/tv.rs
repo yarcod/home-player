@@ -146,10 +146,13 @@ impl TvState {
     }
 }
 
-/// Whether a key does its own job, given whether the keys are being held.
-/// Power stays: it decides for itself what a press means to a dark TV.
-pub fn key_acts(holding: bool, key: RemoteKey) -> bool {
-    !holding || key == RemoteKey::Power
+/// Whether a key does its own job while the box is where `tv` says. With the
+/// TV off, Power stays: it decides for itself what a press means to a dark
+/// TV. While the TV is on its way, Power waits too: whoever presses then
+/// cannot see a picture yet, and a tap would put the box straight back to
+/// sleep.
+pub fn key_acts(tv: &TvWake, key: RemoteKey) -> bool {
+    !tv.holds_keys() || (key == RemoteKey::Power && tv.tv != Tv::Asking)
 }
 
 /// Look at the TV until it says it is on, at most `looks` times with `pause`
@@ -164,6 +167,16 @@ pub fn wait_for_tv_on(mut state: impl FnMut() -> TvState, mut pause: impl FnMut(
             pause();
         }
     }
+}
+
+/// How long the TV needs from the request to a picture. The Philips answers
+/// "on" over CEC within a fraction of a second of being asked, about 12 s
+/// before it shows anything; until then the remote's keys stay held.
+pub const TV_PICTURE_AFTER: Duration = Duration::from_secs(12);
+
+/// How much longer to hold the keys, `since_asked` after asking for the TV.
+pub fn picture_wait(since_asked: Duration) -> Duration {
+    TV_PICTURE_AFTER.saturating_sub(since_asked)
 }
 
 /// What a tap of Power does.
@@ -492,13 +505,50 @@ mod tests {
     }
 
     #[test]
-    fn with_the_keys_held_only_power_still_means_something() {
-        assert!(!key_acts(true, RemoteKey::Home));
-        assert!(!key_acts(true, RemoteKey::Menu));
-        assert!(!key_acts(true, RemoteKey::VolumeUp));
-        assert!(!key_acts(true, RemoteKey::RightClick));
-        assert!(key_acts(true, RemoteKey::Power));
-        assert!(key_acts(false, RemoteKey::Home));
+    fn with_the_tv_off_only_power_still_means_something() {
+        let dark = TvWake::new();
+        assert!(!key_acts(&dark, RemoteKey::Home));
+        assert!(!key_acts(&dark, RemoteKey::Menu));
+        assert!(!key_acts(&dark, RemoteKey::VolumeUp));
+        assert!(!key_acts(&dark, RemoteKey::RightClick));
+        assert!(key_acts(&dark, RemoteKey::Power), "a tap wakes a TV in standby");
+        let mut lit = TvWake::new();
+        lit.ask();
+        lit.answered(TvAnswer::On, Instant::now());
+        assert!(key_acts(&lit, RemoteKey::Home));
+        assert!(key_acts(&lit, RemoteKey::Power));
+    }
+
+    #[test]
+    fn power_waits_while_the_tv_is_on_its_way() {
+        // Someone who cannot see a picture yet presses again; that press
+        // must not put the box straight back to sleep.
+        let (mut tv, t) = (TvWake::new(), Instant::now());
+        tv.person(t);
+        assert!(!key_acts(&tv, RemoteKey::Power));
+        assert!(!key_acts(&tv, RemoteKey::Home));
+        tv.answered(TvAnswer::On, t);
+        assert!(key_acts(&tv, RemoteKey::Power));
+
+        let mut tapped = TvWake::new();
+        tapped.ask();
+        assert!(!key_acts(&tapped, RemoteKey::Power), "also when a tap asked");
+    }
+
+    #[test]
+    fn power_still_works_while_asking_a_tv_that_failed_before() {
+        let (mut tv, t) = (TvWake::new(), Instant::now());
+        tv.person(t);
+        tv.answered(TvAnswer::Failed, t);
+        tv.person(t + TV_RETRY_AFTER);
+        assert!(key_acts(&tv, RemoteKey::Power), "the remote must not die with the TV link");
+    }
+
+    #[test]
+    fn the_picture_is_waited_for_from_the_request() {
+        assert_eq!(picture_wait(Duration::ZERO), TV_PICTURE_AFTER);
+        assert_eq!(picture_wait(Duration::from_secs(5)), TV_PICTURE_AFTER - Duration::from_secs(5));
+        assert_eq!(picture_wait(TV_PICTURE_AFTER + Duration::from_secs(3)), Duration::ZERO);
     }
 
     #[test]
