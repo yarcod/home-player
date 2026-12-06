@@ -1,9 +1,9 @@
 use home_player_web::components::cards::{
-    subtitle_line,
+    current_download, download_badge, download_fill, subtitle_line,
     card_image_src, install_progress, request_badge_at, ring_phase, RingPhase, LandscapeCard, LandscapeInsetCard,
     PosterCard,
 };
-use home_player_web::model::{Action, ActionType, CardStyle, InstallJob, Item, ItemType};
+use home_player_web::model::{Action, ActionType, CardStyle, Download, InstallJob, Item, ItemType};
 use std::collections::HashMap;
 use leptos::*;
 use wasm_bindgen::JsCast;
@@ -947,4 +947,81 @@ fn a_game_card_names_its_source_like_the_browse_chips() {
     assert_eq!(subtitle_line(&game("gog")).as_deref(), Some("PC classic"));
     home_player_web::i18n::set_language("sv");
     assert_eq!(subtitle_line(&game("local")).as_deref(), Some("PC-klassiker"));
+}
+
+
+// ── download progress ───────────────────────────────────────────────────────
+
+fn dl(state: &str, percent: Option<f64>) -> Download {
+    Download { state: state.into(), percent, seconds_left: None, reason: None }
+}
+
+#[wasm_bindgen_test]
+fn a_download_shows_how_far_it_has_got() {
+    home_player_web::i18n::set_language("en");
+    assert_eq!(download_badge(&dl("downloading", Some(42.7))).as_deref(), Some("Downloading 42%"));
+}
+
+#[wasm_bindgen_test]
+fn a_download_with_no_size_yet_just_says_downloading() {
+    home_player_web::i18n::set_language("en");
+    assert_eq!(download_badge(&dl("downloading", None)).as_deref(), Some("Downloading"));
+}
+
+#[wasm_bindgen_test]
+fn a_blocked_import_asks_for_attention() {
+    home_player_web::i18n::set_language("en");
+    assert_eq!(download_badge(&dl("blocked", Some(100.0))).as_deref(), Some("Needs attention"));
+}
+
+#[wasm_bindgen_test]
+fn waiting_states_have_words_not_numbers() {
+    home_player_web::i18n::set_language("sv");
+    assert_eq!(download_badge(&dl("queued", Some(0.0))).as_deref(), Some("I kö"));
+    assert_eq!(download_badge(&dl("importing", Some(100.0))).as_deref(), Some("Importerar…"));
+    assert_eq!(download_badge(&dl("stalled", Some(3.0))).as_deref(), Some("Står still"));
+}
+
+#[wasm_bindgen_test]
+fn the_bar_is_full_once_the_bytes_are_here() {
+    assert_eq!(download_fill(&dl("blocked", None)), Some(1.0));
+    assert_eq!(download_fill(&dl("downloading", Some(25.0))), Some(0.25));
+}
+
+#[wasm_bindgen_test]
+fn rows_progress_is_used_until_the_ws_speaks() {
+    let item = upcoming_with(Some("downloading"),
+        r#","tmdb_id":7,"download":{"state":"downloading","percent":10.0}"#);
+    assert_eq!(current_download(&item, None).and_then(|d| d.percent), Some(10.0));
+}
+
+#[wasm_bindgen_test]
+fn the_ws_snapshot_wins_and_absence_means_done() {
+    let _ = create_runtime();
+    let item = upcoming_with(Some("downloading"),
+        r#","tmdb_id":7,"download":{"state":"downloading","percent":10.0}"#);
+    let live = create_rw_signal(Some(HashMap::from([("tmdb:7".to_string(), dl("downloading", Some(90.0)))])));
+    assert_eq!(current_download(&item, Some(live)).and_then(|d| d.percent), Some(90.0));
+    live.set(Some(HashMap::new()));
+    assert_eq!(current_download(&item, Some(live)), None);
+}
+
+#[wasm_bindgen_test]
+fn a_series_is_matched_by_tvdb_before_tmdb() {
+    let item = upcoming_with(None, r#","tvdb_id":5,"tmdb_id":9"#);
+    assert_eq!(item.identity().as_deref(), Some("tvdb:5"));
+}
+
+#[wasm_bindgen_test]
+fn an_incoming_card_draws_its_download_bar() {
+    home_player_web::i18n::set_language("en");
+    let item = upcoming_with(Some("downloading"),
+        r#","tmdb_id":7,"download":{"state":"downloading","percent":40.0}"#);
+    let container = mount_card(CardStyle::Poster, item, "");
+    let bar = container.query_selector("[data-testid='download-bar'] span").unwrap()
+        .expect("an incoming title being fetched must show a bar");
+    assert_eq!(bar.get_attribute("style").as_deref(), Some("width: 40.0%"));
+    let badge = container.query_selector(".badge").unwrap().unwrap().text_content().unwrap();
+    assert_eq!(badge, "Downloading 40%");
+    remove_container(&container);
 }

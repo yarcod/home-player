@@ -1,6 +1,6 @@
 use crate::config::resolve_image_url;
 use crate::i18n::{self, t};
-use crate::model::{CardStyle, InstallJob, Item, ItemType};
+use crate::model::{CardStyle, Download, InstallJob, Item, ItemType};
 use leptos::*;
 use std::collections::HashMap;
 use wasm_bindgen_futures::spawn_local;
@@ -235,9 +235,66 @@ pub fn request_badge(item: &Item) -> Option<String> {
     request_badge_at(item, &today())
 }
 
-fn badge_text(item: &Item) -> Option<String> {
+/// What a download's badge says. A percent while it is coming down, and
+/// plain words for the states where a number would mislead.
+pub fn download_badge(download: &Download) -> Option<String> {
+    Some(match download.state.as_str() {
+        "downloading" => match download.percent {
+            Some(p) => t::home_badge_downloading_percent(crate::i18n::format_percent(p.floor())),
+            None => t::home_badge_downloading(),
+        },
+        "queued" => t::home_badge_queued(),
+        "stalled" => t::home_badge_stalled(),
+        "importing" => t::home_badge_importing(),
+        "blocked" => t::home_badge_blocked(),
+        _ => return None,
+    })
+}
+
+/// How far a card's title has come down: live from the WS once a snapshot
+/// has arrived, and until then as the rows were fetched.
+pub fn current_download(item: &Item, live: Option<RwSignal<Option<HashMap<String, Download>>>>) -> Option<Download> {
     if item.item_type != ItemType::Upcoming {
         return None;
+    }
+    match live.and_then(|l| l.get()) {
+        Some(map) => map.get(&item.identity()?).cloned(),
+        None => item.download(),
+    }
+}
+
+/// How much of the bar is filled, or `None` for no bar. Finished-but-blocked
+/// keeps a full bar, so "it is here, someone has to let it in" reads at a glance.
+pub fn download_fill(download: &Download) -> Option<f64> {
+    match download.state.as_str() {
+        "importing" | "blocked" => Some(1.0),
+        _ => Some((download.percent.unwrap_or(0.0) / 100.0).clamp(0.0, 1.0)),
+    }
+}
+
+fn download_bar(download: impl Fn() -> Option<Download> + 'static) -> impl IntoView {
+    move || {
+        download().and_then(|d| {
+            let fill = download_fill(&d)?;
+            let blocked = d.state == "blocked";
+            Some(view! {
+                <div class="download-bar" class:blocked=blocked data-testid="download-bar">
+                    <span style=format!("width: {:.1}%", fill * 100.0)></span>
+                </div>
+            })
+        })
+    }
+}
+
+fn badge_text(item: &Item, download: Option<Download>) -> Option<String> {
+    if item.item_type != ItemType::Upcoming {
+        return None;
+    }
+    // A download in flight is the freshest thing known about the title,
+    // except that it has already arrived.
+    let arrived = item.metadata.get("request_state").and_then(|v| v.as_str()) == Some("available");
+    if let Some(badge) = download.as_ref().filter(|_| !arrived).and_then(download_badge) {
+        return Some(badge);
     }
     if let Some(badge) = request_badge(item) {
         return Some(badge);
@@ -332,9 +389,15 @@ pub fn LandscapeCard(
 ) -> impl IntoView {
     let src = card_image_src(&item, &CardStyle::Landscape, &base);
     let contain = crate::hero::is_box_art_only(&item);
+    let live_downloads = use_context::<RwSignal<Option<HashMap<String, Download>>>>();
+    let download = {
+        let item = item.clone();
+        move || current_download(&item, live_downloads)
+    };
     let badge = {
         let item = item.clone();
-        move || badge_text(&item)
+        let download = download.clone();
+        move || badge_text(&item, download())
     };
     let sub_item = item.clone();
     view! {
@@ -348,6 +411,7 @@ pub fn LandscapeCard(
              on:click=move |_| on_click.call(())>
             <CardArt src contain />
             {move || badge().map(|b| view! { <span class="badge">{b}</span> })}
+            {download_bar(download.clone())}
             <div class="card-caption">
                 <span class="card-title">{item.title.clone()}</span>
                 {item.subtitle.is_some().then(|| view! { <span class="card-subtitle">{move || subtitle_line(&sub_item)}</span> })}
@@ -446,9 +510,15 @@ pub fn PosterCard(
     // Poster cards carry badges too. The upcoming rows are poster-styled, so
     // without this the request state — the whole point of those rows — was
     // computed and then never shown.
+    let live_downloads = use_context::<RwSignal<Option<HashMap<String, Download>>>>();
+    let download = {
+        let item = item.clone();
+        move || current_download(&item, live_downloads)
+    };
     let badge = {
         let item = item.clone();
-        move || badge_text(&item)
+        let download = download.clone();
+        move || badge_text(&item, download())
     };
     // A title that has just landed leaves the row, but not before the row
     // gets to say so once. The class carries the whole send-off.
@@ -476,6 +546,7 @@ pub fn PosterCard(
                 src => view! { <CardArt src /> }.into_view(),
             }}
             {move || badge().map(|b| view! { <span class="badge">{b}</span> })}
+            {download_bar(download.clone())}
             <span class="card-title poster-title">{item.title.clone()}</span>
             {install}
         </div>

@@ -1,7 +1,7 @@
 use crate::api::fetch_rows;
 use crate::config::Capability;
 use crate::game_state::{parse_game_state, GameState};
-use crate::model::{InstallJobMsg, LaunchSession, ReceiverVolume, Row, RowsUpdated};
+use crate::model::{Download, DownloadsMsg, InstallJobMsg, LaunchSession, ReceiverVolume, Row, RowsUpdated};
 use futures::StreamExt;
 use gloo_net::websocket::{futures::WebSocket, Message};
 use gloo_timers::future::TimeoutFuture;
@@ -42,6 +42,12 @@ pub fn parse_launch_session(text: &str) -> Option<LaunchSession> {
 pub fn parse_install_job(text: &str) -> Option<InstallJobMsg> {
     let msg: InstallJobMsg = serde_json::from_str(text).ok()?;
     (msg.msg_type == "install_job").then_some(msg)
+}
+
+/// Parses a `/ws` message as the download snapshot; `None` for anything else.
+pub fn parse_downloads(text: &str) -> Option<std::collections::HashMap<String, Download>> {
+    let msg: DownloadsMsg = serde_json::from_str(text).ok()?;
+    (msg.msg_type == "downloads").then_some(msg.items)
 }
 
 /// Parses a `/ws` message as the receiver's volume; `None` for anything else.
@@ -124,18 +130,22 @@ where
 /// can't open, keep trying and catch up on rows meanwhile: launch and install progress
 /// only ever arrive here, so a client that settled for polling would stop seeing them.
 /// What the gaming PC says of a streamed game goes to `on_game_state`.
-pub fn spawn_live_updates<F, L, I, G>(
+/// Download progress for incoming films and series goes to `on_downloads`.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_live_updates<F, L, I, G, D>(
     base: String,
     caps: Vec<Capability>,
     on_rows: F,
     on_launch: L,
     on_install: I,
     on_game_state: G,
+    on_downloads: D,
 ) where
     F: Fn(Vec<Row>) + Clone + 'static,
     L: Fn(LaunchSession) + 'static,
     I: Fn(InstallJobMsg) + 'static,
     G: Fn(GameState) + 'static,
+    D: Fn(std::collections::HashMap<String, Download>) + 'static,
 {
     spawn_local(async move {
         loop {
@@ -156,6 +166,10 @@ pub fn spawn_live_updates<F, L, I, G>(
                         }
                         if let Some(state) = parse_game_state(&text) {
                             on_game_state(state);
+                            continue;
+                        }
+                        if let Some(downloads) = parse_downloads(&text) {
+                            on_downloads(downloads);
                             continue;
                         }
                         if is_refetch_signal(&text) {
