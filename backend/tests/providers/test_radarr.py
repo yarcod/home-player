@@ -172,3 +172,28 @@ class TestRadarrWhyNotHere:
             rows = await provider.poll()
         # Degrades to "searching" rather than losing the row.
         assert rows[0].items[0].metadata["request_state"] == "searching"
+
+    async def test_a_queued_film_off_the_calendar_still_shows(self, provider):
+        # Released years ago, so not on the calendar, but on its way all the same.
+        old = self._movie(id=808, title="The Super Mario Galaxy Movie", tmdbId=1, digitalRelease="2026-05-01")
+        items = await self._items(provider, [], queue_records=[{"movieId": 808, "movie": old}])
+        assert [i.title for i in items] == ["The Super Mario Galaxy Movie"]
+        assert items[0].metadata["request_state"] == "downloading"
+
+    async def test_a_queued_film_on_the_calendar_is_not_doubled(self, provider):
+        items = await self._items(provider, [self._movie()],
+                                  queue_records=[{"movie": self._movie()}])
+        assert len(items) == 1
+
+    async def test_queue_progress_is_keyed_by_tmdb(self, provider):
+        record = {"movie": self._movie(), "status": "downloading", "size": 100, "sizeleft": 40,
+                  "trackedDownloadState": "downloading", "trackedDownloadStatus": "ok"}
+
+        async def fake_get(path, **params):
+            assert params.get("includeMovie") == "true"
+            return {"records": [record]}
+
+        with patch.object(provider, "_get", new=fake_get):
+            progress = await provider.queue_progress()
+        assert progress["tmdb:1315772"]["percent"] == 60.0
+        assert progress["tmdb:1315772"]["state"] == "downloading"

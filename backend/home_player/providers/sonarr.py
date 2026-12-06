@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 
 from home_player.models import Action, ActionCandidate, ActionType, Capability, CardStyle, Item, ItemType, Row
+from home_player.downloads import progress_by_identity
 from home_player.providers import Provider
 
 logger = logging.getLogger(__name__)
@@ -135,6 +136,19 @@ class SonarrProvider(Provider):
     async def teardown(self) -> None:
         await self._client.aclose()
 
+    async def _queue_records(self) -> list[dict]:
+        """Episodes Sonarr is fetching right now, each with series and episode attached."""
+        queue = await self._get("/api/v3/queue", pageSize=200,
+                                includeSeries="true", includeEpisode="true")
+        return list(queue.get("records", [])) if isinstance(queue, dict) else []
+
+    async def queue_progress(self) -> dict[str, dict]:
+        """Progress per series, keyed as the upcoming composer keys it."""
+        def key(record: dict) -> str | None:
+            tvdb = (record.get("series") or {}).get("tvdbId")
+            return f"tvdb:{tvdb}" if tvdb else None
+        return progress_by_identity((key(r), r) for r in await self._queue_records())
+
     async def poll(self) -> list[Row]:
         now = _now()
         start = now.strftime("%Y-%m-%d")
@@ -152,11 +166,31 @@ class SonarrProvider(Provider):
                 continue
             by_series.setdefault(series_id, []).append(episode)
 
-        items = [
-            _series_item(series_id, episodes)
-            for series_id, episodes in by_series.items()
-            if any(_air_date(episode) <= show_until for episode in episodes)
-        ]
+        try:
+            records = await self._queue_records()
+        except Exception:
+            logger.warning("Sonarr queue lookup failed; treating nothing as downloading")
+            records = []
+        # Episodes coming down now belong on the row whatever their air date:
+        # a back-catalogue season grabbed today is as much "on its way".
+        queued: dict[int, list[dict]] = {}
+        for record in records:
+            series, episode = record.get("series"), record.get("episode")
+            series_id = record.get("seriesId") or (series or {}).get("id")
+            if not series_id or not (series or {}).get("title") or not episode:
+                continue
+            queued.setdefault(series_id, []).append({**episode, "series": series, "hasFile": False})
+
+        items = []
+        for series_id, episodes in by_series.items():
+            if series_id in queued or any(_air_date(e) <= show_until for e in episodes):
+                items.append(_series_item(series_id, episodes))
+        for series_id, episodes in queued.items():
+            if series_id not in by_series:
+                items.append(_series_item(series_id, episodes))
+        for item in items:
+            if int(item.id.rsplit(":", 1)[1]) in queued:
+                item.metadata["request_state"] = "downloading"
 
         if not items:
             return []
