@@ -91,6 +91,26 @@ fn back_clears_then_closes() {
 }
 
 #[wasm_bindgen_test]
+fn nothing_found_holds_while_typing_on() {
+    let mut s = SearchState::default();
+    s.type_text("zz", 0.0);
+    let q = s.tick(400.0).unwrap();
+    s.accept_local(q.id, vec![]);
+    s.accept_wishes(q.id, vec![], false);
+    assert!(s.found_nothing());
+    // Another key: the line stays until a newer answer says otherwise.
+    s.type_text("zzz", 500.0);
+    assert!(s.found_nothing(), "no blink on a keystroke");
+    let q = s.tick(900.0).unwrap();
+    assert!(s.found_nothing(), "nor while the query is in flight");
+    s.accept_local(q.id, vec![item("a")]);
+    assert!(!s.found_nothing(), "an answer with hits replaces it");
+    // Emptying the field takes it away at once.
+    s.type_text("", 1000.0);
+    assert!(!s.found_nothing());
+}
+
+#[wasm_bindgen_test]
 fn emptying_the_field_fires_nothing() {
     let mut s = SearchState::default();
     s.type_text("a", 0.0);
@@ -254,6 +274,16 @@ fn app() -> web_sys::Element {
         APP.set(true);
         let win = web_sys::window().unwrap();
         js_sys::Reflect::set(&win, &"__HOMEPLAYER_BACKEND__".into(), &"http://127.0.0.1:1".into()).unwrap();
+        // One row with one card and no hero; nothing else answers.
+        js_sys::eval(r#"
+            window.__realFetch = window.__realFetch || window.fetch;
+            window.fetch = function (input) {
+                const url = typeof input === "string" ? input : input.url;
+                if (new URL(url).pathname !== "/rows") return Promise.reject(new TypeError("offline"));
+                const body = '[{"id":"r","title":"R","card_style":"poster","priority":1,"items":[{"id":"x","title":"X","type":"app","action":{"type":"exec","value":"x"}}]}]';
+                return Promise.resolve(new Response(body, { status: 200, headers: { "content-type": "application/json" } }));
+            };
+        "#).unwrap();
         let c = container();
         c.set_class_name("");
         c.set_id("search-app");
@@ -340,6 +370,30 @@ async fn the_search_button_opens_search() {
     assert_eq!(field(&root).expect("search opened").value(), "");
     home();
     TimeoutFuture::new(50).await;
+}
+
+/// With no hero, Up off the first row reaches the button, and the row's card
+/// stops looking focused.
+#[wasm_bindgen_test]
+async fn the_search_button_takes_the_look_of_focus_from_the_row() {
+    let root = app();
+    let card = || root.query_selector("[data-testid=card-poster][data-item=x]").unwrap();
+    for _ in 0..40 {
+        if card().is_some() { break }
+        TimeoutFuture::new(50).await;
+    }
+    home();
+    TimeoutFuture::new(50).await;
+    let card = card().expect("the row rendered");
+    assert!(card.class_list().contains("focused"), "the row's first card starts focused");
+    js_sys::eval(r#"window.__HOMEPLAYER_INPUT__({ dir: "up", source: "test" })"#).unwrap();
+    TimeoutFuture::new(50).await;
+    let button = root.query_selector("[data-testid=search-button]").unwrap().unwrap();
+    assert!(button.class_list().contains("focused"));
+    assert!(!card.class_list().contains("focused"), "only the button looks focused");
+    js_sys::eval(r#"window.__HOMEPLAYER_INPUT__({ dir: "down", source: "test" })"#).unwrap();
+    TimeoutFuture::new(50).await;
+    assert!(card.class_list().contains("focused"));
 }
 
 #[wasm_bindgen_test]

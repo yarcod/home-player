@@ -194,6 +194,16 @@ where
             match field_key(&e.key()) {
                 FieldKey::Dir(dir) => {
                     e.prevent_default();
+                    if e.key() == "Enter" {
+                        // The field spent this OK on leaving for the first
+                        // result. Its repeats and release land there, outside
+                        // the field, and must not select it too.
+                        if let SelectKey::Down(old) =
+                            std::mem::replace(&mut *select_down.borrow_mut(), SelectKey::LongFired)
+                        {
+                            old.clear();
+                        }
+                    }
                     cb2(dir);
                 }
                 FieldKey::Swallow => e.prevent_default(),
@@ -246,7 +256,7 @@ where
 
     let cb_up = on_dir.clone();
     let keyup_fn = Closure::<dyn Fn(KeyboardEvent)>::new(move |e: KeyboardEvent| {
-        if key_to_direction(&e.key()) != Some(Direction::Select) || typing_in_field() {
+        if key_to_direction(&e.key()) != Some(Direction::Select) {
             return;
         }
         e.prevent_default();
@@ -255,7 +265,8 @@ where
                 timer.clear();
                 cb_up(Direction::Select);
             }
-            // The menu already opened; this release is not a Select.
+            // The menu already opened, or a text field spent the press:
+            // this release is not a Select.
             SelectKey::LongFired | SelectKey::Up => {}
         }
     });

@@ -37,6 +37,9 @@ pub struct SearchState {
     wishes_unavailable: bool,
     local_answered: bool,
     wishes_answered: bool,
+    /// What the "nothing found" line shows. It changes only when an answer
+    /// arrives or the field empties, never on a keystroke, so it can't blink.
+    nothing_shown: bool,
 }
 
 /// Whether two result lists hold the same items in the same order. Results
@@ -62,14 +65,10 @@ impl SearchState {
         self.wishes_unavailable
     }
 
-    /// Both answers are in for the current text, and neither found anything.
+    /// The last answers for the field found nothing at all. Held while more
+    /// is typed, until a newer answer says otherwise.
     pub fn found_nothing(&self) -> bool {
-        !self.text.trim().is_empty()
-            && self.pending_since.is_none()
-            && self.local_answered
-            && self.wishes_answered
-            && self.local.is_empty()
-            && self.wishes.is_empty()
+        self.nothing_shown
     }
 
     /// The field now says `text`. A change restarts the pause; the query to
@@ -120,6 +119,7 @@ impl SearchState {
         }
         self.local = items;
         self.local_answered = true;
+        self.settle_nothing();
         true
     }
 
@@ -131,6 +131,7 @@ impl SearchState {
         self.wishes = items;
         self.wishes_unavailable = unavailable;
         self.wishes_answered = true;
+        self.settle_nothing();
         true
     }
 
@@ -143,6 +144,16 @@ impl SearchState {
         self.pending_since = None;
         self.forget_results();
         BackOutcome::Cleared
+    }
+
+    /// After an answer: hits clear the line at once; it shows once both
+    /// answers are in and both are empty.
+    fn settle_nothing(&mut self) {
+        if !self.local.is_empty() || !self.wishes.is_empty() {
+            self.nothing_shown = false;
+        } else if self.local_answered && self.wishes_answered {
+            self.nothing_shown = true;
+        }
     }
 
     fn issue(&mut self) -> Query {
@@ -163,5 +174,6 @@ impl SearchState {
         self.local.clear();
         self.wishes.clear();
         self.wishes_unavailable = false;
+        self.nothing_shown = false;
     }
 }

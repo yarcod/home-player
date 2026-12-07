@@ -217,3 +217,27 @@ fn pointer_clicks_are_not_key_presses() {
     btn.click();
     assert_eq!(*clicks.borrow(), 1);
 }
+
+/// OK in a text field leaves it for the first result. Held, its repeats and
+/// release land outside the field and must not also activate that result.
+#[wasm_bindgen_test]
+async fn held_ok_in_a_field_never_selects_where_it_lands() {
+    let seen = recorder();
+    let doc = gloo_utils::document();
+    let input = doc.create_element("input").unwrap().dyn_into::<web_sys::HtmlInputElement>().unwrap();
+    doc.body().unwrap().append_child(&input).unwrap();
+    input.focus().unwrap();
+    key("keydown", "Enter", false);
+    assert_eq!(*seen.borrow(), vec![Direction::Down]);
+    // The app has moved focus onto the first result.
+    input.blur().unwrap();
+    input.remove();
+    key("keydown", "Enter", true);
+    key("keyup", "Enter", false);
+    TimeoutFuture::new(600).await;
+    assert_eq!(*seen.borrow(), vec![Direction::Down], "no Select, and no long-press Menu");
+    // The next press is an ordinary one again.
+    key("keydown", "Enter", false);
+    key("keyup", "Enter", false);
+    assert_eq!(*seen.borrow(), vec![Direction::Down, Direction::Select]);
+}

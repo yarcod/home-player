@@ -2342,7 +2342,8 @@ pub fn App() -> impl IntoView {
                             focus.set(Focus { row: idx, col, on_hero: false });
                         });
                         view! { <ContentRow row base=base.clone() row_index=idx focus
-                                            on_select on_hover /> }
+                                            on_select on_hover
+                                            away=Signal::derive(move || search_button.get()) /> }
                      }
                  } />
             </div>
