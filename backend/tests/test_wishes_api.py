@@ -60,7 +60,7 @@ async def test_wish_posts_as_tv_user():
     assert json.loads(req.content) == {"mediaType": "tv", "mediaId": 1399, "seasons": "all"}
 
 
-async def test_wish_movie_has_no_seasons_and_no_user_header_when_unset():
+async def test_wish_without_wish_user_is_503_and_never_calls_seerr():
     seen = []
 
     def handler(req):
@@ -69,8 +69,21 @@ async def test_wish_movie_has_no_seasons_and_no_user_header_when_unset():
 
     s = await _seerr(handler, wish_user_id=None)
     r = TestClient(_app(s)).post("/wishes", json={"media_type": "movie", "tmdb_id": 603})
+    assert r.status_code == 503
+    assert r.json()["detail"] == "wishes not configured"
+    assert seen == []
+
+
+async def test_wish_movie_has_no_seasons():
+    seen = []
+
+    def handler(req):
+        seen.append(req)
+        return httpx.Response(201, json={"id": 5})
+
+    s = await _seerr(handler)
+    r = TestClient(_app(s)).post("/wishes", json={"media_type": "movie", "tmdb_id": 603})
     assert r.status_code == 200
-    assert "x-api-user" not in seen[0].headers
     assert json.loads(seen[0].content) == {"mediaType": "movie", "mediaId": 603}
 
 
@@ -106,7 +119,10 @@ async def test_wish_repolls_upcoming_then_notifies():
     app.state.wish_notifier = Notifier()
     r = await _post(app, {"media_type": "movie", "tmdb_id": 1})
     assert r.status_code == 200
-    await asyncio.sleep(0)
+    for _ in range(100):
+        if got:
+            break
+        await asyncio.sleep(0.01)
     assert polls
     assert got == [(3, "movie", 1)]
 

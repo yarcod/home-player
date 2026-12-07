@@ -1366,6 +1366,11 @@ def create_app(
         seerr = registry.get("jellyseerr") if registry else None
         if seerr is None:
             raise HTTPException(status_code=404, detail="Wishes are not configured")
+        if seerr.wish_user_id is None:
+            # Without a wish user the request would go in as the key's owner
+            # and be auto-approved: refuse rather than skip an adult's approval.
+            logger.warning("POST /wishes refused: jellyseerr wish_user_id is not set")
+            raise HTTPException(status_code=503, detail="wishes not configured")
         try:
             request_id = await seerr.wish(body.media_type, body.tmdb_id, seerr.wish_user_id)
         except Exception:
