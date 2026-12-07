@@ -251,13 +251,43 @@ a small CUDA model that fits beside NInfer. The heavy swap stays for
 FreeLingo sessions only. That choice is left to the builder, with the
 measurements.
 
-### 6.4 Config
+### 6.4 Telling the adults: Home Assistant notifications
+
+The household does not use the Seerr app. Approval goes through Home
+Assistant, which is also where other phone notifications are wanted.
+
+- After a successful `POST /wishes`, the backend sends an **actionable
+  notification** through HA (`notify.<service>` per adult, from config). The
+  title is "Ny önskan" ("new wish") and the body holds the title and year,
+  with the poster as the image. There are two buttons:
+  **Godkänn** (approve) → `HP_WISH_APPROVE_<requestId>` and
+  **Neka** (decline) → `HP_WISH_DECLINE_<requestId>`. Tapping the
+  notification itself opens Seerr's page for the request (`clickAction` /
+  `url`), which works even if nothing else does.
+- The backend subscribes to HA's websocket for
+  `mobile_app_notification_action` events. It acts only on its own
+  `HP_WISH_*` actions and calls Seerr
+  `POST /api/v1/request/{id}/approve|decline` with the admin key. Then it
+  refreshes the jellyseerr provider and replaces the notification (same
+  `tag`) with "Godkänd" or "Nekad". The connection is outbound from the
+  backend, as with the arr SignalR feed: nothing on the LAN has to reach the
+  TV box.
+- **Known gap:** if the HTPC is asleep when a parent taps a button, the event
+  is lost, because HA does not replay events. The tap-to-open-Seerr path
+  covers that case. When the backend reconnects, it re-reads pending
+  requests, so the TV is never wrong for long.
+- All HA calls stay in `home_assistant.py` behind `HomeControl`, as
+  established in the HA dashboard work.
+
+### 6.5 Config
 
 New keys in `~/.config/home-player/config.yaml`:
 
 - under `jellyseerr`: `wish_user_id` (the Seerr user that wishes are made
   as), `max_certification` (default `15`), `decline_cooldown_days`
   (default `30`);
+- under `home_assistant`: `wish_notify` (a list of notify services, e.g.
+  `notify.mobile_app_pixel_8`); empty means no notifications;
 - a new `voice` section: `gateway_url` (`http://<ai-vm>:8090`), `device_name`
   (`BLE Remote`), `timeout_s`.
 
@@ -282,6 +312,8 @@ absent, "Kan önskas" never shows.
 - Wishes from the TV need approval from an adult on a phone (option 2). There
   is no PIN or profile yet.
 - Typing uses the remote's physical keyboard, with no on-screen keyboard.
+- The adults are told through Home Assistant phone notifications, not the
+  Seerr app.
 - Speech recognition runs on the always-on AI VM.
 - Results update while typing, after a deliberate pause.
 - The voice key works on the home screen and over a paused film. In Android
@@ -306,6 +338,3 @@ place.
 - Where exactly the search button sits relative to the update notice.
 - Debounce length and ranking tie-breaks, tuned on the TV.
 - The resident-model choice on the AI VM (§6.3), driven by measurement.
-- Whether Seerr already notifies approvers on a new pending request (its
-  notification agents), or whether a Home Assistant phone notification
-  should be added. Approval only works if an adult notices the wish.
