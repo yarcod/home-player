@@ -28,6 +28,7 @@ from home_player.art_cache import MAX_PROXY_SIZE, ArtCache
 from home_player.cache import RowCache
 from home_player.capabilities import parse_client_capabilities
 from home_player.cec import CecError, CecTv
+from home_player.voice import Recorder, VoiceUnavailable, find_capture_device, transcribe
 from home_player.config import AppConfig, load_config
 from home_player.downloads import DownloadWatcher, WakeWatcher
 from home_player.arr_events import ArrEvents
@@ -359,6 +360,9 @@ def create_app(
     cec_tv: CecTv | None = None,
     game_states: GameStateRelay | None = None,
     evening_clock: Callable[[], datetime] | None = None,
+    voice_recorder: Recorder | None = None,
+    voice_client: httpx.AsyncClient | None = None,
+    voice_cards: Callable[[], str] | None = None,
 ) -> FastAPI:
     _cache = cache or RowCache()
     _config = config or AppConfig()
@@ -1370,6 +1374,48 @@ def create_app(
         ordered = film_items + rank_local(q, matched)
         resolved = (resolve_item(i, caps) for i in ordered)
         return {"items": [i.model_dump(exclude={"actions"}) for i in resolved if i is not None]}
+
+    _voice_cfg = _config.voice
+    _recorder = voice_recorder or (
+        Recorder(max_s=_voice_cfg.max_s, silence_s=_voice_cfg.silence_s) if _voice_cfg else None
+    )
+    _voice_http = voice_client or httpx.AsyncClient()
+
+    def _read_cards() -> str:
+        try:
+            return Path("/proc/asound/cards").read_text()
+        except OSError:
+            return ""
+
+    @app.post("/voice/start", status_code=204)
+    async def voice_start():
+        """Start recording the remote's microphone (key down)."""
+        if _voice_cfg is None or _recorder is None:
+            raise HTTPException(status_code=503, detail="voice unavailable")
+        device = find_capture_device(_voice_cfg.device_name, (voice_cards or _read_cards)())
+        if device is None:
+            raise HTTPException(status_code=503, detail="voice unavailable")
+        await _recorder.start(device)
+
+    @app.post("/voice/stop")
+    async def voice_stop(wait: bool = False, to: str | None = None):
+        """Stop recording and return what was said. `wait` lets the recording
+        end itself (silence or the cap) when the key sends no release; `to` is
+        accepted for the Android shell, which types the text itself."""
+        if _voice_cfg is None or _recorder is None:
+            raise HTTPException(status_code=503, detail="voice unavailable")
+        if wait and _recorder.recording:
+            try:
+                await asyncio.wait_for(_recorder.done.wait(), _voice_cfg.max_s + 1)
+            except asyncio.TimeoutError:
+                pass
+        wav = await _recorder.stop()
+        if not wav:
+            return {"text": ""}
+        try:
+            return {"text": await transcribe(_voice_http, _voice_cfg, wav)}
+        except VoiceUnavailable:
+            raise HTTPException(status_code=503, detail="voice unavailable")
 
     @app.post("/wishes")
     async def post_wish(body: WishBody):

@@ -1,0 +1,170 @@
+"""Voice search: record the remote's microphone, transcribe on the AI gateway.
+
+arecord streams raw 16 kHz mono PCM; it is read in 100 ms chunks so the
+recording can end itself once someone has spoken and then gone quiet. The WAV
+header is added here, when the recording stops.
+"""
+
+from __future__ import annotations
+
+import array
+import asyncio
+import io
+import logging
+import math
+import re
+import wave
+from collections.abc import Callable
+from typing import Any
+
+import httpx
+
+from home_player.config import VoiceConfig
+
+logger = logging.getLogger(__name__)
+
+SAMPLE_RATE = 16000
+CHUNK_SECONDS = 0.1
+CHUNK_BYTES = int(SAMPLE_RATE * 2 * CHUNK_SECONDS)  # S16_LE mono
+# RMS (of 32768) above which a chunk counts as speech.
+SPEECH_RMS = 500
+
+_CARD_LINE = re.compile(r"^\s*\d+\s+\[(\S+)\s*\]:(.*)$")
+
+
+class VoiceUnavailable(Exception):
+    """The transcription gateway cannot be reached or refused."""
+
+
+def find_capture_device(name: str, cards_text: str) -> str | None:
+    """The ALSA device of the card whose name mentions `name` (not its index)."""
+    needle = name.lower()
+    card: str | None = None
+    block: list[str] = []
+
+    def hit() -> str | None:
+        if card is not None and needle in " ".join(block).lower():
+            return f"hw:CARD={card}"
+        return None
+
+    for line in cards_text.splitlines():
+        m = _CARD_LINE.match(line)
+        if m:
+            if (found := hit()) is not None:
+                return found
+            card, block = m.group(1), [m.group(2)]
+        else:
+            block.append(line)
+    return hit()
+
+
+def _rms(chunk: bytes) -> float:
+    samples = array.array("h")
+    samples.frombytes(chunk[: len(chunk) // 2 * 2])
+    if not samples:
+        return 0.0
+    return math.sqrt(sum(s * s for s in samples) / len(samples))
+
+
+async def _spawn_arecord(device: str) -> Any:
+    return await asyncio.create_subprocess_exec(
+        "arecord", "-D", device, "-f", "S16_LE", "-r", str(SAMPLE_RATE), "-c", "1", "-t", "raw",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+
+
+class Recorder:
+    def __init__(self, spawn: Callable[[str], Any] | None = None, *, max_s: float = 6,
+                 silence_s: float = 1):
+        self._spawn = spawn or _spawn_arecord
+        self.max_s = max_s
+        self.silence_s = silence_s
+        self.done = asyncio.Event()
+        self.recording = False
+        self._proc: Any = None
+        self._task: asyncio.Task | None = None
+        self._pcm = bytearray()
+
+    async def _kill(self) -> None:
+        task, proc = self._task, self._proc
+        self._task = self._proc = None
+        if task is not None and task is not asyncio.current_task():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        if proc is not None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+
+    async def start(self, device: str) -> None:
+        await self._kill()
+        self._pcm = bytearray()
+        self.done = asyncio.Event()
+        proc = self._spawn(device)
+        if asyncio.iscoroutine(proc):
+            proc = await proc
+        self._proc = proc
+        self.recording = True
+        self._task = asyncio.create_task(self._read(proc, self.done, self._pcm))
+
+    async def _read(self, proc: Any, done: asyncio.Event, pcm: bytearray) -> None:
+        heard = False
+        quiet = 0.0
+        elapsed = 0.0
+        try:
+            while True:
+                try:
+                    chunk = await proc.stdout.readexactly(CHUNK_BYTES)
+                except asyncio.IncompleteReadError as e:
+                    pcm.extend(e.partial)
+                    break
+                pcm.extend(chunk)
+                elapsed += CHUNK_SECONDS
+                if _rms(chunk) >= SPEECH_RMS:
+                    heard, quiet = True, 0.0
+                else:
+                    quiet += CHUNK_SECONDS
+                if elapsed >= self.max_s - 1e-9 or (heard and quiet >= self.silence_s - 1e-9):
+                    break
+        finally:
+            done.set()
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+
+    async def stop(self) -> bytes:
+        """End the recording and return it as WAV; b"" if nothing was recorded."""
+        if not self.recording:
+            return b""
+        self.recording = False
+        await self._kill()
+        pcm = bytes(self._pcm)
+        self._pcm = bytearray()
+        if not pcm:
+            return b""
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(SAMPLE_RATE)
+            w.writeframes(pcm)
+        return buf.getvalue()
+
+
+async def transcribe(client: httpx.AsyncClient, cfg: VoiceConfig, wav: bytes) -> str:
+    try:
+        resp = await client.post(
+            f"{cfg.gateway_url.rstrip('/')}/asr",
+            params={"language": cfg.language, "purpose": "search"},
+            files={"audio_file": ("voice.wav", wav, "audio/wav")},
+            timeout=cfg.timeout_s,
+        )
+        resp.raise_for_status()
+        return str(resp.json().get("text", "")).strip()
+    except (httpx.HTTPError, ValueError) as e:
+        logger.warning("Transcription failed: %s", e)
+        raise VoiceUnavailable(str(e)) from e

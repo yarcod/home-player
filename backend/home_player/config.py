@@ -203,6 +203,17 @@ class SystemConfig(BaseModel):
     update_state_path: str = "/var/lib/htpc-update/state.json"
 
 
+class VoiceConfig(BaseModel):
+    """Voice search: record the remote's mic here, transcribe on the AI gateway."""
+
+    gateway_url: str
+    device_name: str = "BLE Remote"
+    timeout_s: float = 8
+    max_s: float = 6
+    silence_s: float = 1
+    language: str = "sv"
+
+
 class AppConfig(BaseModel):
     backend: BackendConfig = Field(default_factory=BackendConfig)
     providers: dict[str, dict] = Field(default_factory=dict)
@@ -221,6 +232,8 @@ class AppConfig(BaseModel):
     # Optional: the living room dims for films and games started after dark.
     # Absent means no evening lighting; it also needs Home Assistant.
     evening_lights: EveningConfig | None = None
+    # Optional: voice search from the remote's microphone. Absent disables it.
+    voice: VoiceConfig | None = None
 
 
 def load_config(path: Path) -> AppConfig:

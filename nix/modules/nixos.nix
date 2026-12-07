@@ -149,6 +149,16 @@ in
       '';
     };
 
+    voice = {
+      enable = mkEnableOption "voice search from the remote's microphone";
+      gatewayUrl = mkOption {
+        type = types.str;
+        default = "";
+        example = "http://ai.edholm.cc:8000";
+        description = "Base URL of the AI gateway that transcribes the recording (`/asr`).";
+      };
+    };
+
     remote.wakeUsbIds = mkOption {
       type = types.listOf (types.strMatching "[0-9a-f]{4}:[0-9a-f]{4}");
       default = [ ];
@@ -238,6 +248,15 @@ in
           path = [ pkgs.v4l-utils ];
           # /dev/cecN is root:video 0660.
           serviceConfig.SupplementaryGroups = [ "video" ];
+        };
+      })
+
+      (mkIf cfg.voice.enable {
+        services.home-player.settings.voice.gateway_url = lib.mkDefault cfg.voice.gatewayUrl;
+        systemd.services.home-player-backend = {
+          path = [ pkgs.alsa-utils ];
+          # /dev/snd/* is root:audio 0660.
+          serviceConfig.SupplementaryGroups = [ "audio" ];
         };
       })
 
