@@ -113,6 +113,8 @@ def _provider(handler) -> JellyfinProvider:
     p._client = httpx.AsyncClient(base_url="http://jf", transport=httpx.MockTransport(handler))
     p._library_cache = {}
     p._library_fetches = {}
+    p._ids_cache = None
+    p._ids_fetch = None
     return p
 
 

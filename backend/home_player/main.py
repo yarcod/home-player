@@ -58,6 +58,7 @@ from home_player.letters import letter_starts, sort_key
 from home_player.models import ActionType, Item, ItemType
 from home_player.providers.waydroid import DEFAULT_ICON_DIR as DEFAULT_WAYDROID_ICON_DIR
 from home_player.providers.waydroid import icon_path
+from home_player.search import fold, match_tier, rank_local
 from home_player.settings_store import SettingsStore
 from home_player.resolve import resolve_item, resolve_rows
 from home_player.sunshine import (
@@ -1311,6 +1312,47 @@ def create_app(
             "total": len(items),
             "items": [i.model_dump(exclude={"actions"}) for i in page if i is not None],
         }
+
+    @app.get("/search/local")
+    async def search_local(q: str = "", x_client_capabilities: str | None = Header(default=None)):
+        """Films and series from Jellyfin, then games, then apps, matching q.
+
+        Every source is fail-soft: one being down only thins the answer.
+        """
+        if len(fold(q)) < 2:
+            return {"items": []}
+
+        film_items: list[Item] = []
+        jellyfin = registry.get("jellyfin") if registry else None
+        if jellyfin is not None:
+            try:
+                film_items = await jellyfin.search(q)
+            except Exception:
+                logger.warning("Jellyfin search failed; answering without it", exc_info=True)
+
+        others: list[Item] = []
+        gamesync = registry.get("gamesync") if registry else None
+        catalogue = getattr(gamesync, "catalogue", None)
+        if catalogue:
+            try:
+                others.extend(catalogue())
+            except Exception:
+                logger.warning("Game catalogue search failed", exc_info=True)
+        for row in _cache.get_all(order=_config.rows.order, hide_empty=True):
+            others.extend(i for i in row.items if i.type == ItemType.APP)
+
+        seen: set[str] = set()
+        unique: list[Item] = []
+        for item in others:
+            if item.id not in seen:
+                seen.add(item.id)
+                unique.append(item)
+        matched = [i for i in unique if match_tier(q, i.title) is not None]
+
+        caps = parse_client_capabilities(x_client_capabilities)
+        ordered = film_items + rank_local(q, matched)
+        resolved = (resolve_item(i, caps) for i in ordered)
+        return {"items": [i.model_dump(exclude={"actions"}) for i in resolved if i is not None]}
 
     @app.get("/catalogue")
     async def get_catalogue(
