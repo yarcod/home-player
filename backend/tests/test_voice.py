@@ -217,3 +217,58 @@ async def test_stop_gateway_down_is_503():
     await asyncio.sleep(0.05)
     r = await _call(app, "/voice/stop")
     assert r.status_code == 503 and r.json() == {"detail": "voice unavailable"}
+
+
+async def test_concurrent_starts_leave_one_live_process():
+    procs = []
+
+    async def slow_spawn(dev):
+        await asyncio.sleep(0.01)
+        p = FakeProc()
+        procs.append(p)
+        return p
+
+    r = Recorder(spawn=slow_spawn)
+    await asyncio.gather(r.start("d"), r.start("d"))
+    assert len(procs) == 2
+    assert procs[0].killed and not procs[1].killed
+    await r.stop()
+    assert procs[1].killed
+
+
+async def test_stop_racing_start_does_not_lose_the_recording():
+    procs = []
+
+    async def slow_spawn(dev):
+        await asyncio.sleep(0.01)
+        p = FakeProc()
+        procs.append(p)
+        return p
+
+    r = Recorder(spawn=slow_spawn)
+    start = asyncio.create_task(r.start("d"))
+    await asyncio.sleep(0)
+    stop = asyncio.create_task(r.stop())
+    await start
+    assert await stop == b""  # stop ran after start finished, nothing heard
+    assert not r.recording and procs[0].killed
+
+
+async def test_missing_arecord_is_503_and_resets():
+    def spawn(dev):
+        raise FileNotFoundError("arecord")
+
+    app, _ = _app()
+    rec = Recorder(spawn=spawn, max_s=1.0)
+    app2 = create_app(cache=RowCache(), config=AppConfig(voice=_cfg()), voice_recorder=rec,
+                      voice_client=httpx.AsyncClient(), voice_cards=lambda: CARDS)
+    assert (await _call(app2, "/voice/start")).status_code == 503
+    assert not rec.recording
+
+
+@pytest.mark.parametrize("payload", [[1], {"nope": 1}, {"text": 5}, "x"])
+async def test_odd_gateway_reply_is_voice_unavailable(payload):
+    h = lambda r: httpx.Response(200, json=payload)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(h)) as c:
+        with pytest.raises(VoiceUnavailable):
+            await transcribe(c, _cfg(), b"x")

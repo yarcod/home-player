@@ -1395,7 +1395,10 @@ def create_app(
         device = find_capture_device(_voice_cfg.device_name, (voice_cards or _read_cards)())
         if device is None:
             raise HTTPException(status_code=503, detail="voice unavailable")
-        await _recorder.start(device)
+        try:
+            await _recorder.start(device)
+        except VoiceUnavailable:
+            raise HTTPException(status_code=503, detail="voice unavailable")
 
     @app.post("/voice/stop")
     async def voice_stop(wait: bool = False, to: str | None = None):

@@ -85,6 +85,8 @@ class Recorder:
         self._proc: Any = None
         self._task: asyncio.Task | None = None
         self._pcm = bytearray()
+        # start and stop touch the process across awaits; one at a time.
+        self._lock = asyncio.Lock()
 
     async def _kill(self) -> None:
         task, proc = self._task, self._proc
@@ -100,15 +102,22 @@ class Recorder:
             await proc.wait()
 
     async def start(self, device: str) -> None:
-        await self._kill()
-        self._pcm = bytearray()
-        self.done = asyncio.Event()
-        proc = self._spawn(device)
-        if asyncio.iscoroutine(proc):
-            proc = await proc
-        self._proc = proc
-        self.recording = True
-        self._task = asyncio.create_task(self._read(proc, self.done, self._pcm))
+        """Begin recording, ending any recording in progress first."""
+        async with self._lock:
+            await self._kill()
+            self.recording = False
+            pcm = self._pcm = bytearray()
+            done = self.done = asyncio.Event()
+            try:
+                proc = self._spawn(device)
+                if asyncio.iscoroutine(proc):
+                    proc = await proc
+            except OSError as e:
+                logger.warning("Could not start arecord: %s", e)
+                raise VoiceUnavailable(str(e)) from e
+            self._proc = proc
+            self.recording = True
+            self._task = asyncio.create_task(self._read(proc, done, pcm))
 
     async def _read(self, proc: Any, done: asyncio.Event, pcm: bytearray) -> None:
         heard = False
@@ -138,6 +147,10 @@ class Recorder:
 
     async def stop(self) -> bytes:
         """End the recording and return it as WAV; b"" if nothing was recorded."""
+        async with self._lock:
+            return await self._stop()
+
+    async def _stop(self) -> bytes:
         if not self.recording:
             return b""
         self.recording = False
@@ -164,7 +177,11 @@ async def transcribe(client: httpx.AsyncClient, cfg: VoiceConfig, wav: bytes) ->
             timeout=cfg.timeout_s,
         )
         resp.raise_for_status()
-        return str(resp.json().get("text", "")).strip()
+        body = resp.json()
+        text = body.get("text") if isinstance(body, dict) else None
+        if not isinstance(text, str):
+            raise ValueError("gateway reply has no text")
+        return text.strip()
     except (httpx.HTTPError, ValueError) as e:
         logger.warning("Transcription failed: %s", e)
         raise VoiceUnavailable(str(e)) from e
