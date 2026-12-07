@@ -273,22 +273,22 @@ def test_certifications():
 
 ### Task 9: Shell: the voice key
 
+> **Revised 2026-12-07** (owner: press to start, the input ends when the utterance ends). There is no release event and no `VoiceEnd`.
+
 **Files:**
-- Modify: `shell/core/src/input/mapping.rs` (`KEY_VOICE` const from Task 1, `RemoteKey::Voice`, `Dir::Voice`, `Dir::VoiceEnd` with `as_str` `"voice"` / `"voice-end"`), `shell/src-tauri/src/input/remote.rs` (`RemoteEvent::VoiceReleased`), `shell/src-tauri/src/lib.rs` (`on_key`), `shell/src-tauri/src/android.rs` (`type_text`)
+- Modify: `shell/core/src/input/mapping.rs` (`KEY_VOICE` const from Task 1, `RemoteKey::Voice`, `Dir::Voice` with `as_str` `"voice"`), `shell/src-tauri/src/lib.rs` (`on_key`), `shell/src-tauri/src/android.rs` (`type_text`)
 - Test: in-file `#[cfg(test)]` modules as existing.
 
 **Interfaces:**
-- Consumes: `/voice/start`, `/voice/stop?to=android` (Task 7).
-- Produces: routing in `Remote::on_key(RemoteKey::Voice)`:
-  - `windows::main_in_front(app)` → emit `InputEvent { dir: Dir::Voice, source: Source::Remote }` to the web. On release, emit `Dir::VoiceEnd`. The web calls the backend itself (Task 13).
-  - `android::is_open()` → `backend_http::post_in_background(…"/voice/start")`. On release, a thread POSTs `/voice/stop?to=android`, then `android::type_text(&text)`, which runs `android-launch --type <text>` (Task 10).
+- Consumes: `/voice/start`, `/voice/finish`, `/voice/stop?wait=true&to=android` (Tasks 7, 15).
+- Produces: routing in `Remote::on_key(RemoteKey::Voice)` on key **press** only:
+  - `windows::main_in_front(app)` → emit `InputEvent { dir: Dir::Voice, source: Source::Key }` to the web. The web calls the backend itself (Task 16).
+  - `android::is_open()` → if no Android voice capture is running: a thread POSTs `/voice/start`, then `/voice/stop?wait=true&to=android`, then `android::type_text(&text)` (runs `android-launch --type <text>`, Task 10) when the text is non-empty. If one is running, POST `/voice/finish`.
   - Anything else (a stream or game in front) → nothing.
-  - If the key sends no release (Task 1), `VoiceEnd` is never emitted and the backend's silence/cap ends the recording.
 
 - [ ] **Step 1: Write the failing tests**
   - `voice_key_maps` (`map_remote_key(KEY_VOICE) == Some(RemoteKey::Voice)`);
-  - `voice_release_reported` (`remote_events(EV_KEY, KEY_VOICE, 0)` contains `VoiceReleased`);
-  - `dir_voice_strings` (`"voice"`, `"voice-end"`);
+  - `dir_voice_string` (`"voice"`);
   - `voice_route` as a pure fn `voice_route(main_in_front: bool, android_open: bool) -> VoiceRoute { Web, Android, Ignore }`, tested on all four combinations (main in front wins).
 - [ ] **Step 2: Run** `cargo test` in `shell/` and expect FAIL.
 - [ ] **Step 3: Implement.**
@@ -401,19 +401,77 @@ def test_certifications():
 - [ ] **Step 4: Run** the web tests and expect PASS.
 - [ ] **Step 5: Commit** `feat(web): voice search from the remote`.
 
+### Task 15: Backend: approvals leave the backend; voice ends itself
+
+> Added 2026-12-07 after two owner decisions: approval must work while the HTPC sleeps (now done entirely in Home Assistant + Seerr, spec §6.4), and voice is press-to-start with the input ending when the utterance ends (spec §6.3).
+
+**Files:**
+- Delete: `backend/home_player/wish_notify.py`, its tests.
+- Modify: `backend/home_player/main.py` (no notifier construction, no spawn after `POST /wishes`; new voice routes), `backend/home_player/home_assistant.py` (drop `HomeAssistantConfig.wish_notify` and its validator; drop `notify`/`events` and the websocket client **only if** nothing else uses them), `backend/home_player/providers/jellyseerr.py` (drop `approve`/`decline`/`request_url` only if nothing else uses them), `backend/home_player/voice.py`, `backend/home_player/config.py` (`VoiceConfig`), `nix/modules/nixos.nix` only if it mentions `wish_notify`.
+- Test: `backend/tests/test_voice.py`, `backend/tests/test_wishes*.py` (whichever holds the `POST /wishes` tests).
+
+**Interfaces:**
+- `POST /wishes` behaves as before minus the notification: no HA call of any kind.
+- A config file that still has `home_assistant.wish_notify` must still load (ignore the key; do not fail startup).
+- `VoiceConfig`: `max_s` default **8**, `silence_s` **1**, new `no_speech_s: float = 4` (ends the recording when nothing reached `SPEECH_RMS` within that time).
+- `Recorder.finish() -> None`: ends the current recording now, as if silence had been detected: `done` is set, the captured audio is **kept**, `recording` stays true so the next `stop()` returns it. No-op if not recording.
+- Routes:
+  - `POST /voice/wait` → 204 once `done` is set (or immediately if not recording), at most `max_s + 1` s;
+  - `POST /voice/finish` → 204, calls `Recorder.finish()`;
+  - `POST /voice/start` and `POST /voice/stop` (with `wait`, `to`) unchanged.
+
+- [ ] **Step 1: Write the failing tests**
+  - `test_wish_sends_no_notification` (a `POST /wishes` with HA configured makes no HA call);
+  - `test_config_with_wish_notify_still_loads`;
+  - `test_no_speech_ends_recording` (fake stream of zeros only → `done` set after `no_speech_s`, before `max_s`);
+  - `test_finish_keeps_audio` (speech chunks, `finish()`, then `stop()` returns a WAV containing them);
+  - `test_finish_without_recording_is_noop`;
+  - `test_wait_route_returns_when_done` and `test_finish_route`.
+- [ ] **Step 2: Run** `uv run --extra dev pytest` and expect FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** the full backend suite and expect PASS.
+- [ ] **Step 5: Commit** `refactor(backend): wish approval lives in Home Assistant` and `feat(backend): voice ends on its own`.
+
+### Task 16: Web: press-to-start voice
+
+> Added 2026-12-07 (owner: press to start; the input ends when the utterance ends).
+
+**Files:**
+- Modify: `web/src/nav.rs`, `web/src/input.rs` (remove `Direction::VoiceEnd` / `"voice-end"`), `web/src/lib.rs`, `web/src/components/system_overlay.rs`, `web/src/api.rs` (`voice_wait(base) -> Result<(), String>`, `voice_finish(base) -> Result<(), String>`), `web/src/components/search.rs`
+- Test: `web/tests/search_test.rs`
+
+**Interfaces:**
+- Consumes: Task 15 routes.
+- Behaviour:
+  - `Direction::Voice` when not listening: as today (open or raise search, pause a film), `Listening` → `voice_start` → `voice_wait` → `Transcribing` → `voice_stop` → `set_voice_text`.
+  - `Direction::Voice` while `Listening`: `voice_finish` (the waiting chain then continues to transcription). While `Transcribing`: ignored.
+  - Back/cancel while listening: stop the mic as today, discard the result.
+  - Give up and show "Röst otillgänglig just nu" if `voice_wait` has not returned within `max_s + 2` (10 s) or `voice_stop` within 8 s. The field stays editable.
+  - Remove the old 6 s fallback and everything that only served `VoiceEnd`.
+
+- [ ] **Step 1: Write the failing tests**
+  - `second_voice_press_finishes_listening`;
+  - `voice_wait_then_transcribes` (Listening → Transcribing → text);
+  - `voice_wait_timeout_shows_unavailable`;
+  - existing voice tests updated for the new chain.
+- [ ] **Step 2: Run** the web tests and expect FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** the web tests and expect PASS.
+- [ ] **Step 5: Commit** `feat(web): press once to speak; listening ends on its own`.
+
 ### Task 14: Wire-up, config and the TV check
 
 **Files:**
-- Modify: `~/.config/home-player/config.yaml` on the HTPC (via the terranse/NixOS config path the backend uses): `providers.jellyseerr.{wish_user_id,max_certification,decline_cooldown_days}`, `home_assistant.wish_notify`, `voice.{gateway_url,…}`. Put the TV user's key in 1Password if Task 1 needed it.
+- Modify: `~/.config/home-player/config.yaml` on the HTPC (via the terranse/NixOS config path the backend uses): `providers.jellyseerr.{wish_user_id,max_certification,decline_cooldown_days}`, `voice.{gateway_url,…}` (`wish_user_id: 3`, the Seerr \"TV\" user). Put the TV user's key in 1Password if Task 1 needed it.
 - Modify: `README.md` / backend config docs, for the new keys.
 
 - [ ] **Step 1:** Full suites: backend `uv run pytest`, web tests, and shell `cargo test`. All PASS.
 - [ ] **Step 2:** Deploy per the HTPC pipeline (publish `--no-push`, ship when no stream is live; see the deploy-pipeline memory).
 - [ ] **Step 3: TV check, on the real remote.** Record the results in the probe section:
   - type "frost" on the backside keyboard, and get Hemma at once, then Kan önskas;
-  - hold the voice key and say "Spindelmannen", and the text plus results come in under 3 s;
-  - wish for a title, and it shows Önskad in Upcoming and a phone notification arrives;
-  - tap Godkänn, and it changes to Godkänd and then the download ring;
+  - press the voice key once and say "Spindelmannen", and the text plus results come in under 3 s;
+  - wish for a title, and it shows Önskad in Upcoming and both phones get a push with Godkänn/Neka;
+  - with the HTPC asleep, tap Godkänn: both pushes change to "Önskan godkänd", and after waking the title shows the download ring;
   - decline another, and it shows "Nej" in search;
   - voice over a film pauses it, and Back resumes;
   - voice in SVT Play types into its search;

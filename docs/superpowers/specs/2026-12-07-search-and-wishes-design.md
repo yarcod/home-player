@@ -219,17 +219,20 @@ note, and never breaks "Hemma".
 - **Games (Moonlight stream or a local launch):** the key is ignored.
 
 **Flow (home screen):** the shell sees the voice key → the web opens search in "Lyssnar…"
-state → the backend records from the remote's ALSA capture device → on
-release, the backend sends the clip to the speech gateway → the transcript
-fills the field and the search runs **at once** (no pause; the speaker has
-finished).
+state → the backend records from the remote's ALSA capture device → when the
+person stops talking, the backend sends the clip to the speech gateway → the
+transcript fills the field and the search runs **at once** (no pause; the
+speaker has finished).
 
-- **Hold-to-talk** if the key sends separate press and release events.
-  Otherwise press-to-start, with the recording ending on about 1 s of silence
-  or a 6 s cap. Which one is decided by pressing the key with `evtest`
-  running.
-- The backend owns recording: `POST /voice/start` and `POST /voice/stop`,
-  with stop returning `{text}`. Recording uses `arecord` (or an equivalent)
+- **Press to start, not hold-to-talk** (owner decision, 2026-12-07). One press
+  starts listening; the input ends by itself when the utterance is finished:
+  about 1 s of silence after speech. If nobody speaks, it ends after about 4 s;
+  a hard cap of 8 s ends any recording. A second press of the voice key while
+  listening ends it at once and uses what was heard. Back cancels. A key
+  release means nothing.
+- The backend owns recording: `POST /voice/start`, `POST /voice/wait`
+  (returns when the recording has ended itself), `POST /voice/finish` (end it
+  now), and `POST /voice/stop`, which returns `{text}`. Recording uses `arecord` (or an equivalent)
   on the device named "BLE Remote", found by name, never by card number.
 - The shell maps the new key code to `RemoteKey::Voice` and forwards it to
   the web like the other remote keys.
@@ -256,28 +259,30 @@ measurements.
 The household does not use the Seerr app. Approval goes through Home
 Assistant, which is also where other phone notifications are wanted.
 
-- After a successful `POST /wishes`, the backend sends an **actionable
-  notification** through HA (`notify.<service>` per adult, from config). The
-  title is "Ny önskan" ("new wish") and the body holds the title and year,
-  with the poster as the image. There are two buttons:
-  **Godkänn** (approve) → `HP_WISH_APPROVE_<requestId>` and
-  **Neka** (decline) → `HP_WISH_DECLINE_<requestId>`. Tapping the
-  notification itself opens Seerr's page for the request (`clickAction` /
-  `url`), which works even if nothing else does.
-- The backend subscribes to HA's websocket for
-  `mobile_app_notification_action` events. It acts only on its own
-  `HP_WISH_*` actions and calls Seerr
-  `POST /api/v1/request/{id}/approve|decline` with the admin key. Then it
-  refreshes the jellyseerr provider and replaces the notification (same
-  `tag`) with "Godkänd" or "Nekad". The connection is outbound from the
-  backend, as with the arr SignalR feed: nothing on the LAN has to reach the
-  TV box.
-- **Known gap:** if the HTPC is asleep when a parent taps a button, the event
-  is lost, because HA does not replay events. The tap-to-open-Seerr path
-  covers that case. When the backend reconnects, it re-reads pending
-  requests, so the TV is never wrong for long.
-- All HA calls stay in `home_assistant.py` behind `HomeControl`, as
-  established in the HA dashboard work.
+**Approval never depends on the TV box** (owner decision, 2026-12-07: "an
+async workflow, should not depend on direct comms"). The HTPC sleeps when
+idle, so the whole loop runs between Seerr and Home Assistant, which are
+always on. The backend's only part is making the request as the TV user.
+
+- Seerr's webhook agent posts every new request (`MEDIA_PENDING`), approval,
+  completion and failure to an HA webhook. The payload carries
+  `notification_type`, `subject`, `message`, `image`, `media_type`,
+  `requested_by`, `request_id` and `tmdb_id`.
+- HA automation `seerr_media_available` sends the adults' phones an
+  actionable push for `MEDIA_PENDING` ("Ny förfrågan: <title>", poster,
+  tag `seerr-wish-<id>` so wishes don't replace each other) with
+  **Godkänn** → `HP_WISH_APPROVE_<id>` and **Neka** → `HP_WISH_DECLINE_<id>`.
+  Tapping the push opens Seerr's request list.
+- HA automation `seerr_wish_answer` acts on those taps: it calls
+  `rest_command.seerr_request_action` (Seerr
+  `POST /api/v1/request/{id}/approve|decline` with the admin key, kept in
+  HA's `secrets.yaml`), then replaces the push on both phones with
+  "Önskan godkänd" / "Önskan nekad", or "Kunde inte svara på önskan" if the
+  call failed.
+- The TV learns the outcome the normal way: the jellyseerr provider's polling
+  and the download watch. Nothing on the LAN has to reach the TV box.
+- This lives in HA's own config on the `home` host (`/appdata/homeassistant`),
+  not in this repo. It was set up on 2026-12-07.
 
 ### 6.5 Config
 
@@ -286,10 +291,8 @@ New keys in `~/.config/home-player/config.yaml`:
 - under `jellyseerr`: `wish_user_id` (the Seerr user that wishes are made
   as), `max_certification` (default `15`), `decline_cooldown_days`
   (default `30`);
-- under `home_assistant`: `wish_notify` (a list of notify services, e.g.
-  `notify.mobile_app_pixel_8`); empty means no notifications;
 - a new `voice` section: `gateway_url` (`http://<ai-vm>:8090`), `device_name`
-  (`BLE Remote`), `timeout_s`.
+  (`BLE Remote`), `timeout_s`, `max_s` (8), `silence_s` (1), `no_speech_s` (4).
 
 If `voice` is absent, the voice key just opens search. If `jellyseerr` is
 absent, "Kan önskas" never shows.
@@ -333,8 +336,7 @@ place.
 
 ## 10. Left to the builder
 
-- The voice key's code, and whether it sends a release (check with `evtest` on
-  the HTPC).
+- The voice key's code (check with `evtest` on the HTPC).
 - Where exactly the search button sits relative to the update notice.
 - Debounce length and ranking tie-breaks, tuned on the TV.
 - The resident-model choice on the AI VM (§6.3), driven by measurement.
