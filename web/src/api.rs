@@ -924,10 +924,29 @@ pub async fn voice_start(base: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Stop listening and get what was said ("" when nothing was heard). With
-/// `wait`, the backend first lets the speaker finish (silence or its cap).
-pub async fn voice_stop(base: &str, wait: bool) -> Result<String, String> {
-    let url = format!("{}/voice/stop{}", base.trim_end_matches('/'), if wait { "?wait=true" } else { "" });
+/// Wait until the recording has ended by itself (silence after speech, no
+/// speech, or the backend's cap).
+pub async fn voice_wait(base: &str) -> Result<(), String> {
+    post_empty(base, "voice/wait").await
+}
+
+/// End the recording now, keeping what it heard.
+pub async fn voice_finish(base: &str) -> Result<(), String> {
+    post_empty(base, "voice/finish").await
+}
+
+async fn post_empty(base: &str, path: &str) -> Result<(), String> {
+    let url = format!("{}/{path}", base.trim_end_matches('/'));
+    let resp = Request::post(&url).send().await.map_err(|e| format!("POST {url} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("{url} returned {}", resp.status()));
+    }
+    Ok(())
+}
+
+/// Stop listening and get what was said ("" when nothing was heard).
+pub async fn voice_stop(base: &str) -> Result<String, String> {
+    let url = format!("{}/voice/stop", base.trim_end_matches('/'));
     let resp = Request::post(&url).send().await.map_err(|e| format!("POST {url} failed: {e}"))?;
     if !resp.ok() {
         return Err(format!("{url} returned {}", resp.status()));

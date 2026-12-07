@@ -19,10 +19,8 @@ pub enum Direction {
     /// The remote's ≡ key: a menu of what can be done with the focused thing,
     /// as a right click would give on a desktop.
     Menu,
-    /// The remote's voice key went down: open search and listen.
+    /// The remote's voice key: open search and listen; again, end it now.
     Voice,
-    /// The voice key came back up: stop listening and search what was said.
-    VoiceEnd,
 }
 
 impl Direction {
@@ -39,7 +37,6 @@ impl Direction {
             "home" => Some(Direction::Home),
             "menu" => Some(Direction::Menu),
             "voice" => Some(Direction::Voice),
-            "voice-end" => Some(Direction::VoiceEnd),
             _ => None,
         }
     }
@@ -89,8 +86,7 @@ pub fn move_focus(grid: &Grid, focus: Focus, dir: Direction) -> Focus {
         | Direction::PlayPause
         | Direction::Home
         | Direction::Menu
-        | Direction::Voice
-        | Direction::VoiceEnd => focus,
+        | Direction::Voice => focus,
         // On the hero these change slide, which the App layer handles.
         Direction::Left => {
             if focus.on_hero {

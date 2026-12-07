@@ -1799,7 +1799,7 @@ pub fn App() -> impl IntoView {
                 return;
             }
             // The remote's microphone: search opens (over whatever is up) and
-            // listens. A second press listens again.
+            // listens. A second press ends the listening now.
             if matches!(dir, Direction::Voice) {
                 // Something up that search would sit under: it comes to the
                 // front, over it (a film pauses). That holds for a search
@@ -1822,10 +1822,6 @@ pub fn App() -> impl IntoView {
                     }
                 });
                 search::voice_press(&base_for_input, voice);
-                return;
-            }
-            if matches!(dir, Direction::VoiceEnd) {
-                search::voice_release();
                 return;
             }
             // Search over a film or a page takes every key but Home; the film

@@ -146,7 +146,7 @@ pub fn overlay_input(dir: Direction) -> Option<OverlayInput> {
         Direction::Select => Some(OverlayInput::Activate),
         Direction::Back | Direction::Menu => Some(OverlayInput::Close),
         Direction::Home => Some(OverlayInput::Home),
-        Direction::Info | Direction::PlayPause | Direction::Voice | Direction::VoiceEnd => None,
+        Direction::Info | Direction::PlayPause | Direction::Voice => None,
     }
 }
 

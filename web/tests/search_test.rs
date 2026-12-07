@@ -146,7 +146,7 @@ fn field_keys_leave_typing_alone() {
 #[wasm_bindgen_test]
 fn voice_keys_parse() {
     assert_eq!(Direction::from_str("voice"), Some(Direction::Voice));
-    assert_eq!(Direction::from_str("voice-end"), Some(Direction::VoiceEnd));
+    assert_eq!(Direction::from_str("voice-end"), None, "no release event any more");
 }
 
 // --- the screen -------------------------------------------------------------
@@ -168,6 +168,9 @@ fn stub_search(local: &str, wishes: &str) {
         r#"
         window.__realFetch = window.__realFetch || window.fetch;
         window.__fetched = [];
+        window.__waiters = [];
+        window.__voiceWait = "auto";
+        window.__voiceWaitDelay = 0;
         window.fetch = function (input, init) {
             const url = typeof input === "string" ? input : input.url;
             window.__fetched.push(url);
@@ -468,6 +471,9 @@ fn stub_voice(start: u16, stop: Option<&str>) {
         r#"
         window.__underVoice = window.fetch;
         window.__fetched = [];
+        window.__waiters = [];
+        window.__voiceWait = "auto";
+        window.__voiceWaitDelay = 0;
         window.fetch = function (input, init) {
             const url = typeof input === "string" ? input : input.url;
             window.__fetched.push(url);
@@ -478,6 +484,21 @@ fn stub_voice(start: u16, stop: Option<&str>) {
                     window.__fetched.push("start-answered");
                     resolve(new Response(null, { status: window.__voiceStart }));
                 }, window.__voiceStartDelay || 0));
+            }
+            if (url.includes("/voice/wait")) {
+                // "auto": the recording ends by itself after __voiceWaitDelay;
+                // "hold": only a finish ends it; "fail": 503.
+                if (window.__voiceWait === "fail") return Promise.resolve(new Response(null, { status: 503 }));
+                return new Promise((resolve) => {
+                    window.__waiters.push(() => resolve(new Response(null, { status: 204 })));
+                    if (window.__voiceWait === "auto") {
+                        setTimeout(() => { window.__fetched.push("wait-ended"); window.__waiters.splice(0).forEach((f) => f()); }, window.__voiceWaitDelay || 0);
+                    }
+                });
+            }
+            if (url.includes("/voice/finish")) {
+                window.__waiters.splice(0).forEach((f) => f());
+                return Promise.resolve(new Response(null, { status: 204 }));
             }
             if (url.includes("/voice/stop")) {
                 return window.__voiceStop === null ? new Promise(() => {}) : json(window.__voiceStop);
@@ -492,7 +513,7 @@ fn stub_voice(start: u16, stop: Option<&str>) {
 }
 
 fn unstub_voice() {
-    js_sys::eval("window.fetch = window.__underVoice; window.__voiceStartDelay = 0; window.__voiceLocal = null;").unwrap();
+    js_sys::eval("window.fetch = window.__underVoice; window.__voiceStartDelay = 0; window.__voiceWaitDelay = 0; window.__voiceWait = 'auto'; window.__voiceLocal = null;").unwrap();
 }
 
 fn fetched() -> Vec<String> {
@@ -520,42 +541,47 @@ async fn voice_opens_search_listening() {
     home();
     TimeoutFuture::new(50).await;
     stub_voice(204, None);
+    js_sys::eval(r#"window.__voiceWait = "hold""#).unwrap();
     remote("voice");
     TimeoutFuture::new(50).await;
     let input = field(&root).expect("voice opens search");
     assert_eq!(input.value(), "");
     assert_eq!(voice_line(&root).as_deref(), Some("Lyssnar…"));
-    assert!(fetched().iter().any(|u| u == "http://127.0.0.1:1/voice/start"), "{:?}", fetched());
+    let urls = fetched();
+    assert!(urls.iter().any(|u| u == "http://127.0.0.1:1/voice/start"), "{urls:?}");
+    assert!(urls.iter().any(|u| u == "http://127.0.0.1:1/voice/wait"), "{urls:?}");
     home();
     TimeoutFuture::new(50).await;
     unstub_voice();
     assert!(field(&root).is_none());
 }
 
+/// The input ends by itself: Listening, then Transcribing, then the text.
 #[wasm_bindgen_test]
-async fn voice_text_fills_and_searches() {
+async fn voice_wait_then_transcribes() {
     home_player_web::i18n::set_language("sv");
     let root = app();
     home();
     TimeoutFuture::new(50).await;
     stub_voice(204, Some(r#"{"text":"Paw Patrol"}"#));
+    js_sys::eval("window.__voiceWaitDelay = 150").unwrap();
     remote("voice");
     TimeoutFuture::new(50).await;
-    remote("voice-end");
-    TimeoutFuture::new(100).await;
+    assert_eq!(voice_line(&root).as_deref(), Some("Lyssnar…"));
+    assert!(!fetched().iter().any(|u| u.contains("/voice/stop")), "not before the recording ends");
+    TimeoutFuture::new(250).await;
     let urls = fetched();
-    assert!(urls.iter().any(|u| u == "http://127.0.0.1:1/voice/stop"), "{urls:?}");
-    let input = field(&root).expect("search stays open");
-    assert_eq!(input.value(), "Paw Patrol");
-    // At once: well inside the typing pause.
+    let ended = urls.iter().position(|u| u == "wait-ended").expect("the wait ended");
+    let stop = urls.iter().position(|u| u == "http://127.0.0.1:1/voice/stop").expect("then a stop");
+    assert!(ended < stop, "{urls:?}");
+    assert!(!urls.iter().any(|u| u.contains("/voice/finish")), "no press, no finish: {urls:?}");
+    assert_eq!(field(&root).unwrap().value(), "Paw Patrol");
     assert!(urls.iter().any(|u| u == "http://127.0.0.1:1/search/local?q=Paw%20Patrol"), "{urls:?}");
     assert_eq!(voice_line(&root), None, "the voice line goes once it is heard");
     // Nothing heard the second time: the field keeps what it had.
     js_sys::eval(r#"window.__voiceStop = '{"text":""}'"#).unwrap();
     remote("voice");
-    TimeoutFuture::new(50).await;
-    remote("voice-end");
-    TimeoutFuture::new(100).await;
+    TimeoutFuture::new(300).await;
     assert_eq!(field(&root).unwrap().value(), "Paw Patrol");
     assert_eq!(voice_line(&root), None, "nothing heard is not unavailable");
     home();
@@ -563,39 +589,64 @@ async fn voice_text_fills_and_searches() {
     unstub_voice();
 }
 
+/// A second press ends the listening now, through the same chain; a third
+/// while it transcribes is ignored.
 #[wasm_bindgen_test]
-async fn voice_without_a_release_stops_by_itself() {
-    use home_player_web::components::search::set_voice_timing;
+async fn second_voice_press_finishes_listening() {
     home_player_web::i18n::set_language("sv");
     let root = app();
     home();
     TimeoutFuture::new(50).await;
-    set_voice_timing(100, 1000);
     stub_voice(204, Some(r#"{"text":"Frost"}"#));
+    js_sys::eval(r#"window.__voiceWait = "hold""#).unwrap();
     remote("voice");
-    TimeoutFuture::new(40).await;
-    assert!(!fetched().iter().any(|u| u.contains("/voice/stop")), "not before the cap");
-    TimeoutFuture::new(150).await;
-    assert!(fetched().iter().any(|u| u == "http://127.0.0.1:1/voice/stop?wait=true"), "{:?}", fetched());
+    TimeoutFuture::new(50).await;
+    assert!(!fetched().iter().any(|u| u.contains("/voice/finish")));
+    remote("voice");
+    TimeoutFuture::new(100).await;
+    let urls = fetched();
+    let count = |p: &str| urls.iter().filter(|u| u.ends_with(p)).count();
+    assert_eq!(count("/voice/finish"), 1, "{urls:?}");
+    assert_eq!(count("/voice/start"), 1, "no second chain: {urls:?}");
+    assert_eq!(count("/voice/wait"), 1, "{urls:?}");
+    assert_eq!(count("/voice/stop"), 1, "{urls:?}");
     assert_eq!(field(&root).unwrap().value(), "Frost");
-    set_voice_timing(6000, 8000);
+    home();
+    TimeoutFuture::new(50).await;
+    unstub_voice();
+}
+
+/// While the text is on its way a press does nothing.
+#[wasm_bindgen_test]
+async fn voice_press_while_transcribing_is_ignored() {
+    home_player_web::i18n::set_language("sv");
+    let root = app();
+    home();
+    TimeoutFuture::new(50).await;
+    stub_voice(204, None); // /voice/stop never answers
+    remote("voice");
+    TimeoutFuture::new(60).await;
+    assert_eq!(voice_line(&root), None, "transcribing shows no line");
+    let before = fetched().len();
+    remote("voice");
+    TimeoutFuture::new(60).await;
+    assert_eq!(fetched().len(), before, "nothing sent: {:?}", fetched());
     home();
     TimeoutFuture::new(50).await;
     unstub_voice();
 }
 
 #[wasm_bindgen_test]
-async fn voice_timeout_shows_unavailable_and_field_works() {
+async fn voice_wait_timeout_shows_unavailable_and_field_works() {
     use home_player_web::components::search::set_voice_timing;
     home_player_web::i18n::set_language("sv");
     let root = app();
     home();
     TimeoutFuture::new(50).await;
-    set_voice_timing(6000, 150);
+    set_voice_timing(150, 8000);
     stub_voice(204, None);
+    js_sys::eval(r#"window.__voiceWait = "hold""#).unwrap();
     remote("voice");
-    TimeoutFuture::new(30).await;
-    remote("voice-end");
     TimeoutFuture::new(250).await;
     assert_eq!(voice_line(&root).as_deref(), Some("Röst otillgänglig just nu"));
     let input = field(&root).expect("search stays open");
@@ -606,7 +657,26 @@ async fn voice_timeout_shows_unavailable_and_field_works() {
     js_sys::eval(r#"document.activeElement.dispatchEvent(new Event("input", { bubbles: true }))"#).unwrap();
     TimeoutFuture::new(DEBOUNCE_MS as u32 + 100).await;
     assert!(fetched().iter().any(|u| u == "http://127.0.0.1:1/search/local?q=frost"), "{:?}", fetched());
-    set_voice_timing(6000, 8000);
+    set_voice_timing(10_000, 8000);
+    home();
+    TimeoutFuture::new(50).await;
+    unstub_voice();
+}
+
+#[wasm_bindgen_test]
+async fn voice_stop_timeout_shows_unavailable() {
+    use home_player_web::components::search::set_voice_timing;
+    home_player_web::i18n::set_language("sv");
+    let root = app();
+    home();
+    TimeoutFuture::new(50).await;
+    set_voice_timing(10_000, 150);
+    stub_voice(204, None);
+    remote("voice");
+    TimeoutFuture::new(250).await;
+    assert_eq!(voice_line(&root).as_deref(), Some("Röst otillgänglig just nu"));
+    assert!(field(&root).is_some());
+    set_voice_timing(10_000, 8000);
     home();
     TimeoutFuture::new(50).await;
     unstub_voice();
@@ -655,29 +725,50 @@ async fn voice_text_closes_a_wishs_details() {
     c.remove();
 }
 
-/// A short tap: the stop waits for the start to answer, or it would find
-/// nothing to stop and the recording would run on unheard.
+/// A second press before the start answered: the finish waits for it, or it
+/// would find nothing to end.
 #[wasm_bindgen_test]
-async fn a_quick_tap_stops_only_after_the_start_answers() {
+async fn a_quick_second_press_finishes_only_after_the_start_answers() {
     home_player_web::i18n::set_language("sv");
     let root = app();
     home();
     TimeoutFuture::new(50).await;
     stub_voice(204, Some(r#"{"text":"Bluey"}"#));
-    js_sys::eval("window.__voiceStartDelay = 150").unwrap();
+    js_sys::eval(r#"window.__voiceStartDelay = 150; window.__voiceWait = "hold""#).unwrap();
     remote("voice");
     TimeoutFuture::new(10).await;
-    remote("voice-end");
+    remote("voice");
     TimeoutFuture::new(60).await;
-    assert!(!fetched().iter().any(|u| u.contains("/voice/stop")), "no stop before the start answered: {:?}", fetched());
-    TimeoutFuture::new(200).await;
+    assert!(!fetched().iter().any(|u| u.contains("/voice/finish")), "no finish before the start answered: {:?}", fetched());
+    TimeoutFuture::new(250).await;
     let urls = fetched();
     let answered = urls.iter().position(|u| u == "start-answered").expect("the start answered");
-    let stop = urls.iter().position(|u| u == "http://127.0.0.1:1/voice/stop").expect("then a stop");
-    assert!(answered < stop, "{urls:?}");
+    let finish = urls.iter().position(|u| u == "http://127.0.0.1:1/voice/finish").expect("then a finish");
+    assert!(answered < finish, "{urls:?}");
     assert_eq!(field(&root).unwrap().value(), "Bluey");
     home();
     TimeoutFuture::new(50).await;
+    unstub_voice();
+}
+
+/// Back while listening discards the result of the chain it leaves behind.
+#[wasm_bindgen_test]
+async fn a_cancelled_listen_ignores_its_late_result() {
+    home_player_web::i18n::set_language("sv");
+    let root = app();
+    home();
+    TimeoutFuture::new(50).await;
+    stub_voice(204, Some(r#"{"text":"Late"}"#));
+    js_sys::eval(r#"window.__voiceWait = "hold""#).unwrap();
+    remote("voice");
+    TimeoutFuture::new(50).await;
+    home();
+    TimeoutFuture::new(50).await;
+    // The stale wait resolves now.
+    js_sys::eval("window.__waiters.splice(0).forEach((f) => f())").unwrap();
+    TimeoutFuture::new(100).await;
+    assert!(field(&root).is_none(), "search stayed closed");
+    assert!(!fetched().iter().any(|u| u.contains("search/local?q=Late")), "{:?}", fetched());
     unstub_voice();
 }
 
@@ -691,6 +782,7 @@ async fn closing_search_while_listening_stops_the_recording() {
     TimeoutFuture::new(50).await;
     for delay in [0, 150] {
         stub_voice(204, None);
+        js_sys::eval(r#"window.__voiceWait = "hold""#).unwrap();
         js_sys::eval(&format!("window.__voiceStartDelay = {delay}")).unwrap();
         remote("voice");
         TimeoutFuture::new(50).await;
@@ -714,6 +806,7 @@ async fn voice_raises_search_over_a_page_opened_from_it() {
     home();
     TimeoutFuture::new(50).await;
     stub_voice(204, None);
+    js_sys::eval(r#"window.__voiceWait = "hold""#).unwrap();
     js_sys::eval(r#"window.__voiceLocal = '{"items":[{"id":"jellyfin:movie:9","title":"Frost","type":"movie","action":{"type":"url","value":"/play/jellyfin/9"}}]}'"#).unwrap();
     key("f");
     TimeoutFuture::new(DEBOUNCE_MS as u32 + 150).await;
@@ -748,6 +841,7 @@ async fn voice_over_a_film_from_search_pauses_and_back_resumes() {
     home();
     TimeoutFuture::new(50).await;
     stub_voice(204, None);
+    js_sys::eval(r#"window.__voiceWait = "hold""#).unwrap();
     // Not a film (an app's clip), so it plays at once without a page.
     js_sys::eval(r#"window.__voiceLocal = '{"items":[{"id":"clip","title":"Clip","type":"app","action":{"type":"url","value":"http://127.0.0.1:1/clip.mp4"}}]}'"#).unwrap();
     key("c");

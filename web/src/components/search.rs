@@ -337,11 +337,21 @@ pub fn voice_text(text: &str) -> bool {
 
 // --- voice ---------------------------------------------------------------------
 
-/// How long a press without a release listens before Search asks the backend
-/// to finish on its own (it ends on silence or its 6 s cap).
-const VOICE_FALLBACK_MS: u32 = 6000;
-/// How long Search waits for what was said before it gives up.
-const VOICE_GIVE_UP_MS: u32 = 8000;
+/// How long Search waits for the recording to end by itself (the backend's
+/// 8 s cap, and a margin) before it gives up.
+const VOICE_WAIT_MS: u32 = 10_000;
+/// How long Search waits for what was said once the recording has ended.
+const VOICE_STOP_MS: u32 = 8000;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    /// Nothing in flight (or the press was settled).
+    Idle,
+    /// The microphone is open; the input ends when the utterance does.
+    Listening,
+    /// The recording ended; waiting for the text.
+    Transcribing,
+}
 
 /// One press of the voice key, from start to what was heard.
 #[derive(Clone)]
@@ -351,32 +361,31 @@ struct Listen {
     id: u32,
     base: String,
     voice: Option<RwSignal<VoiceStatus>>,
+    stage: Stage,
     /// The backend has said the recording started.
     started: bool,
-    /// The key was let go (or the fallback asked to stop).
-    stopping: bool,
-    /// A stop asked for before the start answered, sent once it has
-    /// (`Some(wait)`): a stop that overtook its start would find nothing to
-    /// stop, and the recording would run to its cap unheard.
-    pending_stop: Option<bool>,
+    /// A second press before the start answered: the finish is sent once it
+    /// has (a finish that overtook its start would find nothing to end).
+    pending_finish: bool,
     /// Something answered or gave up: the rest are ignored.
     settled: bool,
 }
 
 thread_local! {
     static LISTEN: std::cell::RefCell<Listen> = std::cell::RefCell::new(Listen {
-        id: 0, base: String::new(), voice: None, started: false, stopping: false,
-        pending_stop: None, settled: true,
+        id: 0, base: String::new(), voice: None, stage: Stage::Idle, started: false,
+        pending_finish: false, settled: true,
     });
     /// A press cancelled before its start answered: the recording it starts
     /// is stopped as soon as it has.
     static ORPHANED: Cell<Option<u32>> = const { Cell::new(None) };
-    static VOICE_TIMING: Cell<(u32, u32)> = const { Cell::new((VOICE_FALLBACK_MS, VOICE_GIVE_UP_MS)) };
+    static VOICE_TIMING: Cell<(u32, u32)> = const { Cell::new((VOICE_WAIT_MS, VOICE_STOP_MS)) };
 }
 
-/// Shorter waits, for tests: (fallback, give up), in ms.
-pub fn set_voice_timing(fallback_ms: u32, give_up_ms: u32) {
-    VOICE_TIMING.set((fallback_ms, give_up_ms));
+/// Shorter waits, for tests: (wait for the recording to end, wait for the
+/// text), in ms.
+pub fn set_voice_timing(wait_ms: u32, stop_ms: u32) {
+    VOICE_TIMING.set((wait_ms, stop_ms));
 }
 
 fn set_voice(status: VoiceStatus) {
@@ -391,30 +400,76 @@ fn settle(id: u32) -> bool {
         let fresh = l.id == id && !l.settled;
         if fresh {
             l.settled = true;
+            l.stage = Stage::Idle;
         }
         fresh
     })
 }
 
+/// Is press `id` still in `stage`?
+fn in_stage(id: u32, stage: Stage) -> bool {
+    LISTEN.with_borrow(|l| l.id == id && !l.settled && l.stage == stage)
+}
+
+/// Give up on press `id` if it is still in `stage` after `ms`.
+fn give_up_after(id: u32, stage: Stage, ms: u32) {
+    set_timeout(
+        move || {
+            if in_stage(id, stage) && settle(id) {
+                set_voice(VoiceStatus::Unavailable);
+            }
+        },
+        Duration::from_millis(ms as u64),
+    );
+}
+
 /// Stop the microphone without waiting to hear what it got.
 fn drop_recording(base: String) {
     spawn_local(async move {
-        let _ = api::voice_stop(&base, false).await;
+        let _ = api::voice_stop(&base).await;
     });
 }
 
-/// The voice key went down: listen (again, when already listening).
+/// The voice key was pressed: listen; while listening, end it now; while
+/// transcribing, nothing.
 pub fn voice_press(base: &str, voice: RwSignal<VoiceStatus>) {
-    let id = LISTEN.with_borrow_mut(|l| {
+    enum Act {
+        Begin(u32),
+        Finish(bool),
+        Ignore,
+    }
+    let act = LISTEN.with_borrow_mut(|l| {
+        if !l.settled && l.stage == Stage::Transcribing {
+            return Act::Ignore;
+        }
+        if !l.settled && l.stage == Stage::Listening {
+            // The running chain carries on to the text once the recording ends.
+            if l.started {
+                return Act::Finish(true);
+            }
+            l.pending_finish = true;
+            return Act::Finish(false);
+        }
         l.id = l.id.wrapping_add(1);
         l.base = base.to_string();
         l.voice = Some(voice);
+        l.stage = Stage::Listening;
         l.started = false;
-        l.stopping = false;
-        l.pending_stop = None;
+        l.pending_finish = false;
         l.settled = false;
-        l.id
+        Act::Begin(l.id)
     });
+    let id = match act {
+        Act::Ignore | Act::Finish(false) => return,
+        Act::Finish(true) => {
+            let base = base.to_string();
+            spawn_local(async move {
+                let _ = api::voice_finish(&base).await;
+            });
+            return;
+        }
+        Act::Begin(id) => id,
+    };
     voice.set(VoiceStatus::Listening);
     let base = base.to_string();
     spawn_local(async move {
@@ -432,95 +487,38 @@ pub fn voice_press(base: &str, voice: RwSignal<VoiceStatus>) {
             }
             return;
         }
-        let pending = LISTEN.with_borrow_mut(|l| {
-            if l.id != id {
+        let finish_now = LISTEN.with_borrow_mut(|l| {
+            if l.id != id || l.settled {
                 return None;
             }
             l.started = true;
-            l.pending_stop.take()
+            Some(std::mem::take(&mut l.pending_finish))
         });
-        if let Some(wait) = pending {
-            send_stop(id, wait);
+        let Some(finish_now) = finish_now else { return };
+        let (wait_ms, _) = VOICE_TIMING.get();
+        give_up_after(id, Stage::Listening, wait_ms);
+        if finish_now {
+            let base = base.clone();
+            spawn_local(async move {
+                let _ = api::voice_finish(&base).await;
+            });
         }
-    });
-    // A remote with no release event: the backend ends on silence or its cap.
-    let (fallback, _) = VOICE_TIMING.get();
-    set_timeout(
-        move || {
-            let due = LISTEN.with_borrow(|l| l.id == id && !l.settled && !l.stopping);
-            if due {
-                LISTEN.with_borrow_mut(|l| l.stopping = true);
-                stop_listening(id, true);
-            }
-        },
-        Duration::from_millis(fallback as u64),
-    );
-}
-
-/// The voice key came up: what was said, now.
-pub fn voice_release() {
-    let id = LISTEN.with_borrow_mut(|l| {
-        (!l.settled).then(|| {
-            l.stopping = true;
-            l.id
-        })
-    });
-    if let Some(id) = id {
-        set_voice(VoiceStatus::Transcribing);
-        stop_listening(id, false);
-    }
-}
-
-/// Search closed: whatever is still on its way is dropped, and a recording
-/// still going is stopped.
-pub fn voice_cancel() {
-    let (voice, recording) = LISTEN.with_borrow_mut(|l| {
-        // Listening, with nothing asked of it yet.
-        let recording = (!l.settled && !l.stopping).then(|| (l.id, l.started, l.base.clone()));
-        l.id = l.id.wrapping_add(1);
-        l.settled = true;
-        l.pending_stop = None;
-        (l.voice.take(), recording)
-    });
-    match recording {
-        Some((_, true, base)) => drop_recording(base),
-        Some((id, false, _)) => ORPHANED.set(Some(id)),
-        None => {}
-    }
-    if let Some(v) = voice {
-        let _ = v.try_set(VoiceStatus::Idle);
-    }
-}
-
-/// Ask for what was said; the first answer (or the give-up) wins.
-fn stop_listening(id: u32, wait: bool) {
-    let (_, give_up) = VOICE_TIMING.get();
-    set_timeout(
-        move || {
+        let ended = api::voice_wait(&base).await;
+        // Cancelled, given up on, or replaced meanwhile: not ours any more.
+        if !in_stage(id, Stage::Listening) {
+            return;
+        }
+        if ended.is_err() {
             if settle(id) {
                 set_voice(VoiceStatus::Unavailable);
             }
-        },
-        Duration::from_millis(give_up as u64),
-    );
-    // Not before the start has answered.
-    let now = LISTEN.with_borrow_mut(|l| {
-        if l.started {
-            return true;
+            return;
         }
-        // A release after the fallback's wait wants it now.
-        l.pending_stop = Some(l.pending_stop.map_or(wait, |w| w && wait));
-        false
-    });
-    if now {
-        send_stop(id, wait);
-    }
-}
-
-fn send_stop(id: u32, wait: bool) {
-    let base = LISTEN.with_borrow(|l| l.base.clone());
-    spawn_local(async move {
-        let heard = api::voice_stop(&base, wait).await;
+        LISTEN.with_borrow_mut(|l| l.stage = Stage::Transcribing);
+        set_voice(VoiceStatus::Transcribing);
+        let (_, stop_ms) = VOICE_TIMING.get();
+        give_up_after(id, Stage::Transcribing, stop_ms);
+        let heard = api::voice_stop(&base).await;
         if !settle(id) {
             return;
         }
@@ -536,6 +534,27 @@ fn send_stop(id: u32, wait: bool) {
             Err(_) => set_voice(VoiceStatus::Unavailable),
         }
     });
+}
+
+/// Search closed: whatever is still on its way is dropped, and a recording
+/// still going is stopped.
+pub fn voice_cancel() {
+    let (voice, recording) = LISTEN.with_borrow_mut(|l| {
+        let recording = (!l.settled && l.stage == Stage::Listening).then(|| (l.id, l.started, l.base.clone()));
+        l.id = l.id.wrapping_add(1);
+        l.settled = true;
+        l.stage = Stage::Idle;
+        l.pending_finish = false;
+        (l.voice.take(), recording)
+    });
+    match recording {
+        Some((_, true, base)) => drop_recording(base),
+        Some((id, false, _)) => ORPHANED.set(Some(id)),
+        None => {}
+    }
+    if let Some(v) = voice {
+        let _ = v.try_set(VoiceStatus::Idle);
+    }
 }
 
 fn voice_line(status: VoiceStatus) -> Option<String> {
