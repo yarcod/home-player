@@ -154,6 +154,31 @@ class JellyseerrProvider(Provider):
         resp.raise_for_status()
         return resp.json()
 
+    async def wish(self, media_type: str, tmdb_id: int, as_user: int | None) -> int:
+        """Request a title in Seerr as `as_user`; return the Seerr request id.
+
+        Never auto-approves: the wish user's own permissions decide that.
+        """
+        body: dict = {"mediaType": media_type, "mediaId": tmdb_id}
+        if media_type == "tv":
+            body["seasons"] = "all"
+        headers = {}
+        if as_user is None:
+            logger.warning("No wish_user_id configured: wishing as the API key's owner")
+        else:
+            headers["X-API-User"] = str(as_user)
+        resp = await self._client.post("/api/v1/request", json=body, headers=headers)
+        if resp.status_code == 409:
+            return await self._existing_request_id(media_type, tmdb_id)
+        resp.raise_for_status()
+        return int(resp.json()["id"])
+
+    async def _existing_request_id(self, media_type: str, tmdb_id: int) -> int:
+        """Seerr answers 409 when the title is already requested; find that request."""
+        detail = await self._get(f"/api/v1/{media_type}/{tmdb_id}")
+        requests = (detail.get("mediaInfo") or {}).get("requests") or []
+        return max(int(r["id"]) for r in requests)
+
     async def _detail(self, media_type: str, media_id: int) -> dict | None:
         """Title and art for one request, or None if it cannot be resolved.
 

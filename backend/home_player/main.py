@@ -105,6 +105,11 @@ class GpuProfileBody(BaseModel):
     profile: Literal["Q-8C", "Q-12C", "Q-24C"]
 
 
+class WishBody(BaseModel):
+    media_type: Literal["movie", "tv"]
+    tmdb_id: int
+
+
 class CelebratedBody(BaseModel):
     id: str
 
@@ -1354,6 +1359,23 @@ def create_app(
         ordered = film_items + rank_local(q, matched)
         resolved = (resolve_item(i, caps) for i in ordered)
         return {"items": [i.model_dump(exclude={"actions"}) for i in resolved if i is not None]}
+
+    @app.post("/wishes")
+    async def post_wish(body: WishBody):
+        """Wish for a title as the TV's Seerr user."""
+        seerr = registry.get("jellyseerr") if registry else None
+        if seerr is None:
+            raise HTTPException(status_code=404, detail="Wishes are not configured")
+        try:
+            request_id = await seerr.wish(body.media_type, body.tmdb_id, seerr.wish_user_id)
+        except Exception:
+            logger.warning("Seerr wish failed", exc_info=True)
+            raise HTTPException(status_code=503, detail="Seerr is unavailable")
+        await repoll({"jellyseerr"})
+        notifier = getattr(app.state, "wish_notifier", None)
+        if notifier is not None:
+            _spawn(notifier.wished(request_id, body.media_type, body.tmdb_id))
+        return {"request_id": request_id, "state": "requested"}
 
     @app.get("/search/wishes")
     async def search_wishes(q: str = "", x_client_capabilities: str | None = Header(default=None)):
