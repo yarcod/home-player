@@ -8,6 +8,7 @@ implementation of this protocol, nothing more.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Literal, Protocol
 
 DeviceKind = Literal["light", "switch", "lock", "media", "other"]
@@ -61,3 +62,11 @@ class HomeControl(Protocol):
     async def snapshot(self, name: str, of_mood: str) -> None: ...
     async def restore(self, name: str, fade_s: float = 0) -> None: ...
     async def publish(self, event: str, data: dict) -> None: ...
+    async def notify(self, service: str, title: str, message: str, data: dict) -> None:
+        """A phone notification through a `notify.<name>` service."""
+        ...
+    def events(
+        self, event_type: str, on_connect: Callable[[], Awaitable[None]] | None = None
+    ) -> AsyncIterator[dict]:
+        """The data of each event of this type, reconnecting as needed."""
+        ...

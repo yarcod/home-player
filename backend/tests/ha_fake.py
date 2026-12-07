@@ -61,3 +61,34 @@ class FakeHA:
             for r in self.requests
             if r.url.path.startswith("/api/events/")
         ]
+
+
+class FakeHASocket:
+    """One scripted HA websocket session: the handshake, then `events`.
+
+    recv() raises once the script runs out, as a dropped connection would.
+    """
+
+    def __init__(self, events: list[dict], *, auth_ok: bool = True):
+        self._script = [{"type": "auth_required"}, {"type": "auth_ok" if auth_ok else "auth_invalid"},
+                        {"id": 1, "type": "result", "success": True}]
+        self._script += [{"id": 1, "type": "event", "event": e} for e in events]
+        self.sent: list[dict] = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def send(self, text):
+        self.sent.append(json.loads(text))
+
+    async def recv(self):
+        if not self._script:
+            raise ConnectionError("closed")
+        return json.dumps(self._script.pop(0))
+
+
+def event(action: str, event_type: str = "mobile_app_notification_action") -> dict:
+    return {"event_type": event_type, "data": {"action": action}}

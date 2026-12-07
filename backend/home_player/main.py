@@ -31,6 +31,7 @@ from home_player.cec import CecError, CecTv
 from home_player.config import AppConfig, load_config
 from home_player.downloads import DownloadWatcher, WakeWatcher
 from home_player.arr_events import ArrEvents
+from home_player.wish_notify import WishNotifier
 from home_player.gpu_manager import GpuManagerClient
 from home_player.gpu_profiles import GpuProfileStore
 from home_player.home_assistant import (
@@ -562,6 +563,16 @@ def create_app(
             jellyfin = registry.get("jellyfin")
             if jellyfin is not None and hasattr(jellyfin, "watched_ids"):
                 _poll_tasks.append(asyncio.create_task(refresh_watched(jellyfin, app)))
+
+        # Adults hear of a wish on their phones and can approve it there.
+        seerr = registry.get("jellyseerr") if registry else None
+        if (seerr is not None and hasattr(seerr, "approve")
+                and _config.home_assistant is not None
+                and _config.home_assistant.wish_notify):
+            notifier = WishNotifier(_require_home_assistant(), seerr,
+                                    _config.home_assistant.wish_notify, repoll)
+            app.state.wish_notifier = notifier
+            _poll_tasks.append(asyncio.create_task(notifier.run()))
 
         if gpu_client is not None:
             _poll_tasks.append(asyncio.create_task(gpu_client.watch_events()))
