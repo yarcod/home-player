@@ -913,3 +913,28 @@ pub async fn post_wish(base: &str, media_type: &str, tmdb_id: i64) -> Result<i64
         .map(|w| w.request_id)
         .map_err(|e| format!("decode wish response: {e}"))
 }
+
+/// Start listening on the remote's microphone. A second start restarts it.
+pub async fn voice_start(base: &str) -> Result<(), String> {
+    let url = format!("{}/voice/start", base.trim_end_matches('/'));
+    let resp = Request::post(&url).send().await.map_err(|e| format!("POST {url} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("{url} returned {}", resp.status()));
+    }
+    Ok(())
+}
+
+/// Stop listening and get what was said ("" when nothing was heard). With
+/// `wait`, the backend first lets the speaker finish (silence or its cap).
+pub async fn voice_stop(base: &str, wait: bool) -> Result<String, String> {
+    let url = format!("{}/voice/stop{}", base.trim_end_matches('/'), if wait { "?wait=true" } else { "" });
+    let resp = Request::post(&url).send().await.map_err(|e| format!("POST {url} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("{url} returned {}", resp.status()));
+    }
+    #[derive(Deserialize)]
+    struct Heard {
+        text: String,
+    }
+    resp.json::<Heard>().await.map(|h| h.text).map_err(|e| format!("decode voice text: {e}"))
+}

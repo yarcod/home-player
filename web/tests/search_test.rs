@@ -454,3 +454,198 @@ async fn the_remote_walks_field_and_groups() {
     assert!(closed.get_untracked(), "Back on an empty field closes");
     c.remove();
 }
+
+// --- voice --------------------------------------------------------------------
+
+/// Answer /voice/* (and searches, with nothing) over whatever fetch is up.
+/// `stop` is the body /voice/stop answers, or None to never answer; `start`
+/// is /voice/start's status.
+fn stub_voice(start: u16, stop: Option<&str>) {
+    let g = js_sys::global();
+    js_sys::Reflect::set(&g, &"__voiceStop".into(), &stop.map(JsValue::from).unwrap_or(JsValue::NULL)).unwrap();
+    js_sys::Reflect::set(&g, &"__voiceStart".into(), &JsValue::from(start)).unwrap();
+    js_sys::eval(
+        r#"
+        window.__underVoice = window.fetch;
+        window.__fetched = [];
+        window.fetch = function (input, init) {
+            const url = typeof input === "string" ? input : input.url;
+            window.__fetched.push(url);
+            const json = (body, status) => Promise.resolve(new Response(body,
+                { status: status || 200, headers: { "content-type": "application/json" } }));
+            if (url.includes("/voice/start")) return Promise.resolve(new Response(null, { status: window.__voiceStart }));
+            if (url.includes("/voice/stop")) {
+                return window.__voiceStop === null ? new Promise(() => {}) : json(window.__voiceStop);
+            }
+            if (url.includes("/search/wishes")) return json('{"items":[],"unavailable":false}');
+            if (url.includes("/search/local")) return json('{"items":[]}');
+            return window.__underVoice(input, init);
+        };
+        "#,
+    )
+    .unwrap();
+}
+
+fn unstub_voice() {
+    js_sys::eval("window.fetch = window.__underVoice;").unwrap();
+}
+
+fn fetched() -> Vec<String> {
+    js_sys::Array::from(&js_sys::eval("window.__fetched").unwrap())
+        .iter()
+        .filter_map(|v| v.as_string())
+        .map(|u| u.trim_end_matches('&').to_string())
+        .collect()
+}
+
+fn remote(dir: &str) {
+    js_sys::eval(&format!(r#"window.__HOMEPLAYER_INPUT__({{ dir: {dir:?}, source: "test" }})"#)).unwrap();
+}
+
+fn voice_line(root: &web_sys::Element) -> Option<String> {
+    root.query_selector("[data-testid=search-voice]").unwrap().map(|e| e.text_content().unwrap())
+}
+
+use wasm_bindgen::JsValue;
+
+#[wasm_bindgen_test]
+async fn voice_opens_search_listening() {
+    home_player_web::i18n::set_language("sv");
+    let root = app();
+    home();
+    TimeoutFuture::new(50).await;
+    stub_voice(204, None);
+    remote("voice");
+    TimeoutFuture::new(50).await;
+    let input = field(&root).expect("voice opens search");
+    assert_eq!(input.value(), "");
+    assert_eq!(voice_line(&root).as_deref(), Some("Lyssnar…"));
+    assert!(fetched().iter().any(|u| u == "http://127.0.0.1:1/voice/start"), "{:?}", fetched());
+    home();
+    TimeoutFuture::new(50).await;
+    unstub_voice();
+    assert!(field(&root).is_none());
+}
+
+#[wasm_bindgen_test]
+async fn voice_text_fills_and_searches() {
+    home_player_web::i18n::set_language("sv");
+    let root = app();
+    home();
+    TimeoutFuture::new(50).await;
+    stub_voice(204, Some(r#"{"text":"Paw Patrol"}"#));
+    remote("voice");
+    TimeoutFuture::new(50).await;
+    remote("voice-end");
+    TimeoutFuture::new(100).await;
+    let urls = fetched();
+    assert!(urls.iter().any(|u| u == "http://127.0.0.1:1/voice/stop"), "{urls:?}");
+    let input = field(&root).expect("search stays open");
+    assert_eq!(input.value(), "Paw Patrol");
+    // At once: well inside the typing pause.
+    assert!(urls.iter().any(|u| u == "http://127.0.0.1:1/search/local?q=Paw%20Patrol"), "{urls:?}");
+    assert_eq!(voice_line(&root), None, "the voice line goes once it is heard");
+    // Nothing heard the second time: the field keeps what it had.
+    js_sys::eval(r#"window.__voiceStop = '{"text":""}'"#).unwrap();
+    remote("voice");
+    TimeoutFuture::new(50).await;
+    remote("voice-end");
+    TimeoutFuture::new(100).await;
+    assert_eq!(field(&root).unwrap().value(), "Paw Patrol");
+    assert_eq!(voice_line(&root), None, "nothing heard is not unavailable");
+    home();
+    TimeoutFuture::new(50).await;
+    unstub_voice();
+}
+
+#[wasm_bindgen_test]
+async fn voice_without_a_release_stops_by_itself() {
+    use home_player_web::components::search::set_voice_timing;
+    home_player_web::i18n::set_language("sv");
+    let root = app();
+    home();
+    TimeoutFuture::new(50).await;
+    set_voice_timing(100, 1000);
+    stub_voice(204, Some(r#"{"text":"Frost"}"#));
+    remote("voice");
+    TimeoutFuture::new(40).await;
+    assert!(!fetched().iter().any(|u| u.contains("/voice/stop")), "not before the cap");
+    TimeoutFuture::new(150).await;
+    assert!(fetched().iter().any(|u| u == "http://127.0.0.1:1/voice/stop?wait=true"), "{:?}", fetched());
+    assert_eq!(field(&root).unwrap().value(), "Frost");
+    set_voice_timing(6000, 8000);
+    home();
+    TimeoutFuture::new(50).await;
+    unstub_voice();
+}
+
+#[wasm_bindgen_test]
+async fn voice_timeout_shows_unavailable_and_field_works() {
+    use home_player_web::components::search::set_voice_timing;
+    home_player_web::i18n::set_language("sv");
+    let root = app();
+    home();
+    TimeoutFuture::new(50).await;
+    set_voice_timing(6000, 150);
+    stub_voice(204, None);
+    remote("voice");
+    TimeoutFuture::new(30).await;
+    remote("voice-end");
+    TimeoutFuture::new(250).await;
+    assert_eq!(voice_line(&root).as_deref(), Some("Röst otillgänglig just nu"));
+    let input = field(&root).expect("search stays open");
+    assert_eq!(input.value(), "", "the field stays empty");
+    // Typing still works.
+    input.set_value("frost");
+    input.focus().unwrap();
+    js_sys::eval(r#"document.activeElement.dispatchEvent(new Event("input", { bubbles: true }))"#).unwrap();
+    TimeoutFuture::new(DEBOUNCE_MS as u32 + 100).await;
+    assert!(fetched().iter().any(|u| u == "http://127.0.0.1:1/search/local?q=frost"), "{:?}", fetched());
+    set_voice_timing(6000, 8000);
+    home();
+    TimeoutFuture::new(50).await;
+    unstub_voice();
+}
+
+#[wasm_bindgen_test]
+async fn voice_unavailable_when_the_microphone_cannot_start() {
+    home_player_web::i18n::set_language("sv");
+    let root = app();
+    home();
+    TimeoutFuture::new(50).await;
+    stub_voice(503, None);
+    remote("voice");
+    TimeoutFuture::new(80).await;
+    assert_eq!(voice_line(&root).as_deref(), Some("Röst otillgänglig just nu"));
+    assert!(field(&root).is_some());
+    home();
+    TimeoutFuture::new(50).await;
+    unstub_voice();
+}
+
+/// What was said goes to the field, so a wish's details over it give way.
+#[wasm_bindgen_test]
+async fn voice_text_closes_a_wishs_details() {
+    use home_player_web::components::search::voice_text;
+    home_player_web::i18n::set_language("sv");
+    stub_search(
+        r#"{"items":[]}"#,
+        r#"{"items":[{"id":"wish:movie:1","title":"W","type":"upcoming","metadata":{"wish_state":"wishable"},"action":{"type":"details","value":"x"}}],"unavailable":false}"#,
+    );
+    let c = container();
+    leptos::mount_to(c.clone(), move || {
+        view! {
+            <SearchScreen base="http://b".to_string() caps=vec![] initial="w".to_string()
+                voice=create_rw_signal(VoiceStatus::Idle)
+                on_close=Callback::new(|_| {}) />
+        }
+    });
+    TimeoutFuture::new(DEBOUNCE_MS as u32 + 250).await;
+    c.query_selector("[data-nav='wish:movie:1']").unwrap().unwrap()
+        .dyn_into::<web_sys::HtmlElement>().unwrap().click();
+    assert!(c.query_selector("[data-testid=wish-details]").unwrap().is_some());
+    assert!(voice_text("Frost"));
+    assert!(c.query_selector("[data-testid=wish-details]").unwrap().is_none());
+    unstub_fetch();
+    c.remove();
+}

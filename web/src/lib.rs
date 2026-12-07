@@ -1028,6 +1028,17 @@ pub fn App() -> impl IntoView {
     let search_open = create_rw_signal(None::<String>);
     // The remote's microphone, as the search screen shows it.
     let voice = create_rw_signal(VoiceStatus::Idle);
+    // Search was opened by voice over a film or a page: it sits on top and
+    // takes the remote until it closes, and the film waits under it.
+    let search_over = create_rw_signal(false);
+    // Closed, however: whatever voice was still doing is dropped, and what
+    // was under it comes back.
+    create_effect(move |_| {
+        if search_open.with(|s| s.is_none()) {
+            search::voice_cancel();
+            search_over.set(false);
+        }
+    });
     // Focus is on the homescreen's search button, above the hero.
     let search_button = create_rw_signal(false);
     // Search over the homescreen, with `initial` already typed. The rail
@@ -1051,6 +1062,14 @@ pub fn App() -> impl IntoView {
         now
     });
     let playing = create_rw_signal(None::<String>);
+    // A title chosen in search over a film: the film is on its way out and
+    // must not play again as search goes.
+    let film_leaving = create_rw_signal(false);
+    create_effect(move |_| {
+        if playing.with(|p| p.is_none()) {
+            film_leaving.set(false);
+        }
+    });
     let overlay = create_rw_signal(None::<crate::model::Item>);
     // A film's or episode's page, and the card rect its poster came from.
     let details = create_rw_signal(None::<Opening>);
@@ -1661,6 +1680,8 @@ pub fn App() -> impl IntoView {
                 }
                 leave_page();
                 if playing.get_untracked().is_some() {
+                    // Search over it going must not start it again.
+                    film_leaving.set(true);
                     launcher.player_closed();
                 }
                 details.set(None);
@@ -1672,6 +1693,10 @@ pub fn App() -> impl IntoView {
         // it, and in search it goes to the field. Anywhere else the key means
         // what it always has.
         input::set_text_entry(move |c: char| {
+            // Search over a film or a page has the keys.
+            if search_over.get_untracked() && search_open.get_untracked().is_some() {
+                return search::type_char(c);
+            }
             let nothing_over = playing.get_untracked().is_none()
                 && details.get_untracked().is_none()
                 && overlay.get_untracked().is_none()
@@ -1770,6 +1795,42 @@ pub fn App() -> impl IntoView {
                     Direction::Back => launcher.player_closed(),
                     Direction::Home => go_home(),
                     _ => {}
+                }
+                return;
+            }
+            // The remote's microphone: search opens (over whatever is up) and
+            // listens. A second press listens again.
+            if matches!(dir, Direction::Voice) {
+                if search_open.get_untracked().is_none() {
+                    let over = playing.get_untracked().is_some()
+                        || details.get_untracked().is_some()
+                        || series.get_untracked().is_some()
+                        || settings_open.get_untracked()
+                        || ha_open.get_untracked()
+                        || browsing.get_untracked();
+                    batch(|| {
+                        overlay.set(None);
+                        context_item.set(None);
+                        search_over.set(over);
+                        open_search(String::new());
+                    });
+                }
+                search::voice_press(&base_for_input, voice);
+                return;
+            }
+            if matches!(dir, Direction::VoiceEnd) {
+                search::voice_release();
+                return;
+            }
+            // Search over a film or a page takes every key but Home; the film
+            // under it waits.
+            if search_over.get_untracked() && search_open.get_untracked().is_some() {
+                match dir {
+                    Direction::Home => go_home(),
+                    Direction::PlayPause => {}
+                    d => {
+                        search::press(d);
+                    }
                 }
                 return;
             }
@@ -2475,11 +2536,23 @@ pub fn App() -> impl IntoView {
                 let caps = caps_for_search;
                 move || search_open.get().map(|initial| view! {
                     <SearchScreen base=base.clone() caps=caps.clone() initial voice
+                        over=search_over
                         on_close=Callback::new(move |_| search_open.set(None))
-                        on_select=Callback::new(move |item: Item| activate_item(
-                            item, playing, overlay, browsing, requests_media, library_kind,
-                            series, details, launcher,
-                        )) />
+                        on_select=Callback::new(move |item: Item| {
+                            // Over a film or a page, the chosen title takes its
+                            // place: search goes, and the film with it.
+                            if search_over.get_untracked() {
+                                if playing.get_untracked().is_some() {
+                                    film_leaving.set(true);
+                                    launcher.player_closed();
+                                }
+                                search_open.set(None);
+                            }
+                            activate_item(
+                                item, playing, overlay, browsing, requests_media, library_kind,
+                                series, details, launcher,
+                            )
+                        }) />
                 })
             }
             {
@@ -2610,6 +2683,7 @@ pub fn App() -> impl IntoView {
             }) />
             {move || playing.get().map(|url| view! {
                 <PlayerView url base=backend_base_url() play_pause keys=player_keys
+                    covered=Signal::derive(move || search_over.get() || film_leaving.get())
                     title=Signal::derive(move || launcher.now_playing.get().map(|n| n.0))
                     subtitle=Signal::derive(move || launcher.now_playing.get().and_then(|n| n.1))
                     held=Signal::derive(move || launcher.held.get())

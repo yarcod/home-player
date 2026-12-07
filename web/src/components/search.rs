@@ -324,12 +324,153 @@ pub fn type_char(c: char) -> bool {
 pub fn voice_text(text: &str) -> bool {
     let Some(h) = ON_SCREEN.get() else { return false };
     stop_timer(h);
+    // What was said goes to the field, so the details over it give way.
+    h.wish.set(None);
     let Some(q) = h.state.try_update_value(|s| s.set_voice_text(text)) else { return false };
     if let Some(f) = field() {
         f.set_value(text);
     }
+    focus_field();
     fire(h, q);
     true
+}
+
+// --- voice ---------------------------------------------------------------------
+
+/// How long a press without a release listens before Search asks the backend
+/// to finish on its own (it ends on silence or its 6 s cap).
+const VOICE_FALLBACK_MS: u32 = 6000;
+/// How long Search waits for what was said before it gives up.
+const VOICE_GIVE_UP_MS: u32 = 8000;
+
+/// One press of the voice key, from start to what was heard.
+#[derive(Clone)]
+struct Listen {
+    /// Bumped on every press and every cancel; a late answer for an older
+    /// press is dropped by it.
+    id: u32,
+    base: String,
+    voice: Option<RwSignal<VoiceStatus>>,
+    /// The key was let go (or the fallback asked to stop).
+    stopping: bool,
+    /// Something answered or gave up: the rest are ignored.
+    settled: bool,
+}
+
+thread_local! {
+    static LISTEN: std::cell::RefCell<Listen> = std::cell::RefCell::new(
+        Listen { id: 0, base: String::new(), voice: None, stopping: false, settled: true });
+    static VOICE_TIMING: Cell<(u32, u32)> = const { Cell::new((VOICE_FALLBACK_MS, VOICE_GIVE_UP_MS)) };
+}
+
+/// Shorter waits, for tests: (fallback, give up), in ms.
+pub fn set_voice_timing(fallback_ms: u32, give_up_ms: u32) {
+    VOICE_TIMING.set((fallback_ms, give_up_ms));
+}
+
+fn set_voice(status: VoiceStatus) {
+    if let Some(v) = LISTEN.with_borrow(|l| l.voice) {
+        let _ = v.try_set(status);
+    }
+}
+
+/// Settle press `id` once; false when it is stale or already settled.
+fn settle(id: u32) -> bool {
+    LISTEN.with_borrow_mut(|l| {
+        let fresh = l.id == id && !l.settled;
+        if fresh {
+            l.settled = true;
+        }
+        fresh
+    })
+}
+
+/// The voice key went down: listen (again, when already listening).
+pub fn voice_press(base: &str, voice: RwSignal<VoiceStatus>) {
+    let id = LISTEN.with_borrow_mut(|l| {
+        l.id = l.id.wrapping_add(1);
+        l.base = base.to_string();
+        l.voice = Some(voice);
+        l.stopping = false;
+        l.settled = false;
+        l.id
+    });
+    voice.set(VoiceStatus::Listening);
+    let base = base.to_string();
+    spawn_local(async move {
+        if api::voice_start(&base).await.is_err() && settle(id) {
+            set_voice(VoiceStatus::Unavailable);
+        }
+    });
+    // A remote with no release event: the backend ends on silence or its cap.
+    let (fallback, _) = VOICE_TIMING.get();
+    set_timeout(
+        move || {
+            let due = LISTEN.with_borrow(|l| l.id == id && !l.settled && !l.stopping);
+            if due {
+                LISTEN.with_borrow_mut(|l| l.stopping = true);
+                stop_listening(id, true);
+            }
+        },
+        Duration::from_millis(fallback as u64),
+    );
+}
+
+/// The voice key came up: what was said, now.
+pub fn voice_release() {
+    let id = LISTEN.with_borrow_mut(|l| {
+        (!l.settled).then(|| {
+            l.stopping = true;
+            l.id
+        })
+    });
+    if let Some(id) = id {
+        set_voice(VoiceStatus::Transcribing);
+        stop_listening(id, false);
+    }
+}
+
+/// Search closed: whatever is still on its way is dropped.
+pub fn voice_cancel() {
+    let voice = LISTEN.with_borrow_mut(|l| {
+        l.id = l.id.wrapping_add(1);
+        l.settled = true;
+        l.voice.take()
+    });
+    if let Some(v) = voice {
+        let _ = v.try_set(VoiceStatus::Idle);
+    }
+}
+
+/// Ask for what was said; the first answer (or the give-up) wins.
+fn stop_listening(id: u32, wait: bool) {
+    let base = LISTEN.with_borrow(|l| l.base.clone());
+    let (_, give_up) = VOICE_TIMING.get();
+    set_timeout(
+        move || {
+            if settle(id) {
+                set_voice(VoiceStatus::Unavailable);
+            }
+        },
+        Duration::from_millis(give_up as u64),
+    );
+    spawn_local(async move {
+        let heard = api::voice_stop(&base, wait).await;
+        if !settle(id) {
+            return;
+        }
+        match heard {
+            Ok(text) => {
+                set_voice(VoiceStatus::Idle);
+                // Nothing heard leaves the field as it was.
+                let text = text.trim();
+                if !text.is_empty() {
+                    voice_text(text);
+                }
+            }
+            Err(_) => set_voice(VoiceStatus::Unavailable),
+        }
+    });
 }
 
 fn voice_line(status: VoiceStatus) -> Option<String> {
@@ -388,6 +529,9 @@ pub fn SearchScreen(
     initial: String,
     voice: RwSignal<VoiceStatus>,
     on_close: Callback<()>,
+    /// Over a film or a page (opened by voice): it sits above them.
+    #[prop(optional, into)]
+    over: Signal<bool>,
     /// A title that is here: opens as it would from a row.
     #[prop(optional)]
     on_select: Option<Callback<Item>>,
@@ -432,7 +576,7 @@ pub fn SearchScreen(
         })
     };
     view! {
-        <div class="search-screen" data-testid="search-screen"
+        <div class="search-screen" data-testid="search-screen" class:over=move || over.get()
              on:focusin=move |ev: web_sys::FocusEvent| {
                  let id = ev.target()
                      .and_then(|t| t.dyn_into::<web_sys::Element>().ok())

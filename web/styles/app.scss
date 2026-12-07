@@ -890,6 +890,8 @@ html:has(.system-overlay), body:has(.system-overlay) { background: transparent; 
 // Under the series screen (same layer, later in the page), the pages and the overlay.
 .search-screen { position: fixed; inset: 0; z-index: 15; display: flex; flex-direction: column;
                  padding: 4rem 0 0; overflow: hidden auto; @include room-fill; }
+/* Opened by voice over a film or a page: above them, below a launch. */
+.search-screen.over { z-index: 22; }
 .search-bar { display: flex; align-items: center; gap: 2.4rem; margin: 0 4rem 2rem var(--inset); padding: 1.2rem 2.4rem;
               border-radius: 99rem; background: var(--glass); border: .15rem solid var(--hair); }
 .search-glyph, .search-mic { flex: none; font-size: 3.2rem; }
