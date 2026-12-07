@@ -24,6 +24,7 @@ web-sys = { version = "0.3", features = [
   "HtmlCanvasElement", "HtmlImageElement", "CanvasRenderingContext2d", "ImageData",
   "CssStyleDeclaration", "AnimationEvent",
   "MediaQueryList", "VideoPlaybackQuality", "Storage", "TimeRanges",
+  "AbortController", "AbortSignal", "HtmlInputElement",
 ] }
 gloo-net = { version = "0.6", features = ["http", "websocket"] }
 gloo-timers = { version = "0.3", features = ["futures"] }

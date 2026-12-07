@@ -1,0 +1,402 @@
+//! The search screen: its pure typing state, the keys in its field, and the
+//! way in from the homescreen.
+
+use gloo_timers::future::TimeoutFuture;
+use home_player_web::components::search::{SearchScreen, VoiceStatus};
+use home_player_web::input::{field_key, FieldKey};
+use home_player_web::model::{ActionType, Item, ItemType};
+use home_player_web::nav::Direction;
+use home_player_web::search_state::{BackOutcome, SearchState, DEBOUNCE_MS};
+use home_player_web::App;
+use leptos::*;
+use std::cell::Cell;
+use wasm_bindgen::JsCast;
+use wasm_bindgen_test::*;
+
+wasm_bindgen_test_configure!(run_in_browser);
+
+fn item(id: &str) -> Item {
+    Item {
+        id: id.into(),
+        title: id.into(),
+        subtitle: None,
+        item_type: ItemType::Movie,
+        image_url: None,
+        poster_url: None,
+        logo_url: None,
+        progress: None,
+        metadata: serde_json::json!({}),
+        action: home_player_web::model::Action { action_type: ActionType::Details, value: id.into() },
+    }
+}
+
+// --- the pure state ---------------------------------------------------------
+
+#[wasm_bindgen_test]
+fn debounce_fires_after_pause() {
+    assert_eq!(DEBOUNCE_MS, 350.0);
+    let mut s = SearchState::default();
+    assert_eq!(s.type_text("s", 0.0), None);
+    assert_eq!(s.type_text("sp", 100.0), None);
+    assert_eq!(s.type_text("spi", 200.0), None);
+    // Nothing new typed; time passes.
+    assert_eq!(s.type_text("spi", 500.0), None);
+    let q = s.type_text("spi", 550.0).expect("a query 350 ms after the last key");
+    assert_eq!(q.text, "spi");
+    // It fires once.
+    assert_eq!(s.type_text("spi", 900.0), None);
+    assert_eq!(s.tick(1000.0), None);
+}
+
+#[wasm_bindgen_test]
+fn voice_text_fires_immediately() {
+    let mut s = SearchState::default();
+    s.type_text("x", 0.0);
+    let q = s.set_voice_text("Paw Patrol");
+    assert_eq!(q.text, "Paw Patrol");
+    assert_eq!(s.text(), "Paw Patrol");
+    // The typed query that was pending never fires afterwards.
+    assert_eq!(s.tick(10_000.0), None);
+}
+
+#[wasm_bindgen_test]
+fn stale_wishes_dropped() {
+    let mut s = SearchState::default();
+    s.type_text("spi", 0.0);
+    let old = s.tick(400.0).unwrap();
+    s.type_text("spider", 500.0);
+    let new = s.tick(900.0).unwrap();
+    assert_ne!(old.id, new.id);
+    assert!(!s.accept_wishes(old.id, vec![item("wish:movie:1")], false));
+    assert!(!s.accept_local(old.id, vec![item("a")]));
+    assert!(s.wishes().is_empty() && s.local().is_empty());
+    assert!(s.accept_wishes(new.id, vec![item("wish:movie:2")], false));
+    assert!(s.accept_local(new.id, vec![item("b")]));
+    assert_eq!(s.wishes()[0].id, "wish:movie:2");
+    assert_eq!(s.local()[0].id, "b");
+}
+
+#[wasm_bindgen_test]
+fn back_clears_then_closes() {
+    let mut s = SearchState::default();
+    s.type_text("frost", 0.0);
+    let q = s.tick(400.0).unwrap();
+    s.accept_local(q.id, vec![item("a")]);
+    assert_eq!(s.back(), BackOutcome::Cleared);
+    assert_eq!(s.text(), "");
+    assert!(s.local().is_empty());
+    // An answer still in flight for the cleared text is stale now.
+    assert!(!s.accept_local(q.id, vec![item("a")]));
+    assert_eq!(s.back(), BackOutcome::Close);
+}
+
+#[wasm_bindgen_test]
+fn emptying_the_field_fires_nothing() {
+    let mut s = SearchState::default();
+    s.type_text("a", 0.0);
+    assert_eq!(s.type_text("", 100.0), None);
+    assert_eq!(s.tick(1000.0), None);
+    assert_eq!(s.type_text("   ", 1100.0), None);
+    assert_eq!(s.tick(2000.0), None);
+}
+
+#[wasm_bindgen_test]
+fn same_ids_spots_a_changed_list() {
+    use home_player_web::search_state::same_ids;
+    assert!(same_ids(&[item("a"), item("b")], &[item("a"), item("b")]));
+    assert!(!same_ids(&[item("a"), item("b")], &[item("b"), item("a")]));
+    assert!(!same_ids(&[item("a")], &[item("a"), item("b")]));
+}
+
+// --- keys while the field has focus ------------------------------------------
+
+#[wasm_bindgen_test]
+fn field_keys_leave_typing_alone() {
+    assert_eq!(field_key("ArrowDown"), FieldKey::Dir(Direction::Down));
+    assert_eq!(field_key("Enter"), FieldKey::Dir(Direction::Down));
+    assert_eq!(field_key("Escape"), FieldKey::Dir(Direction::Back));
+    assert_eq!(field_key("BrowserBack"), FieldKey::Dir(Direction::Back));
+    assert_eq!(field_key("BrowserHome"), FieldKey::Dir(Direction::Home));
+    assert_eq!(field_key("ArrowUp"), FieldKey::Swallow);
+    for typed in ["Backspace", "Delete", "a", "i", "k", " ", "ArrowLeft", "ArrowRight"] {
+        assert_eq!(field_key(typed), FieldKey::Type, "{typed}");
+    }
+}
+
+#[wasm_bindgen_test]
+fn voice_keys_parse() {
+    assert_eq!(Direction::from_str("voice"), Some(Direction::Voice));
+    assert_eq!(Direction::from_str("voice-end"), Some(Direction::VoiceEnd));
+}
+
+// --- the screen -------------------------------------------------------------
+
+fn container() -> web_sys::HtmlElement {
+    let doc = web_sys::window().unwrap().document().unwrap();
+    let c = doc.create_element("div").unwrap().dyn_into::<web_sys::HtmlElement>().unwrap();
+    c.set_class_name("standalone");
+    doc.body().unwrap().append_child(&c).unwrap();
+    c
+}
+
+/// Answer /search/local and /search/wishes from canned bodies.
+fn stub_search(local: &str, wishes: &str) {
+    let g = js_sys::global();
+    js_sys::Reflect::set(&g, &"__localBody".into(), &local.into()).unwrap();
+    js_sys::Reflect::set(&g, &"__wishBody".into(), &wishes.into()).unwrap();
+    js_sys::eval(
+        r#"
+        window.__realFetch = window.__realFetch || window.fetch;
+        window.__fetched = [];
+        window.fetch = function (input, init) {
+            const url = typeof input === "string" ? input : input.url;
+            window.__fetched.push(url);
+            const body = url.includes("/search/wishes") ? window.__wishBody
+                : url.includes("/search/local") ? window.__localBody : "[]";
+            return Promise.resolve(new Response(body, { status: 200, headers: { "content-type": "application/json" } }));
+        };
+        "#,
+    )
+    .unwrap();
+}
+
+fn unstub_fetch() {
+    js_sys::eval("window.fetch = window.__realFetch;").unwrap();
+}
+
+#[wasm_bindgen_test]
+async fn wishes_unavailable_shows_note_and_keeps_home_group() {
+    home_player_web::i18n::set_language("sv");
+    stub_search(
+        r#"{"items":[{"id":"jellyfin:movie:1","title":"Frost","type":"movie","action":{"type":"details","value":"x"}}]}"#,
+        r#"{"items":[],"unavailable":true}"#,
+    );
+    let c = container();
+    leptos::mount_to(c.clone(), || {
+        view! {
+            <SearchScreen base="http://b".to_string() caps=vec![] initial="frost".to_string()
+                voice=create_rw_signal(VoiceStatus::Idle)
+                on_close=Callback::new(|_| {}) />
+        }
+    });
+    TimeoutFuture::new(DEBOUNCE_MS as u32 + 250).await;
+    unstub_fetch();
+    let fetched = js_sys::Array::from(&js_sys::eval("window.__fetched").unwrap());
+    let urls: Vec<String> = fetched.iter().filter_map(|v| v.as_string()).collect();
+    // gloo-net leaves a trailing `&` where its own (empty) query params go.
+    let asked = |prefix: &str| urls.iter().any(|u| u.trim_end_matches('&') == prefix);
+    assert!(asked("http://b/search/local?q=frost"), "{urls:?}");
+    assert!(asked("http://b/search/wishes?q=frost"), "{urls:?}");
+    let home = c.query_selector("[data-testid=search-home]").unwrap().expect("the Hemma group stays");
+    assert!(home.text_content().unwrap().contains("Hemma"));
+    assert!(home.query_selector("[data-item='jellyfin:movie:1']").unwrap().is_some());
+    let note = c.query_selector("[data-testid=search-wishes-unavailable]").unwrap().expect("a note");
+    assert_eq!(note.text_content().unwrap(), "Önskningar går inte att nå just nu");
+    assert!(c.query_selector("[data-testid=search-wishable]").unwrap().is_none(), "no empty wish group");
+    assert!(c.query_selector("[data-testid=search-none]").unwrap().is_none());
+    c.remove();
+}
+
+#[wasm_bindgen_test]
+async fn nothing_found_says_so_once() {
+    home_player_web::i18n::set_language("sv");
+    stub_search(r#"{"items":[]}"#, r#"{"items":[],"unavailable":false}"#);
+    let c = container();
+    leptos::mount_to(c.clone(), || {
+        view! {
+            <SearchScreen base="http://b".to_string() caps=vec![] initial="zzz".to_string()
+                voice=create_rw_signal(VoiceStatus::Idle)
+                on_close=Callback::new(|_| {}) />
+        }
+    });
+    TimeoutFuture::new(DEBOUNCE_MS as u32 + 250).await;
+    unstub_fetch();
+    let none = c.query_selector("[data-testid=search-none]").unwrap().expect("one line");
+    assert_eq!(none.text_content().unwrap(), "Inget hittades för “zzz”");
+    assert!(c.query_selector("[data-testid=search-home]").unwrap().is_none());
+    c.remove();
+}
+
+#[wasm_bindgen_test]
+fn voice_status_shows_its_line() {
+    home_player_web::i18n::set_language("sv");
+    let c = container();
+    let voice = create_rw_signal(VoiceStatus::Listening);
+    leptos::mount_to(c.clone(), move || {
+        view! {
+            <SearchScreen base="http://127.0.0.1:1".to_string() caps=vec![] initial=String::new()
+                voice on_close=Callback::new(|_| {}) />
+        }
+    });
+    let text = || c.query_selector("[data-testid=search-voice]").unwrap().map(|e| e.text_content().unwrap());
+    assert_eq!(text().as_deref(), Some("Lyssnar…"));
+    voice.set(VoiceStatus::Unavailable);
+    assert_eq!(text().as_deref(), Some("Röst otillgänglig just nu"));
+    voice.set(VoiceStatus::Idle);
+    assert_eq!(text(), None);
+    c.remove();
+}
+
+// --- the way in, through the whole app ----------------------------------------
+
+thread_local! {
+    static APP: Cell<bool> = const { Cell::new(false) };
+}
+
+/// One App per page: each mount installs its own window key listeners.
+fn app() -> web_sys::Element {
+    // A screen mounted on its own above may still be up, with its field focused.
+    let strays = gloo_utils::document().query_selector_all(".standalone").unwrap();
+    for i in 0..strays.length() {
+        strays.item(i).unwrap().dyn_into::<web_sys::Element>().unwrap().remove();
+    }
+    if !APP.get() {
+        APP.set(true);
+        let win = web_sys::window().unwrap();
+        js_sys::Reflect::set(&win, &"__HOMEPLAYER_BACKEND__".into(), &"http://127.0.0.1:1".into()).unwrap();
+        let c = container();
+        c.set_class_name("");
+        c.set_id("search-app");
+        leptos::mount_to(c, || view! { <App /> });
+    }
+    gloo_utils::document().get_element_by_id("search-app").unwrap()
+}
+
+/// Dispatch a keydown at whatever has focus; true if the app cancelled it.
+fn key(k: &str) -> bool {
+    js_sys::eval(&format!(
+        r#"(function () {{
+            const e = new KeyboardEvent("keydown", {{ key: {k:?}, bubbles: true, cancelable: true }});
+            (document.activeElement || document.body).dispatchEvent(e);
+            return e.defaultPrevented;
+        }})()"#
+    ))
+    .unwrap()
+    .as_bool()
+    .unwrap()
+}
+
+fn home() {
+    js_sys::eval(r#"window.__HOMEPLAYER_INPUT__({ dir: "home", source: "test" })"#).unwrap();
+}
+
+fn field(root: &web_sys::Element) -> Option<web_sys::HtmlInputElement> {
+    root.query_selector("[data-testid=search-field]").unwrap().map(|e| e.dyn_into().unwrap())
+}
+
+#[wasm_bindgen_test]
+async fn printable_key_opens_search_with_char() {
+    let root = app();
+    home();
+    TimeoutFuture::new(50).await;
+    assert!(field(&root).is_none(), "search starts shut");
+    assert!(key("f"), "the letter is taken");
+    TimeoutFuture::new(50).await;
+    let input = field(&root).expect("search opened");
+    assert_eq!(input.value(), "f");
+    let active = gloo_utils::document().active_element().unwrap();
+    assert_eq!(active, input.clone().into(), "the field has focus");
+    home();
+    TimeoutFuture::new(50).await;
+    assert!(field(&root).is_none(), "Home closes it");
+}
+
+#[wasm_bindgen_test]
+async fn backspace_in_field_edits_not_back() {
+    let root = app();
+    home();
+    TimeoutFuture::new(50).await;
+    key("f");
+    TimeoutFuture::new(50).await;
+    let input = field(&root).expect("search opened");
+    // A synthetic key never edits a field itself, so the edit is played out
+    // the way the browser would after an uncancelled Backspace.
+    assert!(!key("Backspace"), "Backspace is left to the field");
+    input.set_value("");
+    // Real input events bubble, and Leptos listens for them higher up.
+    js_sys::eval(r#"document.activeElement.dispatchEvent(new Event("input", { bubbles: true }))"#).unwrap();
+    TimeoutFuture::new(50).await;
+    let input = field(&root).expect("still open after Backspace");
+    assert_eq!(input.value(), "");
+    // Escape is Back: on an empty field it closes search.
+    assert!(key("Escape"));
+    TimeoutFuture::new(50).await;
+    assert!(field(&root).is_none(), "Back on an empty field closes");
+}
+
+#[wasm_bindgen_test]
+async fn the_search_button_opens_search() {
+    let root = app();
+    home();
+    TimeoutFuture::new(50).await;
+    let button = root
+        .query_selector("[data-testid=search-button]")
+        .unwrap()
+        .expect("a search button on the homescreen")
+        .dyn_into::<web_sys::HtmlElement>()
+        .unwrap();
+    button.click();
+    TimeoutFuture::new(50).await;
+    assert_eq!(field(&root).expect("search opened").value(), "");
+    home();
+    TimeoutFuture::new(50).await;
+}
+
+#[wasm_bindgen_test]
+fn search_url_encodes_the_query() {
+    use home_player_web::api::search_url;
+    assert_eq!(search_url("http://b/", "local", "Frost 2"), "http://b/search/local?q=Frost%202");
+    assert_eq!(search_url("http://b", "wishes", "spider-man & co"), "http://b/search/wishes?q=spider-man%20%26%20co");
+}
+
+#[wasm_bindgen_test]
+async fn the_remote_walks_field_and_groups() {
+    use home_player_web::components::search::press;
+    home_player_web::i18n::set_language("sv");
+    stub_search(
+        r#"{"items":[{"id":"a","title":"A","type":"movie","action":{"type":"details","value":"x"}},
+                     {"id":"b","title":"B","type":"game","action":{"type":"details","value":"x"}}]}"#,
+        r#"{"items":[{"id":"wish:movie:1","title":"W","type":"upcoming","metadata":{"wish_state":"wishable"},"action":{"type":"details","value":"x"}}],"unavailable":false}"#,
+    );
+    let c = container();
+    let closed = create_rw_signal(false);
+    leptos::mount_to(c.clone(), move || {
+        view! {
+            <SearchScreen base="http://b".to_string() caps=vec![] initial="frost".to_string()
+                voice=create_rw_signal(VoiceStatus::Idle)
+                on_close=Callback::new(move |_| closed.set(true)) />
+        }
+    });
+    TimeoutFuture::new(DEBOUNCE_MS as u32 + 250).await;
+    unstub_fetch();
+    let active = || {
+        let a = gloo_utils::document().active_element().unwrap();
+        a.get_attribute("data-nav").unwrap_or_else(|| a.class_name())
+    };
+    assert_eq!(active(), "search-field", "focus starts in the field");
+    press(Direction::Down);
+    assert_eq!(active(), "a");
+    press(Direction::Right);
+    assert_eq!(active(), "b");
+    press(Direction::Right);
+    assert_eq!(active(), "b", "stops at the end");
+    press(Direction::Down);
+    assert_eq!(active(), "wish:movie:1", "into the wishes, at the nearest card");
+    press(Direction::Up);
+    assert_eq!(active(), "a");
+    press(Direction::Up);
+    assert_eq!(active(), "search-field");
+    press(Direction::Down);
+    press(Direction::Back);
+    assert_eq!(active(), "search-field", "Back from a result goes up to the field");
+    let field = c.query_selector("[data-testid=search-field]").unwrap().unwrap()
+        .dyn_into::<web_sys::HtmlInputElement>().unwrap();
+    assert_eq!(field.value(), "frost", "and keeps what was typed");
+    press(Direction::Back);
+    assert_eq!(field.value(), "", "Back in the field clears it");
+    assert!(c.query_selector("[data-testid=search-home]").unwrap().is_none());
+    assert!(!closed.get_untracked());
+    press(Direction::Back);
+    assert!(closed.get_untracked(), "Back on an empty field closes");
+    c.remove();
+}

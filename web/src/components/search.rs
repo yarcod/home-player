@@ -1,0 +1,428 @@
+//! The search screen: a field, what is here ("Hemma"), and what could be
+//! wished for ("Kan önskas").
+//!
+//! Typing searches after a pause (see `search_state`); each new query aborts
+//! the one in flight, and a late answer is dropped by its id. Focus stays in
+//! the field while typing; Down goes into the results. Results re-render only
+//! when their ids change, so nothing jumps under the focused card.
+//!
+//! The app's one key handler reaches the open screen through `press`, as it
+//! does the Home Assistant screen.
+
+use crate::api::{self, WishResults};
+use crate::components::cards::Card;
+use crate::config::Capability;
+use crate::i18n::t;
+use crate::model::{CardStyle, Item};
+use crate::nav::Direction;
+use crate::search_state::{same_ids, BackOutcome, Query, SearchState};
+use leptos::leptos_dom::helpers::{set_timeout_with_handle, TimeoutHandle};
+use leptos::*;
+use std::cell::Cell;
+use std::time::Duration;
+use wasm_bindgen::JsCast;
+use web_sys::{AbortController, HtmlElement, HtmlInputElement};
+
+pub const SCOPE: &str = ".search-screen";
+const FIELD: &str = ".search-screen .search-field";
+
+/// Where the remote's microphone is. Voice drives it (Task 13); the screen
+/// only shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VoiceStatus {
+    Idle,
+    Listening,
+    Transcribing,
+    Unavailable,
+}
+
+/// The open screen's state, for `press` and friends to reach.
+#[derive(Clone, Copy)]
+struct Handle {
+    state: StoredValue<SearchState>,
+    text: RwSignal<String>,
+    local: RwSignal<Vec<Item>>,
+    wishes: RwSignal<Vec<Item>>,
+    unavailable: RwSignal<bool>,
+    nothing: RwSignal<bool>,
+    focused: RwSignal<Option<String>>,
+    timer: StoredValue<Option<TimeoutHandle>>,
+    inflight: StoredValue<Option<AbortController>>,
+    base: StoredValue<String>,
+    caps: StoredValue<Vec<Capability>>,
+    on_close: Callback<()>,
+}
+
+thread_local! {
+    static ON_SCREEN: Cell<Option<Handle>> = const { Cell::new(None) };
+}
+
+fn now() -> f64 {
+    js_sys::Date::now()
+}
+
+/// Bring the signals in line with the state, touching the result lists only
+/// when what they hold has changed.
+fn sync(h: Handle) {
+    let (text, local, wishes, unavailable, nothing) = h.state.with_value(|s| {
+        (s.text().to_string(), s.local().to_vec(), s.wishes().to_vec(), s.wishes_unavailable(), s.found_nothing())
+    });
+    if h.text.get_untracked() != text {
+        h.text.set(text);
+    }
+    if !h.local.with_untracked(|l| same_ids(l, &local)) {
+        h.local.set(local);
+    }
+    if !h.wishes.with_untracked(|w| same_ids(w, &wishes)) {
+        h.wishes.set(wishes);
+    }
+    if h.unavailable.get_untracked() != unavailable {
+        h.unavailable.set(unavailable);
+    }
+    if h.nothing.get_untracked() != nothing {
+        h.nothing.set(nothing);
+    }
+}
+
+fn stop_timer(h: Handle) {
+    h.timer.update_value(|t| {
+        if let Some(t) = t.take() {
+            t.clear();
+        }
+    });
+}
+
+fn abort_inflight(h: Handle) {
+    h.inflight.update_value(|c| {
+        if let Some(c) = c.take() {
+            c.abort();
+        }
+    });
+}
+
+/// Wait out the pause, then fire whatever is due.
+fn schedule(h: Handle) {
+    stop_timer(h);
+    let Some(wait) = h.state.with_value(|s| s.due_in(now())) else { return };
+    let timer = set_timeout_with_handle(
+        move || {
+            if h.state.try_with_value(|_| ()).is_none() {
+                return;
+            }
+            match h.state.try_update_value(|s| s.tick(now())).flatten() {
+                Some(q) => fire(h, q),
+                None => schedule(h),
+            }
+        },
+        Duration::from_millis(wait.ceil() as u64),
+    );
+    h.timer.set_value(timer.ok());
+}
+
+/// Ask both endpoints for `q`, cancelling whatever was still being asked.
+fn fire(h: Handle, q: Query) {
+    abort_inflight(h);
+    sync(h);
+    if q.text.is_empty() {
+        return;
+    }
+    let Ok(controller) = AbortController::new() else { return };
+    let signal = controller.signal();
+    h.inflight.set_value(Some(controller));
+    let (base, caps) = (h.base.get_value(), h.caps.get_value());
+    {
+        let (base, caps, signal, q) = (base.clone(), caps.clone(), signal.clone(), q.clone());
+        spawn_local(async move {
+            // A failed local search shows as nothing here, not as an error:
+            // the wishes may still answer.
+            let items = api::search_local(&base, &q.text, &caps, &signal).await.unwrap_or_default();
+            if h.state.try_update_value(|s| s.accept_local(q.id, items)) == Some(true) {
+                sync(h);
+            }
+        });
+    }
+    spawn_local(async move {
+        let answer = api::search_wishes(&base, &q.text, &caps, &signal)
+            .await
+            .unwrap_or(WishResults { items: Vec::new(), unavailable: true });
+        if h.state.try_update_value(|s| s.accept_wishes(q.id, answer.items, answer.unavailable)) == Some(true) {
+            sync(h);
+        }
+    });
+}
+
+fn field() -> Option<HtmlInputElement> {
+    gloo_utils::document().query_selector(FIELD).ok().flatten().and_then(|e| e.dyn_into().ok())
+}
+
+fn focus_field() {
+    if let Some(f) = field() {
+        let _ = f.focus();
+        // The caret at the end, after what was typed to get here.
+        let end = f.value().encode_utf16().count() as u32;
+        let _ = f.set_selection_range(end, end);
+    }
+}
+
+/// The field changed under the user's fingers.
+fn edited(h: Handle, value: String) {
+    let due = h.state.try_update_value(|s| s.type_text(&value, now())).flatten();
+    if let Some(q) = due {
+        fire(h, q);
+    } else {
+        sync(h);
+        schedule(h);
+    }
+}
+
+fn back(h: Handle) {
+    match h.state.try_update_value(|s| s.back()) {
+        Some(BackOutcome::Cleared) => {
+            stop_timer(h);
+            abort_inflight(h);
+            sync(h);
+            if let Some(f) = field() {
+                f.set_value("");
+            }
+            focus_field();
+        }
+        Some(BackOutcome::Close) => h.on_close.call(()),
+        None => {}
+    }
+}
+
+/// The result groups on screen, each a list of its cards.
+fn groups() -> Vec<Vec<HtmlElement>> {
+    let doc = gloo_utils::document();
+    let Ok(list) = doc.query_selector_all(".search-screen .search-group") else { return Vec::new() };
+    (0..list.length())
+        .filter_map(|i| list.item(i))
+        .filter_map(|n| n.dyn_into::<web_sys::Element>().ok())
+        .map(|g| {
+            let Ok(cards) = g.query_selector_all("[data-nav]") else { return Vec::new() };
+            (0..cards.length())
+                .filter_map(|i| cards.item(i))
+                .filter_map(|n| n.dyn_into::<HtmlElement>().ok())
+                .collect()
+        })
+        .filter(|g: &Vec<HtmlElement>| !g.is_empty())
+        .collect()
+}
+
+/// Where focus is among the results: (group, card).
+fn position(groups: &[Vec<HtmlElement>]) -> Option<(usize, usize)> {
+    let active = gloo_utils::document().active_element()?;
+    groups.iter().enumerate().find_map(|(g, cards)| {
+        cards.iter().position(|c| {
+            let c: &web_sys::Element = c.as_ref();
+            c == &active
+        }).map(|i| (g, i))
+    })
+}
+
+fn in_field() -> bool {
+    let active = gloo_utils::document().active_element();
+    match (active, field()) {
+        (Some(a), Some(f)) => {
+            let f: &web_sys::Element = f.as_ref();
+            &a == f
+        }
+        _ => false,
+    }
+}
+
+/// A remote key while search is open. False when no search screen is up.
+pub fn press(dir: Direction) -> bool {
+    let Some(h) = ON_SCREEN.get() else { return false };
+    if h.state.try_with_value(|_| ()).is_none() {
+        return false;
+    }
+    let groups = groups();
+    let at = position(&groups);
+    let focus = |g: usize, i: usize| {
+        if let Some(card) = groups.get(g).and_then(|cards| cards.get(i.min(cards.len() - 1))) {
+            crate::dom_nav::focus(card);
+        }
+    };
+    match (at, dir) {
+        // Back from the results goes up to the field, keeping what was typed;
+        // Back in the field clears it, then closes.
+        (Some(_), Direction::Back) => focus_field(),
+        (None, Direction::Back) => back(h),
+        (None, Direction::Down | Direction::Select) if in_field() => focus(0, 0),
+        (None, Direction::Up | Direction::Left | Direction::Right) if in_field() => {}
+        // Focus is nowhere (after a page over search closed, or a click
+        // outside): any move picks it up again.
+        (None, Direction::Down) => focus(0, 0),
+        (None, Direction::Up | Direction::Left | Direction::Right | Direction::Select) => focus_field(),
+        (Some((g, i)), Direction::Left) => focus(g, i.saturating_sub(1)),
+        (Some((g, i)), Direction::Right) => focus(g, i + 1),
+        (Some((0, _)), Direction::Up) => focus_field(),
+        (Some((g, i)), Direction::Up) => focus(g - 1, i),
+        (Some((g, i)), Direction::Down) if g + 1 < groups.len() => focus(g + 1, i),
+        (Some((g, i)), Direction::Select) => groups[g][i].click(),
+        _ => {}
+    }
+    true
+}
+
+/// A character typed while search is open but the field has no focus: back to
+/// the field, with it added.
+pub fn type_char(c: char) -> bool {
+    let Some(h) = ON_SCREEN.get() else { return false };
+    let Some(f) = field() else { return false };
+    let mut value = f.value();
+    value.push(c);
+    f.set_value(&value);
+    focus_field();
+    edited(h, value);
+    true
+}
+
+/// What was said into the remote: it fills the field and searches at once.
+pub fn voice_text(text: &str) -> bool {
+    let Some(h) = ON_SCREEN.get() else { return false };
+    stop_timer(h);
+    let Some(q) = h.state.try_update_value(|s| s.set_voice_text(text)) else { return false };
+    if let Some(f) = field() {
+        f.set_value(text);
+    }
+    fire(h, q);
+    true
+}
+
+fn voice_line(status: VoiceStatus) -> Option<String> {
+    match status {
+        VoiceStatus::Listening => Some(t::search_listening()),
+        VoiceStatus::Unavailable => Some(t::search_voice_unavailable()),
+        VoiceStatus::Idle | VoiceStatus::Transcribing => None,
+    }
+}
+
+/// One group of results, hidden when it has none.
+fn group(
+    h: Handle,
+    items: RwSignal<Vec<Item>>,
+    testid: &'static str,
+    title: fn() -> String,
+    base: String,
+    on_select: Callback<Item>,
+) -> impl IntoView {
+    move || {
+        let base = base.clone();
+        (!items.with(|i| i.is_empty())).then(|| view! {
+            <section class="search-group" data-testid=testid>
+                <h2 class="row-title active">{move || title()}</h2>
+                <div class="row-track search-track">
+                    <For each=move || items.get() key=|item| item.id.clone() children=move |item: Item| {
+                        let id = item.id.clone();
+                        let focused = Signal::derive({
+                            let id = id.clone();
+                            move || h.focused.with(|f| f.as_deref() == Some(id.as_str()))
+                        });
+                        let chosen = item.clone();
+                        view! {
+                            <div class="search-cell" tabindex="-1" data-nav=id
+                                 on:click=move |_| on_select.call(chosen.clone())>
+                                <Card item base=base.clone() style=CardStyle::Poster focused
+                                    on_click=Callback::new(|_| {}) on_hover=Callback::new(|_| {}) />
+                            </div>
+                        }
+                    } />
+                </div>
+            </section>
+        })
+    }
+}
+
+#[component]
+pub fn SearchScreen(
+    base: String,
+    caps: Vec<Capability>,
+    /// What is already typed: the key that opened search, or nothing.
+    initial: String,
+    voice: RwSignal<VoiceStatus>,
+    on_close: Callback<()>,
+    /// A title that is here: opens as it would from a row.
+    #[prop(optional)]
+    on_select: Option<Callback<Item>>,
+    /// A title that could be wished for. Its details view comes with wishing
+    /// itself; until then this is where it plugs in.
+    #[prop(optional)]
+    on_wish_select: Option<Callback<Item>>,
+) -> impl IntoView {
+    let h = Handle {
+        state: store_value(SearchState::default()),
+        text: create_rw_signal(String::new()),
+        local: create_rw_signal(Vec::new()),
+        wishes: create_rw_signal(Vec::new()),
+        unavailable: create_rw_signal(false),
+        nothing: create_rw_signal(false),
+        focused: create_rw_signal(None),
+        timer: store_value(None),
+        inflight: store_value(None),
+        base: store_value(base.clone()),
+        caps: store_value(caps),
+        on_close,
+    };
+    ON_SCREEN.set(Some(h));
+    let state = h.state;
+    on_cleanup(move || {
+        stop_timer(h);
+        abort_inflight(h);
+        if ON_SCREEN.get().is_some_and(|c| c.state == state) {
+            ON_SCREEN.set(None);
+        }
+    });
+    if !initial.is_empty() {
+        edited(h, initial.clone());
+    }
+    let input_ref = create_node_ref::<html::Input>();
+    input_ref.on_load(|_| crate::dom_nav::after_render(focus_field));
+
+    let on_select = on_select.unwrap_or_else(|| Callback::new(|_| {}));
+    let on_wish_select = on_wish_select.unwrap_or_else(|| Callback::new(|_| {}));
+    let none_line = move || {
+        h.nothing.get().then(|| view! {
+            <p class="search-note" data-testid="search-none">{move || t::search_none(h.text.get())}</p>
+        })
+    };
+    view! {
+        <div class="search-screen" data-testid="search-screen"
+             on:focusin=move |ev: web_sys::FocusEvent| {
+                 let id = ev.target()
+                     .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+                     .and_then(|e| e.get_attribute("data-nav"));
+                 h.focused.set(id);
+             }>
+            <header class="search-bar">
+                <span class="search-glyph" aria-hidden="true">"🔍"</span>
+                <input class="search-field" data-testid="search-field" type="search"
+                    node_ref=input_ref
+                    prop:value=initial
+                    autocomplete="off" spellcheck="false"
+                    placeholder=move || t::search_placeholder()
+                    on:input=move |ev| edited(h, event_target_value(&ev)) />
+                <span class="search-mic"
+                      class:listening=move || voice.get() == VoiceStatus::Listening
+                      class:transcribing=move || voice.get() == VoiceStatus::Transcribing
+                      aria-hidden="true">"🎤"</span>
+                <button class="search-close" aria-label=move || t::search_close()
+                        on:click=move |_| on_close.call(())>"✕"</button>
+            </header>
+            {move || voice_line(voice.get()).map(|line| view! {
+                <p class="search-voice" data-testid="search-voice" aria-live="polite">{line}</p>
+            })}
+            <div class="search-results">
+                {group(h, h.local, "search-home", t::search_home, base.clone(), on_select)}
+                {group(h, h.wishes, "search-wishable", t::search_wishable, base, on_wish_select)}
+                {move || h.unavailable.get().then(|| view! {
+                    <p class="search-note" data-testid="search-wishes-unavailable">
+                        {move || t::search_wishes_unavailable()}
+                    </p>
+                })}
+                {none_line}
+            </div>
+        </div>
+    }
+}

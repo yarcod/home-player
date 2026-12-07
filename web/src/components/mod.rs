@@ -3,6 +3,7 @@ pub mod alpha_rail;
 pub mod browse;
 pub mod cards;
 pub mod row;
+pub mod search;
 pub mod hero;
 pub mod launch_overlay;
 pub mod overlay;

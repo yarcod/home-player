@@ -832,3 +832,64 @@ pub async fn evening_sleeping(base: &str) -> Result<(), String> {
     let url = home_url(base, "/evening/sleeping");
     send_ok(&url, Request::post(&url)).await
 }
+
+/// `GET /search/local` or `/search/wishes` for `q`, URL-encoded.
+pub fn search_url(base: &str, which: &str, q: &str) -> String {
+    format!("{}/search/{which}?q={}", base.trim_end_matches('/'), encode_query(q))
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+struct LocalResults {
+    #[serde(default)]
+    items: Vec<crate::model::Item>,
+}
+
+/// What Seerr has for a search: titles that can be wished for, and whether
+/// Seerr answered at all.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+pub struct WishResults {
+    #[serde(default)]
+    pub items: Vec<crate::model::Item>,
+    #[serde(default)]
+    pub unavailable: bool,
+}
+
+async fn search_get<T: serde::de::DeserializeOwned>(
+    base: &str,
+    which: &str,
+    q: &str,
+    caps: &[Capability],
+    signal: &web_sys::AbortSignal,
+) -> Result<T, String> {
+    let (name, value) = build_request_headers(caps);
+    let resp = Request::get(&search_url(base, which, q))
+        .header(name, &value)
+        .abort_signal(Some(signal))
+        .send()
+        .await
+        .map_err(|e| format!("fetch /search/{which} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("/search/{which} returned {}", resp.status()));
+    }
+    resp.json::<T>().await.map_err(|e| format!("decode /search/{which}: {e}"))
+}
+
+/// Films, series, games and apps already here that match `q`.
+pub async fn search_local(
+    base: &str,
+    q: &str,
+    caps: &[Capability],
+    signal: &web_sys::AbortSignal,
+) -> Result<Vec<crate::model::Item>, String> {
+    search_get::<LocalResults>(base, "local", q, caps, signal).await.map(|r| r.items)
+}
+
+/// Titles that match `q` and could be wished for.
+pub async fn search_wishes(
+    base: &str,
+    q: &str,
+    caps: &[Capability],
+    signal: &web_sys::AbortSignal,
+) -> Result<WishResults, String> {
+    search_get::<WishResults>(base, "wishes", q, caps, signal).await
+}

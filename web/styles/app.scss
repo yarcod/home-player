@@ -400,7 +400,7 @@ body:not(.keys) .overlay-panel .hero-btn:hover, body:not(.keys) .overlay-panel .
 
 // --- gaming PC pill -------------------------------------------------------------------
 // After Back on a game's page: small, out of the way, and never focused.
-.pc-pill { position: fixed; top: 3.2rem; right: 4rem; z-index: 5; padding: .8rem 2.2rem; border-radius: 99rem;
+.pc-pill { position: fixed; top: 3.2rem; right: 12rem; z-index: 5; padding: .8rem 2.2rem; border-radius: 99rem;
   font-size: 2.2rem; font-weight: 600; color: var(--text-dim); background: var(--glass); border: .15rem solid var(--hair);
   pointer-events: none; @include frosted(2rem); }
 
@@ -878,3 +878,33 @@ html:has(.system-overlay), body:has(.system-overlay) { background: transparent; 
 /* "Godnatt?" on an evening Power tap: a question and two ways to sleep. */
 .goodnight { max-width: 90rem; text-align: center; }
 .goodnight-title { margin: 0; font-size: 5.2rem; font-weight: 600; }
+
+// --- search (search.rs) ---------------------------------------------------------
+// The way in: top right of the homescreen, beside the gaming PC's pill (which
+// moved left for it) and well clear of the update notice in the bottom corner.
+.search-button { position: fixed; top: 3.2rem; right: 4rem; z-index: 5; width: 6.4rem; height: 6.4rem;
+                 border-radius: 99rem; font-size: 2.8rem; line-height: 1; outline: none;
+                 background: var(--glass); border: .15rem solid var(--hair); @include frosted(2rem);
+                 transition: transform .18s ease, background .18s ease; }
+.search-button.focused, .search-button:focus-visible { transform: scale(1.12); background: var(--paper); }
+// Under the series screen (same layer, later in the page), the pages and the overlay.
+.search-screen { position: fixed; inset: 0; z-index: 15; display: flex; flex-direction: column;
+                 padding: 4rem 0 0; overflow: hidden auto; @include room-fill; }
+.search-bar { display: flex; align-items: center; gap: 2.4rem; margin: 0 4rem 2rem var(--inset); padding: 1.2rem 2.4rem;
+              border-radius: 99rem; background: var(--glass); border: .15rem solid var(--hair); }
+.search-glyph, .search-mic { flex: none; font-size: 3.2rem; }
+.search-field { flex: 1; min-width: 0; font: inherit; font-size: 4rem; font-weight: 600; color: var(--text);
+                background: none; border: 0; outline: none; caret-color: var(--paper); }
+.search-field::placeholder { color: var(--text-dim); font-weight: 400; }
+.search-field::-webkit-search-cancel-button { display: none; }
+.search-mic { opacity: .45; transition: opacity .2s; }
+.search-mic.listening { opacity: 1; animation: search-listen 1.2s ease-in-out infinite; }
+.search-mic.transcribing { opacity: .8; }
+@keyframes search-listen { 50% { transform: scale(1.15); } }
+.search-close { flex: none; width: 5.6rem; height: 5.6rem; border-radius: 99rem; font-size: 2.6rem; outline: none;
+                background: none; color: var(--text-dim); }
+.search-close:hover { color: var(--text); }
+.search-voice, .search-note { margin: 0 4rem 2rem var(--inset); font-size: 2.8rem; color: var(--text-dim); }
+.search-results { padding-bottom: 8rem; }
+.search-group { position: relative; margin-bottom: 1.2rem; }
+.search-cell { flex: none; outline: none; }

@@ -51,6 +51,77 @@ pub fn key_to_direction(key: &str) -> Option<Direction> {
     }
 }
 
+/// What a key does while a text field has focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldKey {
+    /// Leaves the field: the app acts on it.
+    Dir(Direction),
+    /// Neither the app nor the field acts on it.
+    Swallow,
+    /// The field's own: typing, Backspace, moving the caret.
+    Type,
+}
+
+/// Keys in a text field. Almost all of them are typing, so only the few that
+/// leave the field reach the app: Down and OK go to the first result,
+/// Escape or the remote's Back is Back, and its Home is Home. Backspace edits,
+/// as it would anywhere.
+pub fn field_key(key: &str) -> FieldKey {
+    match key {
+        "ArrowDown" | "Enter" => FieldKey::Dir(Direction::Down),
+        "Escape" | "BrowserBack" | "GoBack" => FieldKey::Dir(Direction::Back),
+        // The remote's shared Back/Home key, when it sends AC Home.
+        "BrowserHome" | "GoHome" => FieldKey::Dir(Direction::Home),
+        "ArrowUp" => FieldKey::Swallow,
+        _ => FieldKey::Type,
+    }
+}
+
+/// Whether a text field has focus, so keys are typing rather than navigation.
+pub fn typing_in_field() -> bool {
+    let Some(active) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.active_element()) else {
+        return false;
+    };
+    match active.tag_name().to_ascii_lowercase().as_str() {
+        "textarea" => true,
+        "input" => !matches!(
+            active.get_attribute("type").unwrap_or_default().as_str(),
+            "button" | "checkbox" | "radio" | "range" | "submit" | "reset"
+        ),
+        _ => false,
+    }
+}
+
+/// The one character a key types, if it types one and no modifier changes
+/// what it means. Whitespace is left out: Space stays play/pause.
+pub fn printable_char(key: &str, modified: bool) -> Option<char> {
+    let mut chars = key.chars();
+    let c = chars.next()?;
+    if modified || chars.next().is_some() || c.is_whitespace() || c.is_control() {
+        return None;
+    }
+    Some(c)
+}
+
+type TextEntry = Rc<dyn Fn(char) -> bool>;
+
+thread_local! {
+    /// Who takes a typed character outside any field (the homescreen opens
+    /// search with it). Returns whether it took it.
+    static TEXT_ENTRY: RefCell<Option<TextEntry>> = const { RefCell::new(None) };
+}
+
+/// Hand typed characters to `f` before they are read as keys. `f` returns
+/// false to let the key mean what it always has.
+pub fn set_text_entry(f: impl Fn(char) -> bool + 'static) {
+    TEXT_ENTRY.with(|t| *t.borrow_mut() = Some(Rc::new(f)));
+}
+
+fn offer_text(c: char) -> bool {
+    let entry = TEXT_ENTRY.with(|t| t.borrow().clone());
+    entry.is_some_and(|f| f(c))
+}
+
 /// Map a mouse button (`MouseEvent.button`) that means something other than
 /// pointing to a direction.
 ///
@@ -119,6 +190,24 @@ where
     let cb2 = on_dir.clone();
     let select_down = select_key.clone();
     let key_fn = Closure::<dyn Fn(KeyboardEvent)>::new(move |e: KeyboardEvent| {
+        if typing_in_field() {
+            match field_key(&e.key()) {
+                FieldKey::Dir(dir) => {
+                    e.prevent_default();
+                    cb2(dir);
+                }
+                FieldKey::Swallow => e.prevent_default(),
+                FieldKey::Type => {}
+            }
+            return;
+        }
+        let modified = e.ctrl_key() || e.alt_key() || e.meta_key();
+        if let Some(c) = printable_char(&e.key(), modified) {
+            if offer_text(c) {
+                e.prevent_default();
+                return;
+            }
+        }
         if let Some(dir) = key_to_direction(&e.key()) {
             // Also stops BrowserBack navigating and the Menu key opening a
             // context menu on top of the one press we act on.
@@ -157,7 +246,7 @@ where
 
     let cb_up = on_dir.clone();
     let keyup_fn = Closure::<dyn Fn(KeyboardEvent)>::new(move |e: KeyboardEvent| {
-        if key_to_direction(&e.key()) != Some(Direction::Select) {
+        if key_to_direction(&e.key()) != Some(Direction::Select) || typing_in_field() {
             return;
         }
         e.prevent_default();
