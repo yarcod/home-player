@@ -908,3 +908,23 @@ html:has(.system-overlay), body:has(.system-overlay) { background: transparent; 
 .search-results { padding-bottom: 8rem; }
 .search-group { position: relative; margin-bottom: 1.2rem; }
 .search-cell { flex: none; outline: none; }
+
+// --- wish details (wish_details.rs) ------------------------------------------------
+// Light, over the search results: the backdrop fading in from the right, the
+// words and the one button bottom left where the eye lands after the card.
+.wish-details { position: fixed; inset: 0; z-index: 1; display: flex; align-items: flex-end; overflow: hidden;
+                @include room-fill; animation: scrim-in .24s; }
+.wish-backdrop { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .5;
+                 -webkit-mask-image: linear-gradient(to right, transparent 10%, #000 65%);
+                 mask-image: linear-gradient(to right, transparent 10%, #000 65%); }
+.wish-body { position: relative; margin: 0 4rem 10rem var(--inset); max-width: 110rem; }
+.wish-title { margin: 0; font-size: 6.4rem; line-height: 1.05; letter-spacing: -.02em; font-weight: 600; }
+.wish-year { margin: 1.2rem 0 0; font-size: 3rem; font-weight: 600; color: var(--text-dim); }
+.wish-overview { margin: 2.4rem 0 0; font-size: 2.8rem; line-height: 1.45; max-width: 58ch; display: -webkit-box;
+                 -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
+.wish-actions { margin-top: 3.6rem; display: flex; align-items: center; min-height: 8.6rem; }
+.wish-button[disabled] { opacity: .6; }
+.wish-badge { padding: .6rem 2.4rem; border-radius: 99rem; font-size: 3rem; font-weight: 600;
+              background: var(--paper); color: var(--ink); }
+.wish-hint, .wish-failed { margin: 2rem 0 0; font-size: 2.6rem; color: var(--text-dim); }
+.wish-failed { color: var(--text); }

@@ -8,3 +8,12 @@ search-listening = Lyssnar…
 search-voice-unavailable = Röst otillgänglig just nu
 search-open = Sök
 search-close = Stäng sökningen
+
+# Att önska en titel
+wish-button = Önska
+wish-requested = Önskad
+wish-approved = Godkänd
+wish-downloading = Laddas ner
+wish-declined = Nej
+wish-failed = Det gick inte att önska just nu
+wish-hint = En vuxen godkänner i mobilen

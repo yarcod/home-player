@@ -22,3 +22,4 @@ pub mod home_assistant;
 pub mod system_overlay;
 pub mod update_notice;
 pub mod volume_bar;
+pub mod wish_details;

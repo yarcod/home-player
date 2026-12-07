@@ -42,6 +42,24 @@ pub struct SearchState {
     nothing_shown: bool,
 }
 
+/// Note a wish's new state on its item.
+pub fn set_wish_state(item: &mut Item, state: &str) {
+    if !item.metadata.is_object() {
+        item.metadata = serde_json::json!({});
+    }
+    item.metadata["wish_state"] = state.into();
+}
+
+fn wish_state(item: &Item) -> Option<&str> {
+    item.metadata.get("wish_state").and_then(|v| v.as_str())
+}
+
+/// Whether two lists would show the same cards: the same items in the same
+/// order, each wish in the same state.
+pub fn same_cards(a: &[Item], b: &[Item]) -> bool {
+    same_ids(a, b) && a.iter().zip(b).all(|(x, y)| wish_state(x) == wish_state(y))
+}
+
 /// Whether two result lists hold the same items in the same order. Results
 /// only re-render when this is false, so nothing moves under focus.
 pub fn same_ids(a: &[Item], b: &[Item]) -> bool {
@@ -133,6 +151,14 @@ impl SearchState {
         self.wishes_answered = true;
         self.settle_nothing();
         true
+    }
+
+    /// A wish was sent from here: its card says so until the next answer
+    /// brings the state from Seerr.
+    pub fn set_wish_state(&mut self, id: &str, state: &str) {
+        for item in self.wishes.iter_mut().filter(|i| i.id == id) {
+            set_wish_state(item, state);
+        }
     }
 
     /// Back clears the field; on an empty field it closes search.

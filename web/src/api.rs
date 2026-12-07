@@ -893,3 +893,23 @@ pub async fn search_wishes(
 ) -> Result<WishResults, String> {
     search_get::<WishResults>(base, "wishes", q, caps, signal).await
 }
+
+/// Wish for a title. Seerr files it as the household's wish account, so an
+/// adult still has to approve it. The request's id on success.
+pub async fn post_wish(base: &str, media_type: &str, tmdb_id: i64) -> Result<i64, String> {
+    let url = format!("{}/wishes", base.trim_end_matches('/'));
+    let body = json!({ "media_type": media_type, "tmdb_id": tmdb_id });
+    let req = Request::post(&url).json(&body).map_err(|e| e.to_string())?;
+    let resp = req.send().await.map_err(|e| format!("POST {url} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("{url} returned {}", resp.status()));
+    }
+    #[derive(Deserialize)]
+    struct Wished {
+        request_id: i64,
+    }
+    resp.json::<Wished>()
+        .await
+        .map(|w| w.request_id)
+        .map_err(|e| format!("decode wish response: {e}"))
+}

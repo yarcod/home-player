@@ -2479,9 +2479,7 @@ pub fn App() -> impl IntoView {
                         on_select=Callback::new(move |item: Item| activate_item(
                             item, playing, overlay, browsing, requests_media, library_kind,
                             series, details, launcher,
-                        ))
-                        // Wish details come with wishing itself (Task 12).
-                        on_wish_select=Callback::new(|_item: Item| {}) />
+                        )) />
                 })
             }
             {

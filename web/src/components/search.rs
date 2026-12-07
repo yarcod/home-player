@@ -15,7 +15,8 @@ use crate::config::Capability;
 use crate::i18n::t;
 use crate::model::{CardStyle, Item};
 use crate::nav::Direction;
-use crate::search_state::{same_ids, BackOutcome, Query, SearchState};
+use crate::components::wish_details::{self, WishDetails};
+use crate::search_state::{same_cards, same_ids, BackOutcome, Query, SearchState};
 use leptos::leptos_dom::helpers::{set_timeout_with_handle, TimeoutHandle};
 use leptos::*;
 use std::cell::Cell;
@@ -46,6 +47,8 @@ struct Handle {
     unavailable: RwSignal<bool>,
     nothing: RwSignal<bool>,
     focused: RwSignal<Option<String>>,
+    /// The wish whose details are open over the results.
+    wish: RwSignal<Option<Item>>,
     timer: StoredValue<Option<TimeoutHandle>>,
     inflight: StoredValue<Option<AbortController>>,
     base: StoredValue<String>,
@@ -73,7 +76,7 @@ fn sync(h: Handle) {
     if !h.local.with_untracked(|l| same_ids(l, &local)) {
         h.local.set(local);
     }
-    if !h.wishes.with_untracked(|w| same_ids(w, &wishes)) {
+    if !h.wishes.with_untracked(|w| same_cards(w, &wishes)) {
         h.wishes.set(wishes);
     }
     if h.unavailable.get_untracked() != unavailable {
@@ -231,11 +234,47 @@ fn in_field() -> bool {
     }
 }
 
+/// Close a wish's details, focus back on its card.
+fn close_wish(h: Handle) {
+    let Some(item) = h.wish.get_untracked() else { return };
+    h.wish.set(None);
+    // The card may have been redrawn with its new state meanwhile.
+    let selector = format!("{SCOPE} [data-nav=\"{}\"]", item.id.replace('"', "\\\""));
+    crate::dom_nav::after_render(move || {
+        let card = gloo_utils::document().query_selector(&selector).ok().flatten();
+        match card.and_then(|c| c.dyn_into::<HtmlElement>().ok()) {
+            Some(card) => crate::dom_nav::focus(&card),
+            None => focus_field(),
+        }
+    });
+}
+
+/// A wish was sent: its card shows it at once, without waiting for a search.
+fn wished(h: Handle, id: &str) {
+    h.state.update_value(|s| s.set_wish_state(id, "requested"));
+    h.wishes.update(|w| {
+        for item in w.iter_mut().filter(|i| i.id == id) {
+            crate::search_state::set_wish_state(item, "requested");
+        }
+    });
+}
+
 /// A remote key while search is open. False when no search screen is up.
 pub fn press(dir: Direction) -> bool {
     let Some(h) = ON_SCREEN.get() else { return false };
     if h.state.try_with_value(|_| ()).is_none() {
         return false;
+    }
+    // A wish's details sit over the results and take every key; Back closes
+    // them.
+    if h.wish.get_untracked().is_some() {
+        match dir {
+            Direction::Back => close_wish(h),
+            d => {
+                wish_details::press(d);
+            }
+        }
+        return true;
     }
     let groups = groups();
     let at = position(&groups);
@@ -271,6 +310,8 @@ pub fn press(dir: Direction) -> bool {
 pub fn type_char(c: char) -> bool {
     let Some(h) = ON_SCREEN.get() else { return false };
     let Some(f) = field() else { return false };
+    // Typing goes to the field, so the details over it give way.
+    h.wish.set(None);
     let mut value = f.value();
     value.push(c);
     f.set_value(&value);
@@ -314,7 +355,11 @@ fn group(
             <section class="search-group" data-testid=testid>
                 <h2 class="row-title active">{move || title()}</h2>
                 <div class="row-track search-track">
-                    <For each=move || items.get() key=|item| item.id.clone() children=move |item: Item| {
+                    // A wish's state is part of its key: the card redraws
+                    // with its new badge.
+                    <For each=move || items.get()
+                         key=|item| (item.id.clone(), item.metadata.get("wish_state").and_then(|v| v.as_str()).map(String::from))
+                         children=move |item: Item| {
                         let id = item.id.clone();
                         let focused = Signal::derive({
                             let id = id.clone();
@@ -346,10 +391,6 @@ pub fn SearchScreen(
     /// A title that is here: opens as it would from a row.
     #[prop(optional)]
     on_select: Option<Callback<Item>>,
-    /// A title that could be wished for. Its details view comes with wishing
-    /// itself; until then this is where it plugs in.
-    #[prop(optional)]
-    on_wish_select: Option<Callback<Item>>,
 ) -> impl IntoView {
     let h = Handle {
         state: store_value(SearchState::default()),
@@ -359,6 +400,7 @@ pub fn SearchScreen(
         unavailable: create_rw_signal(false),
         nothing: create_rw_signal(false),
         focused: create_rw_signal(None),
+        wish: create_rw_signal(None),
         timer: store_value(None),
         inflight: store_value(None),
         base: store_value(base.clone()),
@@ -377,11 +419,13 @@ pub fn SearchScreen(
     if !initial.is_empty() {
         edited(h, initial.clone());
     }
+    let base_for_wish = base.clone();
     let input_ref = create_node_ref::<html::Input>();
     input_ref.on_load(|_| crate::dom_nav::after_render(focus_field));
 
     let on_select = on_select.unwrap_or_else(|| Callback::new(|_| {}));
-    let on_wish_select = on_wish_select.unwrap_or_else(|| Callback::new(|_| {}));
+    // A title that could be wished for opens its details over the results.
+    let on_wish_select = Callback::new(move |item: Item| h.wish.set(Some(item)));
     let none_line = move || {
         h.nothing.get().then(|| view! {
             <p class="search-note" data-testid="search-none">{move || t::search_none(h.text.get())}</p>
@@ -423,6 +467,16 @@ pub fn SearchScreen(
                 })}
                 {none_line}
             </div>
+            {
+                let base = base_for_wish;
+                move || h.wish.get().map(|item| {
+                    let id = item.id.clone();
+                    view! {
+                        <WishDetails base=base.clone() item
+                            on_wished=Callback::new(move |_| wished(h, &id)) />
+                    }
+                })
+            }
         </div>
     }
 }
