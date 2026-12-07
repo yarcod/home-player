@@ -32,7 +32,6 @@ from home_player.voice import Recorder, VoiceUnavailable, find_capture_device, t
 from home_player.config import AppConfig, load_config
 from home_player.downloads import DownloadWatcher, WakeWatcher
 from home_player.arr_events import ArrEvents
-from home_player.wish_notify import WishNotifier
 from home_player.gpu_manager import GpuManagerClient
 from home_player.gpu_profiles import GpuProfileStore
 from home_player.home_assistant import (
@@ -567,16 +566,6 @@ def create_app(
             jellyfin = registry.get("jellyfin")
             if jellyfin is not None and hasattr(jellyfin, "watched_ids"):
                 _poll_tasks.append(asyncio.create_task(refresh_watched(jellyfin, app)))
-
-        # Adults hear of a wish on their phones and can approve it there.
-        seerr = registry.get("jellyseerr") if registry else None
-        if (seerr is not None and hasattr(seerr, "approve")
-                and _config.home_assistant is not None
-                and _config.home_assistant.wish_notify):
-            notifier = WishNotifier(_require_home_assistant(), seerr,
-                                    _config.home_assistant.wish_notify, repoll)
-            app.state.wish_notifier = notifier
-            _poll_tasks.append(asyncio.create_task(notifier.run()))
 
         if gpu_client is not None:
             _poll_tasks.append(asyncio.create_task(gpu_client.watch_events()))
@@ -1399,6 +1388,25 @@ def create_app(
             await _recorder.start(device)
         except VoiceUnavailable:
             raise HTTPException(status_code=503, detail="voice unavailable")
+
+    @app.post("/voice/wait", status_code=204)
+    async def voice_wait():
+        """Return once the recording has ended itself (silence, nothing said, or
+        the cap), or at once when nothing is recording."""
+        if _voice_cfg is None or _recorder is None:
+            raise HTTPException(status_code=503, detail="voice unavailable")
+        if _recorder.recording:
+            try:
+                await asyncio.wait_for(_recorder.done.wait(), _voice_cfg.max_s + 1)
+            except asyncio.TimeoutError:
+                pass
+
+    @app.post("/voice/finish", status_code=204)
+    async def voice_finish():
+        """End the recording now; `/voice/stop` then returns what was said."""
+        if _voice_cfg is None or _recorder is None:
+            raise HTTPException(status_code=503, detail="voice unavailable")
+        _recorder.finish()
 
     @app.post("/voice/stop")
     async def voice_stop(wait: bool = False, to: str | None = None):

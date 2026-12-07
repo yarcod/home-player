@@ -16,11 +16,10 @@ import logging
 import re
 import time
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 
 import httpx
-import websockets
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
 from home_player.home_control import (
     Device,
@@ -36,7 +35,6 @@ logger = logging.getLogger(__name__)
 # Entity ids end up in the HA URL path; anything outside HA's own id format is
 # refused before it gets there.
 ENTITY_ID = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
-NOTIFY_SERVICE = re.compile(r"^notify\.[a-z0-9_]+$")
 
 class HomeAssistantConfig(BaseModel):
     url: str
@@ -57,16 +55,6 @@ class HomeAssistantConfig(BaseModel):
     # Entities that live in a room's area but are not for people (a screen
     # state switch, say).
     hidden: list[str] = Field(default_factory=list)
-    # Notify services told of new wishes, e.g. "notify.mobile_app_pixel_8".
-    wish_notify: list[str] = Field(default_factory=list)
-
-    @field_validator("wish_notify")
-    @classmethod
-    def _notify_services(cls, services: list[str]) -> list[str]:
-        for service in services:
-            if not NOTIFY_SERVICE.match(service):
-                raise ValueError(f"{service!r} is not a notify service (notify.<name>)")
-        return services
 
 
 class HomeAssistantError(HomeControlError):
@@ -164,17 +152,9 @@ class HomeAssistantClient:
     def __init__(
         self,
         config: HomeAssistantConfig,
-        client: httpx.AsyncClient | None = None,
-        *,
-        connect=None,
-        retry_delay: float = 1.0,
-        max_sessions: int | None = None,
+        client: httpx.AsyncClient | None = None
     ):
         self._config = config
-        # Websocket seams: tests script the socket and stop after N sessions.
-        self._connect = connect or websockets.connect
-        self._retry_delay = retry_delay
-        self._max_sessions = max_sessions
         # Short timeout: these answer a button press, and a person waiting on a
         # light would rather see an error than a spinner.
         self._client = client or httpx.AsyncClient(timeout=5)
@@ -368,63 +348,6 @@ class HomeAssistantClient:
         if not re.fullmatch(r"[a-z0-9_]+", event):
             raise HomeControlError("invalid event name")
         await self._ok("POST", f"/api/events/{event}", json=data)
-
-    async def notify(self, service: str, title: str, message: str, data: dict) -> None:
-        """Send a phone notification through `notify.<name>`."""
-        if not NOTIFY_SERVICE.match(service):
-            raise HomeAssistantError("not a notify service")
-        name = service.removeprefix("notify.")
-        await self.call("notify", name, {"title": title, "message": message, "data": data})
-
-    def _ws_url(self) -> str:
-        base = self._base
-        for http, ws in (("https://", "wss://"), ("http://", "ws://")):
-            if base.startswith(http):
-                return f"{ws}{base[len(http):]}/api/websocket"
-        return f"{base}/api/websocket"
-
-    async def _session(self, event_type: str, on_connect) -> AsyncIterator[dict]:
-        async with self._connect(self._ws_url()) as ws:
-            await ws.recv()  # auth_required
-            await ws.send(json.dumps({"type": "auth", "access_token": self._config.token}))
-            if json.loads(await ws.recv()).get("type") != "auth_ok":
-                raise HomeAssistantError("Home Assistant rejected the access token")
-            await ws.send(json.dumps({"id": 1, "type": "subscribe_events", "event_type": event_type}))
-            if on_connect is not None:
-                await on_connect()
-            while True:
-                message = json.loads(await ws.recv())
-                if not isinstance(message, dict) or message.get("type") != "event":
-                    continue
-                event = message.get("event")
-                data = event.get("data") if isinstance(event, dict) else None
-                yield data if isinstance(data, dict) else {}
-
-    async def events(
-        self, event_type: str, on_connect: Callable[[], Awaitable[None]] | None = None
-    ) -> AsyncIterator[dict]:
-        """The `data` of each `event_type` event, forever.
-
-        Reconnects with backoff when the socket drops; `on_connect` runs after
-        every (re)connect, since events missed in between are not replayed.
-        The token only ever goes in the auth message, never into a log line.
-        """
-        delay = self._retry_delay
-        sessions = 0
-        while self._max_sessions is None or sessions < self._max_sessions:
-            sessions += 1
-            try:
-                async for data in self._session(event_type, on_connect):
-                    delay = self._retry_delay
-                    yield data
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                # The type only: some exceptions carry the request URL.
-                logger.warning("Home Assistant event socket lost (%s); retrying in %.0f s",
-                               type(exc).__name__, delay)
-            await asyncio.sleep(delay)
-            delay = min(max(delay, 0.1) * 2, 60.0) if self._retry_delay else 0
 
     async def volume(self, receiver: str, step: str) -> None:
         if step == "mute":

@@ -100,7 +100,7 @@ async def test_wish_twice_is_one_request():
     assert r.json() == {"request_id": 12, "state": "requested"}
 
 
-async def test_wish_repolls_upcoming_then_notifies():
+async def test_wish_repolls_upcoming():
     s = await _seerr(lambda req: httpx.Response(201, json={"id": 3}))
     polls = []
 
@@ -109,36 +109,34 @@ async def test_wish_repolls_upcoming_then_notifies():
         return []
 
     s.poll = poll
-    got = []
-
-    class Notifier:
-        async def wished(self, request_id, media_type, tmdb_id):
-            got.append((request_id, media_type, tmdb_id))
-
-    app = _app(s)
-    app.state.wish_notifier = Notifier()
-    r = await _post(app, {"media_type": "movie", "tmdb_id": 1})
+    r = await _post(_app(s), {"media_type": "movie", "tmdb_id": 1})
     assert r.status_code == 200
-    for _ in range(100):
-        if got:
-            break
-        await asyncio.sleep(0.01)
     assert polls
-    assert got == [(3, "movie", 1)]
 
 
-async def test_failing_notifier_does_not_affect_response():
-    s = await _seerr(lambda req: httpx.Response(201, json={"id": 3}))
+async def test_wish_sends_no_notification():
+    """Approval lives in Home Assistant + Seerr: the wish makes no HA call."""
+    from home_player.config import AppConfig
+    from home_player.home_assistant import HomeAssistantClient, HomeAssistantConfig
+    from tests.ha_fake import TOKEN, FakeHA
 
-    class Notifier:
-        async def wished(self, *a):
-            raise RuntimeError("boom")
+    ha = FakeHA([])
+    ha_cfg = HomeAssistantConfig(url="http://ha.local:8123", token=TOKEN)
+    ha_client = HomeAssistantClient(ha_cfg, httpx.AsyncClient(transport=httpx.MockTransport(ha)))
+    seen = []
 
-    app = _app(s)
-    app.state.wish_notifier = Notifier()
+    def handler(req):
+        seen.append(req)
+        return httpx.Response(201, json={"id": 3})
+
+    s = await _seerr(handler)
+    app = create_app(cache=RowCache(), registry=Registry(s), config=AppConfig(home_assistant=ha_cfg),
+                     home_assistant=ha_client)
     r = await _post(app, {"media_type": "movie", "tmdb_id": 1})
+    await asyncio.sleep(0.05)
     assert r.status_code == 200
-    await asyncio.sleep(0.01)
+    assert ha.requests == []
+    assert not hasattr(app.state, "wish_notifier")
 
 
 async def test_wish_without_seerr_is_404():

@@ -173,16 +173,6 @@ class JellyseerrProvider(Provider):
         resp.raise_for_status()
         return int(resp.json()["id"])
 
-    async def approve(self, request_id: int) -> None:
-        (await self._client.post(f"/api/v1/request/{int(request_id)}/approve")).raise_for_status()
-
-    async def decline(self, request_id: int) -> None:
-        (await self._client.post(f"/api/v1/request/{int(request_id)}/decline")).raise_for_status()
-
-    def request_url(self, request_id: int) -> str:
-        """The Seerr page to open on tapping a notification."""
-        return f"{self._url.rstrip('/')}/requests?filter=pending&request={int(request_id)}"
-
     async def _existing_request_id(self, media_type: str, tmdb_id: int) -> int:
         """Seerr answers 409 when the title is already requested; find that request."""
         detail = await self._get(f"/api/v1/{media_type}/{tmdb_id}")
