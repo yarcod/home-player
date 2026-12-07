@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from datetime import datetime, timezone
 
 import httpx
 
@@ -62,12 +64,82 @@ def request_state(request: dict) -> str:
     return "requested"
 
 
+_RATING_TTL = 24 * 3600
+_RATING_RETRY = 600
+_DECLINED_STATUS = 3
+
+
+def _first_rating(results: list[dict], pick) -> str | None:
+    """Swedish rating if the detail has one, else the US one."""
+    for country in ("SE", "US"):
+        for entry in results or []:
+            if entry.get("iso_3166_1") == country:
+                value = pick(entry)
+                if value:
+                    return value
+    return None
+
+
+def movie_certification(detail: dict) -> str | None:
+    def pick(entry):
+        for rd in entry.get("release_dates") or []:
+            if rd.get("certification"):
+                return rd["certification"]
+        return None
+    return _first_rating((detail.get("releases") or {}).get("results"), pick)
+
+
+def tv_rating(detail: dict) -> str | None:
+    return _first_rating((detail.get("contentRatings") or {}).get("results"),
+                         lambda e: e.get("rating"))
+
+
+def wish_item(result: dict, state: str) -> Item | None:
+    """One search result as a wish card; None if it has no title."""
+    media_type = result.get("mediaType") or "movie"
+    title = result.get("title") or result.get("name")
+    tmdb_id = result.get("id")
+    if not title or not tmdb_id:
+        return None
+    full_id = f"wish:{media_type}:{tmdb_id}"
+    released = result.get("releaseDate") or result.get("firstAirDate") or ""
+    metadata: dict = {"wish_state": state, "tmdb_id": tmdb_id}
+    tvdb = (result.get("mediaInfo") or {}).get("tvdbId")
+    if tvdb:
+        metadata["tvdb_id"] = tvdb
+    if released[:4].isdigit():
+        metadata["year"] = int(released[:4])
+    if result.get("overview"):
+        metadata["overview"] = result["overview"]
+    poster = f"{_IMG}/w342{result['posterPath']}" if result.get("posterPath") else None
+    backdrop = f"{_IMG}/w780{result['backdropPath']}" if result.get("backdropPath") else None
+    return Item(
+        id=full_id,
+        title=title,
+        subtitle=released[:4] or None,
+        type=ItemType.UPCOMING,
+        image_url=backdrop or poster,
+        poster_url=poster,
+        metadata=metadata,
+        actions=[ActionCandidate(type=ActionType.DETAILS, value=full_id,
+                                 requires=Capability.DETAILS)],
+        action=Action(type=ActionType.DETAILS, value=full_id),
+    )
+
+
 class JellyseerrProvider(Provider):
     id = "jellyseerr"
     poll_interval = 300
 
     async def setup(self, config: dict) -> None:
         self._url = config["url"]
+        self.max_certification = str(config.get("max_certification", "15"))
+        self.decline_cooldown_days = int(config.get("decline_cooldown_days", 30))
+        self.wish_user_id = config.get("wish_user_id")
+        self._clock = time.monotonic
+        self._now = lambda: datetime.now(timezone.utc)
+        self._rating_cache: dict[tuple[str, int], tuple[str | None, float]] = {}
+        self._declined_cache: tuple[dict[str, datetime], float] | None = None
         self._client = httpx.AsyncClient(
             base_url=self._url,
             headers={"X-Api-Key": config.get("api_token", "")},
@@ -94,6 +166,51 @@ class JellyseerrProvider(Provider):
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning("Seerr detail lookup failed for %s %s: %s", media_type, media_id, exc)
             return None
+
+    async def search(self, query: str) -> list[dict]:
+        """Raw movie and tv hits; people are dropped. Raises if Seerr is down."""
+        payload = await self._get("/api/v1/search", query=query, page=1)
+        return [r for r in payload.get("results", [])
+                if r.get("mediaType") in ("movie", "tv")]
+
+    async def rating(self, media_type: str, tmdb_id: int) -> str | None:
+        key = (media_type, tmdb_id)
+        held = self._rating_cache.get(key)
+        if held is not None and self._clock() < held[1]:
+            return held[0]
+        detail = await self._detail(media_type, tmdb_id)
+        if detail is None:
+            self._rating_cache[key] = (None, self._clock() + _RATING_RETRY)
+            return None
+        value = movie_certification(detail) if media_type == "movie" else tv_rating(detail)
+        self._rating_cache[key] = (value, self._clock() + _RATING_TTL)
+        return value
+
+    async def declined(self) -> dict[str, datetime]:
+        """Namespaced id -> when it was declined. Empty if Seerr cannot say."""
+        if self._declined_cache is not None and self._clock() < self._declined_cache[1]:
+            return self._declined_cache[0]
+        out: dict[str, datetime] = {}
+        try:
+            payload = await self._get("/api/v1/request", filter="declined", take=100)
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning("Seerr declined fetch failed: %s", exc)
+            return out
+        for req in payload.get("results", []):
+            if req.get("status") != _DECLINED_STATUS:
+                continue
+            try:
+                when = datetime.fromisoformat(req["updatedAt"].replace("Z", "+00:00"))
+            except (KeyError, ValueError, AttributeError):
+                continue
+            media = req.get("media") or {}
+            for ns in ("tmdb", "tvdb"):
+                if media.get(f"{ns}Id"):
+                    key = f"{ns}:{media[f'{ns}Id']}"
+                    if key not in out or when > out[key]:
+                        out[key] = when
+        self._declined_cache = (out, self._clock() + self.poll_interval)
+        return out
 
     def _item(self, request: dict, detail: dict) -> Item | None:
         media = request.get("media") or {}

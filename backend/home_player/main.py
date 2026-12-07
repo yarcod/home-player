@@ -11,7 +11,7 @@ import socket
 import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlencode
@@ -58,7 +58,8 @@ from home_player.letters import letter_starts, sort_key
 from home_player.models import ActionType, Item, ItemType
 from home_player.providers.waydroid import DEFAULT_ICON_DIR as DEFAULT_WAYDROID_ICON_DIR
 from home_player.providers.waydroid import icon_path
-from home_player.search import fold, match_tier, rank_local
+from home_player.providers.jellyseerr import wish_item
+from home_player.search import certification_allows, fold, match_tier, rank_local, wish_score
 from home_player.settings_store import SettingsStore
 from home_player.resolve import resolve_item, resolve_rows
 from home_player.sunshine import (
@@ -1353,6 +1354,78 @@ def create_app(
         ordered = film_items + rank_local(q, matched)
         resolved = (resolve_item(i, caps) for i in ordered)
         return {"items": [i.model_dump(exclude={"actions"}) for i in resolved if i is not None]}
+
+    @app.get("/search/wishes")
+    async def search_wishes(q: str = "", x_client_capabilities: str | None = Header(default=None)):
+        """Titles Seerr could fetch that the library lacks, age-filtered."""
+        if len(fold(q)) < 2:
+            return {"items": [], "unavailable": False}
+        seerr = registry.get("jellyseerr") if registry else None
+        if seerr is None:
+            return {"items": [], "unavailable": True}
+        try:
+            results = await seerr.search(q)
+        except Exception:
+            logger.warning("Seerr search failed", exc_info=True)
+            return {"items": [], "unavailable": True}
+
+        owned: set[str] = set()
+        jellyfin = registry.get("jellyfin")
+        if jellyfin is not None:
+            try:
+                owned = await jellyfin.library_ids()
+            except Exception:
+                logger.warning("Library ids unavailable for wish dedup", exc_info=True)
+
+        declined = await seerr.declined()
+        now = seerr._now()
+        cooldown = timedelta(days=seerr.decline_cooldown_days)
+        candidates = []
+        for r in results:
+            if r.get("adult"):
+                continue
+            info = r.get("mediaInfo") or {}
+            keys = [f"tmdb:{r.get('id')}"]
+            if r.get("mediaType") == "tv" and info.get("tvdbId"):
+                keys.append(f"tvdb:{info['tvdbId']}")
+            if owned.intersection(keys):
+                continue
+            status = info.get("status")
+            if status in (4, 5):
+                logger.warning("Seerr says %s is available but the library lacks it", keys[0])
+                continue
+            state = {2: "requested", 3: "downloading"}.get(status, "wishable")
+            when = max((declined[k] for k in keys if k in declined), default=None)
+            if state == "wishable" and when is not None and now - when < cooldown:
+                state = "declined"
+            candidates.append((r, state))
+
+        gate = asyncio.Semaphore(5)
+
+        async def rated(r):
+            async with gate:
+                return await seerr.rating(r["mediaType"], r["id"])
+
+        ratings = await asyncio.gather(*(rated(r) for r, _ in candidates))
+        today = now.date()
+        scored = []
+        for (r, state), rating in zip(candidates, ratings):
+            if not certification_allows(rating, seerr.max_certification):
+                continue
+            title = r.get("title") or r.get("name") or ""
+            # Seerr matches fuzzily and on translated titles; keep those, last.
+            tier = match_tier(q, title)
+            tier = 9 if tier is None else tier
+            released = r.get("releaseDate") or r.get("firstAirDate")
+            score = wish_score(r.get("popularity") or 0, r.get("voteCount") or 0, released, today)
+            item = wish_item(r, state)
+            if item is not None:
+                scored.append((tier, -score, item))
+        scored.sort(key=lambda s: s[:2])
+        caps = parse_client_capabilities(x_client_capabilities)
+        out = (resolve_item(s[2], caps) for s in scored)
+        return {"items": [i.model_dump(exclude={"actions"}) for i in out if i is not None],
+                "unavailable": False}
 
     @app.get("/catalogue")
     async def get_catalogue(
