@@ -182,7 +182,12 @@ class JellyseerrProvider(Provider):
         if detail is None:
             self._rating_cache[key] = (None, self._clock() + _RATING_RETRY)
             return None
-        value = movie_certification(detail) if media_type == "movie" else tv_rating(detail)
+        try:
+            value = movie_certification(detail) if media_type == "movie" else tv_rating(detail)
+        except (AttributeError, KeyError, TypeError) as exc:
+            logger.warning("Seerr rating payload malformed for %s %s: %s", media_type, tmdb_id, exc)
+            self._rating_cache[key] = (None, self._clock() + _RATING_RETRY)
+            return None
         self._rating_cache[key] = (value, self._clock() + _RATING_TTL)
         return value
 
@@ -196,19 +201,23 @@ class JellyseerrProvider(Provider):
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning("Seerr declined fetch failed: %s", exc)
             return out
-        for req in payload.get("results", []):
-            if req.get("status") != _DECLINED_STATUS:
-                continue
-            try:
-                when = datetime.fromisoformat(req["updatedAt"].replace("Z", "+00:00"))
-            except (KeyError, ValueError, AttributeError):
-                continue
-            media = req.get("media") or {}
-            for ns in ("tmdb", "tvdb"):
-                if media.get(f"{ns}Id"):
-                    key = f"{ns}:{media[f'{ns}Id']}"
-                    if key not in out or when > out[key]:
-                        out[key] = when
+        try:
+            for req in payload.get("results", []):
+                if req.get("status") != _DECLINED_STATUS:
+                    continue
+                try:
+                    when = datetime.fromisoformat(req["updatedAt"].replace("Z", "+00:00"))
+                except (KeyError, ValueError, AttributeError):
+                    continue
+                media = req.get("media") or {}
+                for ns in ("tmdb", "tvdb"):
+                    if media.get(f"{ns}Id"):
+                        key = f"{ns}:{media[f'{ns}Id']}"
+                        if key not in out or when > out[key]:
+                            out[key] = when
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
+            logger.warning("Seerr declined payload malformed: %s", exc)
+            return {}
         self._declined_cache = (out, self._clock() + self.poll_interval)
         return out
 

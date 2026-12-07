@@ -1362,7 +1362,8 @@ def create_app(
             return {"items": [], "unavailable": False}
         seerr = registry.get("jellyseerr") if registry else None
         if seerr is None:
-            return {"items": [], "unavailable": True}
+            # Not configured is not "down": the UI simply never offers wishes.
+            return {"items": [], "unavailable": False}
         try:
             results = await seerr.search(q)
         except Exception:

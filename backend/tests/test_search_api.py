@@ -122,8 +122,11 @@ def _movie_detail(cert):
     return {"releases": {"results": [{"iso_3166_1": "SE", "release_dates": rd}]}}
 
 
-async def _seerr(hits, ratings=None, declined=(), down=False, calls=None):
+async def _seerr(hits, ratings=None, declined=(), down=False, calls=None, tv_ratings=None,
+                 us_ratings=None, raw_detail=None, raw_declined=None):
     ratings = ratings or {}
+    tv_ratings = tv_ratings or {}
+    us_ratings = us_ratings or {}
 
     def handler(request: httpx.Request) -> httpx.Response:
         if down:
@@ -134,8 +137,20 @@ async def _seerr(hits, ratings=None, declined=(), down=False, calls=None):
         if path == "/api/v1/search":
             return httpx.Response(200, json={"results": hits})
         if path == "/api/v1/request":
+            if raw_declined is not None:
+                return httpx.Response(200, json=raw_declined)
             return httpx.Response(200, json={"results": list(declined)})
         mid = int(path.rsplit("/", 1)[1])
+        if raw_detail is not None:
+            return httpx.Response(200, json=raw_detail)
+        if "/tv/" in path:
+            if mid in tv_ratings:
+                return httpx.Response(200, json={"contentRatings": {"results": [
+                    {"iso_3166_1": "SE", "rating": tv_ratings[mid]}]}})
+            return httpx.Response(404, json={})
+        if mid in us_ratings:
+            return httpx.Response(200, json={"releases": {"results": [
+                {"iso_3166_1": "US", "release_dates": [{"certification": us_ratings[mid]}]}]}})
         if mid in ratings:
             return httpx.Response(200, json=_movie_detail(ratings[mid]))
         return httpx.Response(404, json={})
@@ -224,8 +239,72 @@ async def test_rating_cached():
     assert calls.count("/api/v1/movie/1") == 1
 
 
-async def test_tv_matches_library_by_tvdb_and_se_rating():
-    hit = {"mediaType": "tv", "id": 5, "name": "Show", "mediaInfo": {"tvdbId": 77}}
-    s = await _seerr([hit])
+def _tv(id_, name, tvdb=None):
+    hit = {"mediaType": "tv", "id": id_, "name": name, "firstAirDate": "2020-01-01"}
+    if tvdb:
+        hit["mediaInfo"] = {"tvdbId": tvdb}
+    return hit
+
+
+async def test_tv_dropped_on_tvdb_library_match_control_survives():
+    s = await _seerr([_tv(5, "Show Owned", 77), _tv(6, "Show Free", 88)],
+                     tv_ratings={5: "TV-PG", 6: "TV-PG"})
     r = _wclient(s, FakeLib({"tvdb:77"})).get("/search/wishes", params={"q": "show"})
-    assert r.json()["items"] == []
+    assert _titles(r) == ["Show Free"]
+
+
+async def test_tv_declined_by_tvdb_key():
+    dec = {"status": 3, "updatedAt": (NOW - timedelta(days=2)).isoformat().replace("+00:00", "Z"),
+           "media": {"tvdbId": 88, "mediaType": "tv"}}
+    s = await _seerr([_tv(6, "Show Free", 88)], tv_ratings={6: "11"}, declined=[dec])
+    r = _wclient(s).get("/search/wishes", params={"q": "show"})
+    assert r.json()["items"][0]["metadata"]["wish_state"] == "declined"
+
+
+async def test_no_seerr_configured_is_not_unavailable():
+    c = TestClient(create_app(cache=RowCache(), registry=Registry(jellyfin=FakeLib())))
+    assert c.get("/search/wishes", params={"q": "xyz"}).json() == {"items": [], "unavailable": False}
+
+
+async def test_short_query_makes_no_upstream_call():
+    calls = []
+    s = await _seerr([_hit(1, "Xyz")], {1: "7"}, calls=calls)
+    r = _wclient(s).get("/search/wishes", params={"q": "x"})
+    assert r.json()["items"] == [] and calls == []
+
+
+async def test_available_but_not_in_library_is_dropped():
+    s = await _seerr([_hit(1, "Xyz", mediaInfo={"status": 5}),
+                      _hit(2, "Xyz Part", mediaInfo={"status": 4})], {1: "7", 2: "7"})
+    assert _titles(_wclient(s).get("/search/wishes", params={"q": "xyz"})) == []
+
+
+async def test_us_rating_fallback():
+    s = await _seerr([_hit(1, "Xyz")], us_ratings={1: "PG"})
+    assert _titles(_wclient(s).get("/search/wishes", params={"q": "xyz"})) == ["Xyz"]
+
+
+async def test_tier_beats_popularity():
+    hits = [_hit(1, "The Big Xyz", popularity=900, voteCount=99999),
+            _hit(2, "Xyz", popularity=1, voteCount=1)]
+    s = await _seerr(hits, {1: "7", 2: "7"})
+    assert _titles(_wclient(s).get("/search/wishes", params={"q": "xyz"})) == ["Xyz", "The Big Xyz"]
+
+
+async def test_library_ids_failure_degrades_to_nothing_owned():
+    class Broken(FakeLib):
+        async def library_ids(self):
+            raise RuntimeError("boom")
+    s = await _seerr([_hit(1, "Xyz")], {1: "7"})
+    r = _wclient(s, Broken()).get("/search/wishes", params={"q": "xyz"})
+    assert r.status_code == 200 and _titles(r) == ["Xyz"]
+
+
+async def test_malformed_payloads_fail_soft():
+    s = await _seerr([_hit(1, "Xyz")], raw_detail={"releases": []},
+                     raw_declined={"results": [None, "x"]})
+    r = _wclient(s).get("/search/wishes", params={"q": "xyz"})
+    assert r.status_code == 200 and r.json()["unavailable"] is False
+    assert r.json()["items"] == []  # unrated -> hidden
+    s2 = await _seerr([_hit(1, "Xyz")], {1: "7"}, raw_declined={"results": [None, "x"]})
+    assert _titles(_wclient(s2).get("/search/wishes", params={"q": "xyz"})) == ["Xyz"]
