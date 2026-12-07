@@ -114,6 +114,43 @@ async def test_max_s_ends_recording():
     await asyncio.wait_for(r.done.wait(), 1)
 
 
+async def test_no_speech_ends_recording():
+    procs = []
+    r = Recorder(spawn=make_spawn(procs), max_s=10, no_speech_s=1.0)
+    await r.start("d")
+    procs[0].stdout.feed_data(QUIET * 9)
+    await asyncio.sleep(0.05)
+    assert not r.done.is_set()
+    procs[0].stdout.feed_data(QUIET)
+    await asyncio.wait_for(r.done.wait(), 1)
+    assert procs[0].killed
+
+
+async def test_finish_keeps_audio():
+    procs = []
+    r = Recorder(spawn=make_spawn(procs), max_s=100)
+    await r.start("d")
+    procs[0].stdout.feed_data(LOUD * 3)
+    await asyncio.sleep(0.05)
+    r.finish()
+    assert r.done.is_set() and r.recording
+    wav = await r.stop()
+    with wave.open(io.BytesIO(wav)) as w:
+        assert w.getnframes() == 3 * CHUNK_BYTES // 2
+
+
+async def test_finish_without_recording_is_noop():
+    r = Recorder(spawn=make_spawn([]))
+    r.finish()
+    assert not r.done.is_set() and not r.recording
+    assert await r.stop() == b""
+
+
+def test_voice_defaults():
+    c = _cfg()
+    assert (c.max_s, c.silence_s, c.no_speech_s) == (8, 1, 4)
+
+
 def _cfg(**kw):
     return VoiceConfig(gateway_url="http://gw", **kw)
 
@@ -272,3 +309,28 @@ async def test_odd_gateway_reply_is_voice_unavailable(payload):
     async with httpx.AsyncClient(transport=httpx.MockTransport(h)) as c:
         with pytest.raises(VoiceUnavailable):
             await transcribe(c, _cfg(), b"x")
+
+
+async def test_wait_route_returns_when_done():
+    app, procs = _app()
+    await _call(app, "/voice/start")
+    waiting = asyncio.create_task(_call(app, "/voice/wait"))
+    await asyncio.sleep(0.05)
+    assert not waiting.done()
+    procs[0].stdout.feed_data(LOUD + QUIET * 10)
+    assert (await asyncio.wait_for(waiting, 2)).status_code == 204
+
+
+async def test_wait_route_returns_at_once_when_not_recording():
+    app, _ = _app()
+    assert (await asyncio.wait_for(_call(app, "/voice/wait"), 1)).status_code == 204
+
+
+async def test_finish_route():
+    app, procs = _app()
+    await _call(app, "/voice/start")
+    procs[0].stdout.feed_data(LOUD)
+    await asyncio.sleep(0.05)
+    assert (await _call(app, "/voice/finish")).status_code == 204
+    r = await _call(app, "/voice/stop")
+    assert r.json() == {"text": "hej"}

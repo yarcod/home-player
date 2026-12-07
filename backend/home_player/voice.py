@@ -75,11 +75,12 @@ async def _spawn_arecord(device: str) -> Any:
 
 
 class Recorder:
-    def __init__(self, spawn: Callable[[str], Any] | None = None, *, max_s: float = 6,
-                 silence_s: float = 1):
+    def __init__(self, spawn: Callable[[str], Any] | None = None, *, max_s: float = 8,
+                 silence_s: float = 1, no_speech_s: float = 4):
         self._spawn = spawn or _spawn_arecord
         self.max_s = max_s
         self.silence_s = silence_s
+        self.no_speech_s = no_speech_s
         self.done = asyncio.Event()
         self.recording = False
         self._proc: Any = None
@@ -136,7 +137,11 @@ class Recorder:
                     heard, quiet = True, 0.0
                 else:
                     quiet += CHUNK_SECONDS
-                if elapsed >= self.max_s - 1e-9 or (heard and quiet >= self.silence_s - 1e-9):
+                if (
+                    elapsed >= self.max_s - 1e-9
+                    or (heard and quiet >= self.silence_s - 1e-9)
+                    or (not heard and elapsed >= self.no_speech_s - 1e-9)
+                ):
                     break
         finally:
             done.set()
@@ -144,6 +149,22 @@ class Recorder:
                 proc.kill()
             except ProcessLookupError:
                 pass
+
+    def finish(self) -> None:
+        """End the recording now, as if silence had been detected.
+
+        What was captured is kept and `recording` stays true, so the next
+        `stop()` returns it. Takes no lock: it never awaits, and killing arecord
+        makes the reader see EOF, keep its partial chunk and set `done`. A no-op
+        when nothing is recording (including while a `start` is still spawning).
+        """
+        if not self.recording or self._proc is None:
+            return
+        try:
+            self._proc.kill()
+        except ProcessLookupError:
+            pass
+        self.done.set()
 
     async def stop(self) -> bytes:
         """End the recording and return it as WAV; b"" if nothing was recorded."""

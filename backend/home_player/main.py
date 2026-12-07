@@ -1366,7 +1366,8 @@ def create_app(
 
     _voice_cfg = _config.voice
     _recorder = voice_recorder or (
-        Recorder(max_s=_voice_cfg.max_s, silence_s=_voice_cfg.silence_s) if _voice_cfg else None
+        Recorder(max_s=_voice_cfg.max_s, silence_s=_voice_cfg.silence_s,
+                 no_speech_s=_voice_cfg.no_speech_s) if _voice_cfg else None
     )
     _voice_http = voice_client or httpx.AsyncClient()
 
@@ -1445,9 +1446,6 @@ def create_app(
             logger.warning("Seerr wish failed", exc_info=True)
             raise HTTPException(status_code=503, detail="Seerr is unavailable")
         await repoll({"jellyseerr"})
-        notifier = getattr(app.state, "wish_notifier", None)
-        if notifier is not None:
-            _spawn(notifier.wished(request_id, body.media_type, body.tmdb_id))
         return {"request_id": request_id, "state": "requested"}
 
     @app.get("/search/wishes")

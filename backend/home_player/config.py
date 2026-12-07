@@ -209,8 +209,10 @@ class VoiceConfig(BaseModel):
     gateway_url: str
     device_name: str = "BLE Remote"
     timeout_s: float = 8
-    max_s: float = 6
+    max_s: float = 8
     silence_s: float = 1
+    # Nothing said within this long ends the recording.
+    no_speech_s: float = 4
     language: str = "sv"
 
 
