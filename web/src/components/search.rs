@@ -351,15 +351,26 @@ struct Listen {
     id: u32,
     base: String,
     voice: Option<RwSignal<VoiceStatus>>,
+    /// The backend has said the recording started.
+    started: bool,
     /// The key was let go (or the fallback asked to stop).
     stopping: bool,
+    /// A stop asked for before the start answered, sent once it has
+    /// (`Some(wait)`): a stop that overtook its start would find nothing to
+    /// stop, and the recording would run to its cap unheard.
+    pending_stop: Option<bool>,
     /// Something answered or gave up: the rest are ignored.
     settled: bool,
 }
 
 thread_local! {
-    static LISTEN: std::cell::RefCell<Listen> = std::cell::RefCell::new(
-        Listen { id: 0, base: String::new(), voice: None, stopping: false, settled: true });
+    static LISTEN: std::cell::RefCell<Listen> = std::cell::RefCell::new(Listen {
+        id: 0, base: String::new(), voice: None, started: false, stopping: false,
+        pending_stop: None, settled: true,
+    });
+    /// A press cancelled before its start answered: the recording it starts
+    /// is stopped as soon as it has.
+    static ORPHANED: Cell<Option<u32>> = const { Cell::new(None) };
     static VOICE_TIMING: Cell<(u32, u32)> = const { Cell::new((VOICE_FALLBACK_MS, VOICE_GIVE_UP_MS)) };
 }
 
@@ -385,21 +396,51 @@ fn settle(id: u32) -> bool {
     })
 }
 
+/// Stop the microphone without waiting to hear what it got.
+fn drop_recording(base: String) {
+    spawn_local(async move {
+        let _ = api::voice_stop(&base, false).await;
+    });
+}
+
 /// The voice key went down: listen (again, when already listening).
 pub fn voice_press(base: &str, voice: RwSignal<VoiceStatus>) {
     let id = LISTEN.with_borrow_mut(|l| {
         l.id = l.id.wrapping_add(1);
         l.base = base.to_string();
         l.voice = Some(voice);
+        l.started = false;
         l.stopping = false;
+        l.pending_stop = None;
         l.settled = false;
         l.id
     });
     voice.set(VoiceStatus::Listening);
     let base = base.to_string();
     spawn_local(async move {
-        if api::voice_start(&base).await.is_err() && settle(id) {
-            set_voice(VoiceStatus::Unavailable);
+        let ok = api::voice_start(&base).await.is_ok();
+        if ORPHANED.get() == Some(id) {
+            ORPHANED.set(None);
+            if ok {
+                drop_recording(base);
+            }
+            return;
+        }
+        if !ok {
+            if settle(id) {
+                set_voice(VoiceStatus::Unavailable);
+            }
+            return;
+        }
+        let pending = LISTEN.with_borrow_mut(|l| {
+            if l.id != id {
+                return None;
+            }
+            l.started = true;
+            l.pending_stop.take()
+        });
+        if let Some(wait) = pending {
+            send_stop(id, wait);
         }
     });
     // A remote with no release event: the backend ends on silence or its cap.
@@ -430,13 +471,22 @@ pub fn voice_release() {
     }
 }
 
-/// Search closed: whatever is still on its way is dropped.
+/// Search closed: whatever is still on its way is dropped, and a recording
+/// still going is stopped.
 pub fn voice_cancel() {
-    let voice = LISTEN.with_borrow_mut(|l| {
+    let (voice, recording) = LISTEN.with_borrow_mut(|l| {
+        // Listening, with nothing asked of it yet.
+        let recording = (!l.settled && !l.stopping).then(|| (l.id, l.started, l.base.clone()));
         l.id = l.id.wrapping_add(1);
         l.settled = true;
-        l.voice.take()
+        l.pending_stop = None;
+        (l.voice.take(), recording)
     });
+    match recording {
+        Some((_, true, base)) => drop_recording(base),
+        Some((id, false, _)) => ORPHANED.set(Some(id)),
+        None => {}
+    }
     if let Some(v) = voice {
         let _ = v.try_set(VoiceStatus::Idle);
     }
@@ -444,7 +494,6 @@ pub fn voice_cancel() {
 
 /// Ask for what was said; the first answer (or the give-up) wins.
 fn stop_listening(id: u32, wait: bool) {
-    let base = LISTEN.with_borrow(|l| l.base.clone());
     let (_, give_up) = VOICE_TIMING.get();
     set_timeout(
         move || {
@@ -454,6 +503,22 @@ fn stop_listening(id: u32, wait: bool) {
         },
         Duration::from_millis(give_up as u64),
     );
+    // Not before the start has answered.
+    let now = LISTEN.with_borrow_mut(|l| {
+        if l.started {
+            return true;
+        }
+        // A release after the fallback's wait wants it now.
+        l.pending_stop = Some(l.pending_stop.map_or(wait, |w| w && wait));
+        false
+    });
+    if now {
+        send_stop(id, wait);
+    }
+}
+
+fn send_stop(id: u32, wait: bool) {
+    let base = LISTEN.with_borrow(|l| l.base.clone());
     spawn_local(async move {
         let heard = api::voice_stop(&base, wait).await;
         if !settle(id) {

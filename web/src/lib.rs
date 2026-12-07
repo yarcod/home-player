@@ -1801,20 +1801,26 @@ pub fn App() -> impl IntoView {
             // The remote's microphone: search opens (over whatever is up) and
             // listens. A second press listens again.
             if matches!(dir, Direction::Voice) {
-                if search_open.get_untracked().is_none() {
-                    let over = playing.get_untracked().is_some()
-                        || details.get_untracked().is_some()
-                        || series.get_untracked().is_some()
-                        || settings_open.get_untracked()
-                        || ha_open.get_untracked()
-                        || browsing.get_untracked();
-                    batch(|| {
-                        overlay.set(None);
-                        context_item.set(None);
-                        search_over.set(over);
+                // Something up that search would sit under: it comes to the
+                // front, over it (a film pauses). That holds for a search
+                // already open, with a title's page or its film opened from
+                // it on top.
+                let over = playing.get_untracked().is_some()
+                    || details.get_untracked().is_some()
+                    || series.get_untracked().is_some()
+                    || settings_open.get_untracked()
+                    || ha_open.get_untracked()
+                    || browsing.get_untracked();
+                batch(|| {
+                    overlay.set(None);
+                    context_item.set(None);
+                    if over {
+                        search_over.set(true);
+                    }
+                    if search_open.get_untracked().is_none() {
                         open_search(String::new());
-                    });
-                }
+                    }
+                });
                 search::voice_press(&base_for_input, voice);
                 return;
             }

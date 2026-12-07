@@ -473,12 +473,17 @@ fn stub_voice(start: u16, stop: Option<&str>) {
             window.__fetched.push(url);
             const json = (body, status) => Promise.resolve(new Response(body,
                 { status: status || 200, headers: { "content-type": "application/json" } }));
-            if (url.includes("/voice/start")) return Promise.resolve(new Response(null, { status: window.__voiceStart }));
+            if (url.includes("/voice/start")) {
+                return new Promise((resolve) => setTimeout(() => {
+                    window.__fetched.push("start-answered");
+                    resolve(new Response(null, { status: window.__voiceStart }));
+                }, window.__voiceStartDelay || 0));
+            }
             if (url.includes("/voice/stop")) {
                 return window.__voiceStop === null ? new Promise(() => {}) : json(window.__voiceStop);
             }
             if (url.includes("/search/wishes")) return json('{"items":[],"unavailable":false}');
-            if (url.includes("/search/local")) return json('{"items":[]}');
+            if (url.includes("/search/local")) return json(window.__voiceLocal || '{"items":[]}');
             return window.__underVoice(input, init);
         };
         "#,
@@ -487,7 +492,7 @@ fn stub_voice(start: u16, stop: Option<&str>) {
 }
 
 fn unstub_voice() {
-    js_sys::eval("window.fetch = window.__underVoice;").unwrap();
+    js_sys::eval("window.fetch = window.__underVoice; window.__voiceStartDelay = 0; window.__voiceLocal = null;").unwrap();
 }
 
 fn fetched() -> Vec<String> {
@@ -648,4 +653,133 @@ async fn voice_text_closes_a_wishs_details() {
     assert!(c.query_selector("[data-testid=wish-details]").unwrap().is_none());
     unstub_fetch();
     c.remove();
+}
+
+/// A short tap: the stop waits for the start to answer, or it would find
+/// nothing to stop and the recording would run on unheard.
+#[wasm_bindgen_test]
+async fn a_quick_tap_stops_only_after_the_start_answers() {
+    home_player_web::i18n::set_language("sv");
+    let root = app();
+    home();
+    TimeoutFuture::new(50).await;
+    stub_voice(204, Some(r#"{"text":"Bluey"}"#));
+    js_sys::eval("window.__voiceStartDelay = 150").unwrap();
+    remote("voice");
+    TimeoutFuture::new(10).await;
+    remote("voice-end");
+    TimeoutFuture::new(60).await;
+    assert!(!fetched().iter().any(|u| u.contains("/voice/stop")), "no stop before the start answered: {:?}", fetched());
+    TimeoutFuture::new(200).await;
+    let urls = fetched();
+    let answered = urls.iter().position(|u| u == "start-answered").expect("the start answered");
+    let stop = urls.iter().position(|u| u == "http://127.0.0.1:1/voice/stop").expect("then a stop");
+    assert!(answered < stop, "{urls:?}");
+    assert_eq!(field(&root).unwrap().value(), "Bluey");
+    home();
+    TimeoutFuture::new(50).await;
+    unstub_voice();
+}
+
+/// Search closing while listening stops the microphone, with or without the
+/// start's answer in yet.
+#[wasm_bindgen_test]
+async fn closing_search_while_listening_stops_the_recording() {
+    home_player_web::i18n::set_language("sv");
+    app();
+    home();
+    TimeoutFuture::new(50).await;
+    for delay in [0, 150] {
+        stub_voice(204, None);
+        js_sys::eval(&format!("window.__voiceStartDelay = {delay}")).unwrap();
+        remote("voice");
+        TimeoutFuture::new(50).await;
+        home();
+        TimeoutFuture::new(250).await;
+        let urls = fetched();
+        let answered = urls.iter().position(|u| u == "start-answered").expect("the start answered");
+        let stop = urls.iter().position(|u| u == "http://127.0.0.1:1/voice/stop")
+            .unwrap_or_else(|| panic!("closing stops the recording (delay {delay}): {urls:?}"));
+        assert!(answered < stop, "{urls:?}");
+        unstub_voice();
+    }
+}
+
+/// A film's page opened from search, search under it: Voice brings search to
+/// the front, listening; Back puts it away and the page is still there.
+#[wasm_bindgen_test]
+async fn voice_raises_search_over_a_page_opened_from_it() {
+    home_player_web::i18n::set_language("sv");
+    let root = app();
+    home();
+    TimeoutFuture::new(50).await;
+    stub_voice(204, None);
+    js_sys::eval(r#"window.__voiceLocal = '{"items":[{"id":"jellyfin:movie:9","title":"Frost","type":"movie","action":{"type":"url","value":"/play/jellyfin/9"}}]}'"#).unwrap();
+    key("f");
+    TimeoutFuture::new(DEBOUNCE_MS as u32 + 150).await;
+    root.query_selector(".search-screen [data-nav='jellyfin:movie:9']").unwrap().expect("a result")
+        .dyn_into::<web_sys::HtmlElement>().unwrap().click();
+    TimeoutFuture::new(100).await;
+    assert!(root.query_selector(".details-page").unwrap().is_some(), "the film's page opened");
+    let screen = || root.query_selector("[data-testid=search-screen]").unwrap().expect("search still open under it");
+    assert!(!screen().class_list().contains("over"));
+    remote("voice");
+    TimeoutFuture::new(50).await;
+    assert!(screen().class_list().contains("over"), "search comes to the front");
+    assert_eq!(voice_line(&root).as_deref(), Some("Lyssnar…"));
+    remote("back");
+    TimeoutFuture::new(50).await;
+    // Back in the field: it had "f", so the first Back clears it.
+    remote("back");
+    TimeoutFuture::new(50).await;
+    assert!(root.query_selector("[data-testid=search-screen]").unwrap().is_none(), "Back closes search");
+    assert!(root.query_selector(".details-page").unwrap().is_some(), "the page is still there");
+    home();
+    TimeoutFuture::new(300).await;
+    unstub_voice();
+}
+
+/// A film from search, search under it: Voice pauses the film and brings
+/// search to the front; Back closes search and the film plays on.
+#[wasm_bindgen_test]
+async fn voice_over_a_film_from_search_pauses_and_back_resumes() {
+    home_player_web::i18n::set_language("sv");
+    let root = app();
+    home();
+    TimeoutFuture::new(50).await;
+    stub_voice(204, None);
+    // Not a film (an app's clip), so it plays at once without a page.
+    js_sys::eval(r#"window.__voiceLocal = '{"items":[{"id":"clip","title":"Clip","type":"app","action":{"type":"url","value":"http://127.0.0.1:1/clip.mp4"}}]}'"#).unwrap();
+    key("c");
+    TimeoutFuture::new(DEBOUNCE_MS as u32 + 150).await;
+    root.query_selector(".search-screen [data-nav='clip']").unwrap().expect("a result")
+        .dyn_into::<web_sys::HtmlElement>().unwrap().click();
+    TimeoutFuture::new(100).await;
+    let video = root.query_selector("video.player-video").unwrap().expect("the film is up")
+        .dyn_into::<web_sys::HtmlVideoElement>().unwrap();
+    js_sys::Reflect::set(&js_sys::global(), &"__fakeVideo".into(), &video).unwrap();
+    js_sys::eval(r#"
+        window.__pauses = 0; window.__plays = 0;
+        const v = window.__fakeVideo;
+        let paused = false;
+        Object.defineProperty(v, "paused", { get: () => paused, configurable: true });
+        v.pause = () => { paused = true; window.__pauses += 1; };
+        v.play = () => { paused = false; window.__plays += 1; return Promise.resolve(); };
+    "#).unwrap();
+    let count = |name: &str| js_sys::eval(name).unwrap().as_f64().unwrap();
+    remote("voice");
+    TimeoutFuture::new(50).await;
+    assert_eq!(count("window.__pauses"), 1.0, "the film pauses");
+    assert!(root.query_selector("[data-testid=search-screen]").unwrap().unwrap().class_list().contains("over"));
+    assert_eq!(voice_line(&root).as_deref(), Some("Lyssnar…"));
+    remote("back");
+    TimeoutFuture::new(50).await;
+    remote("back");
+    TimeoutFuture::new(50).await;
+    assert!(root.query_selector("[data-testid=search-screen]").unwrap().is_none(), "Back closes search");
+    assert_eq!(count("window.__plays"), 1.0, "the film plays on");
+    assert!(root.query_selector("video.player-video").unwrap().is_some(), "still the film");
+    home();
+    TimeoutFuture::new(300).await;
+    unstub_voice();
 }
