@@ -462,7 +462,7 @@ def test_certifications():
 ### Task 14: Wire-up, config and the TV check
 
 **Files:**
-- Modify: `~/.config/home-player/config.yaml` on the HTPC (via the terranse/NixOS config path the backend uses): `providers.jellyseerr.{wish_user_id,max_certification,decline_cooldown_days}`, `voice.{gateway_url,…}` (`wish_user_id: 3`, the Seerr \"TV\" user). Put the TV user's key in 1Password if Task 1 needed it.
+- Modify: `~/.config/home-player/config.yaml` on the HTPC (via the terranse/NixOS config path the backend uses): `providers.jellyseerr.{wish_user_id,max_certification,decline_cooldown_days}`, `voice.{gateway_url,…}` (`wish_user_id: 3`, the Seerr "TV" user). Put the TV user's key in 1Password if Task 1 needed it.
 - Modify: `README.md` / backend config docs, for the new keys.
 
 - [ ] **Step 1:** Full suites: backend `uv run pytest`, web tests, and shell `cargo test`. All PASS.
