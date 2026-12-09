@@ -55,8 +55,8 @@ def make_spawn(procs):
 
 
 def test_find_device_by_name_not_index():
-    assert find_capture_device("BLE Remote", CARDS) == "hw:CARD=Remote"
-    assert find_capture_device("BLE Remote", CARDS_MOVED) == "hw:CARD=Remote"
+    assert find_capture_device("BLE Remote", CARDS) == "plughw:CARD=Remote"
+    assert find_capture_device("BLE Remote", CARDS_MOVED) == "plughw:CARD=Remote"
     assert find_capture_device("Nope", CARDS) is None
 
 
@@ -137,6 +137,56 @@ async def test_finish_keeps_audio():
     wav = await r.stop()
     with wave.open(io.BytesIO(wav)) as w:
         assert w.getnframes() == 3 * CHUNK_BYTES // 2
+
+
+async def test_a_recording_nobody_spoke_in_is_empty():
+    procs = []
+    r = Recorder(spawn=make_spawn(procs), max_s=100)
+    await r.start("d")
+    procs[0].stdout.feed_data(QUIET * 5)
+    await asyncio.sleep(0.05)
+    assert await r.stop() == b""
+
+
+async def test_a_silent_recording_stays_empty_after_finish():
+    procs = []
+    r = Recorder(spawn=make_spawn(procs), max_s=100)
+    await r.start("d")
+    procs[0].stdout.feed_data(QUIET * 5)
+    await asyncio.sleep(0.05)
+    r.finish()
+    assert await r.stop() == b""
+
+
+async def test_silent_stop_route_never_calls_whisper():
+    calls = []
+
+    def handler(req):
+        calls.append(req)
+        return httpx.Response(200, json={"text": "Tack för att ni tittade"})
+
+    app, procs = _app(handler=handler)
+    await _call(app, "/voice/start")
+    procs[0].stdout.feed_data(QUIET * 5)
+    await asyncio.sleep(0.05)
+    r = await _call(app, "/voice/stop")
+    assert r.json() == {"text": ""} and not calls
+
+
+@pytest.mark.parametrize("heard, said", [
+    ("Frost.", "Frost"),
+    ("[BLANK_AUDIO]", ""),
+    ("(musik)", ""),
+    (" Pippi Långstrump! ", "Pippi Långstrump"),
+    ("[MUSIC] Frost…", "Frost"),
+    ("\"Frost?\"", "Frost"),
+    ("- Frost", "Frost"),
+    ("Mr. Bean", "Mr. Bean"),
+])
+async def test_transcribe_cleans_whispers_dressing(heard, said):
+    h = lambda r: httpx.Response(200, json={"text": heard})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(h)) as c:
+        assert await transcribe(c, _cfg(), b"x") == said
 
 
 async def test_finish_without_recording_is_noop():
@@ -224,6 +274,12 @@ async def test_routes_503_without_config():
     assert (await _call(app, "/voice/stop")).status_code == 503
 
 
+async def test_not_configured_says_so():
+    app, _ = _app(voice=False)
+    r = await _call(app, "/voice/start")
+    assert r.json() == {"detail": "voice not configured"}
+
+
 async def test_start_503_without_device():
     app, _ = _app(cards=" 0 [PCH            ]: HDA-Intel - HDA Intel PCH\n")
     assert (await _call(app, "/voice/start")).status_code == 503
@@ -232,7 +288,7 @@ async def test_start_503_without_device():
 async def test_start_then_stop_returns_text():
     app, procs = _app()
     assert (await _call(app, "/voice/start")).status_code == 204
-    assert procs[0].dev == "hw:CARD=Remote"
+    assert procs[0].dev == "plughw:CARD=Remote"
     procs[0].stdout.feed_data(LOUD)
     await asyncio.sleep(0.05)
     r = await _call(app, "/voice/stop?to=android")

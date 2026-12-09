@@ -149,11 +149,7 @@ def _mood_glyph(icon: object) -> str:
 
 
 class HomeAssistantClient:
-    def __init__(
-        self,
-        config: HomeAssistantConfig,
-        client: httpx.AsyncClient | None = None
-    ):
+    def __init__(self, config: HomeAssistantConfig, client: httpx.AsyncClient | None = None):
         self._config = config
         # Short timeout: these answer a button press, and a person waiting on a
         # light would rather see an error than a spinner.

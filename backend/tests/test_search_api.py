@@ -70,6 +70,16 @@ def test_search_local_merges_sources_in_group_order():
         "Alien Zoo", "Zeta Alien", "Alien Isolation", "Alien Terminal"]
 
 
+def test_search_local_ranks_films_by_match_within_the_group():
+    jf = FakeJellyfin([_item("jellyfin:movie:1", "Arctic Frost", ItemType.MOVIE),
+                       _item("jellyfin:movie:2", "Frost", ItemType.MOVIE),
+                       _item("jellyfin:movie:3", "Elsa", ItemType.MOVIE),  # matched on original title
+                       _item("jellyfin:movie:4", "Frostbite", ItemType.MOVIE)])
+    r = _client(jf, FakeGames([])).get("/search/local", params={"q": "frost"})
+    assert [i["title"] for i in r.json()["items"]] == [
+        "Frost", "Frostbite", "Arctic Frost", "Elsa"]
+
+
 def test_search_local_survives_jellyfin_down():
     jf = FakeJellyfin(fail=True)
     games = FakeGames([_item("gamesync:1", "Alien Isolation", ItemType.GAME)])
@@ -196,6 +206,69 @@ async def test_rated_18_hidden_at_15():
 def _decl(tmdb, when):
     return {"status": 3, "updatedAt": when.isoformat().replace("+00:00", "Z"),
             "media": {"tmdbId": tmdb, "mediaType": "movie"}}
+
+
+async def test_declined_fetch_uses_a_filter_seerr_accepts():
+    seen = []
+    s = await _seerr([_hit(1, "Xyz")], {1: "7"})
+    inner = s._client._transport.handler
+
+    def spy(request):
+        if request.url.path == "/api/v1/request":
+            seen.append(dict(request.url.params))
+        return inner(request)
+
+    s._client._transport.handler = spy
+    _wclient(s).get("/search/wishes", params={"q": "xyz"})
+    assert seen == [{"filter": "all", "sort": "modified", "take": "100"}]
+
+
+async def test_a_failed_declined_fetch_is_not_retried_every_search():
+    hits = []
+    s = await _seerr([_hit(1, "Xyz")], {1: "7"})
+    inner = s._client._transport.handler
+
+    def failing(request):
+        if request.url.path == "/api/v1/request":
+            hits.append(1)
+            return httpx.Response(400, json={})
+        return inner(request)
+
+    s._client._transport.handler = failing
+    now = [1000.0]
+    s._clock = lambda: now[0]
+    c = _wclient(s)
+    for _ in range(3):
+        assert c.get("/search/wishes", params={"q": "xyz"}).status_code == 200
+    assert len(hits) == 1
+    now[0] += 61
+    c.get("/search/wishes", params={"q": "xyz"})
+    assert len(hits) == 2
+
+
+async def test_a_malformed_declined_answer_is_not_retried_every_search():
+    s = await _seerr([_hit(1, "Xyz")], {1: "7"}, raw_declined={"results": 5})
+    calls = []
+    inner = s._client._transport.handler
+    s._client._transport.handler = lambda r: (calls.append(r.url.path), inner(r))[1]
+    now = [1000.0]
+    s._clock = lambda: now[0]
+    c = _wclient(s)
+    for _ in range(3):
+        c.get("/search/wishes", params={"q": "xyz"})
+    assert calls.count("/api/v1/request") == 1
+
+
+async def test_blocklisted_title_is_not_wishable():
+    s = await _seerr([_hit(1, "Xyz", mediaInfo={"status": 6}), _hit(2, "Xyz Two")], {1: "7", 2: "7"})
+    assert _titles(_wclient(s).get("/search/wishes", params={"q": "xyz"})) == ["Xyz Two"]
+
+
+async def test_wishing_without_a_user_is_refused_by_the_provider():
+    import pytest
+    s = await _seerr([])
+    with pytest.raises(ValueError):
+        await s.wish("movie", 1, None)
 
 
 async def test_declined_within_cooldown_shows_declined():

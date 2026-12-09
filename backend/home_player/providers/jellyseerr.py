@@ -66,6 +66,8 @@ def request_state(request: dict) -> str:
 
 _RATING_TTL = 24 * 3600
 _RATING_RETRY = 600
+# How long a failed (or malformed) declined fetch is not retried.
+_DECLINED_RETRY = 60
 _DECLINED_STATUS = 3
 
 
@@ -164,9 +166,9 @@ class JellyseerrProvider(Provider):
             body["seasons"] = "all"
         headers = {}
         if as_user is None:
-            logger.warning("No wish_user_id configured: wishing as the API key's owner")
-        else:
-            headers["X-API-User"] = str(as_user)
+            # Posting as the key's owner would auto-approve it.
+            raise ValueError("a wish needs a Seerr user to be made as")
+        headers["X-API-User"] = str(as_user)
         resp = await self._client.post("/api/v1/request", json=body, headers=headers)
         if resp.status_code == 409:
             return await self._existing_request_id(media_type, tmdb_id)
@@ -222,9 +224,12 @@ class JellyseerrProvider(Provider):
             return self._declined_cache[0]
         out: dict[str, datetime] = {}
         try:
-            payload = await self._get("/api/v1/request", filter="declined", take=100)
+            # "declined" is not a filter Seerr knows (it answers 400); ask for the
+            # latest changes and pick the declined ones out here.
+            payload = await self._get("/api/v1/request", filter="all", sort="modified", take=100)
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning("Seerr declined fetch failed: %s", exc)
+            self._declined_cache = (out, self._clock() + _DECLINED_RETRY)
             return out
         try:
             for req in payload.get("results", []):
@@ -242,6 +247,7 @@ class JellyseerrProvider(Provider):
                             out[key] = when
         except (AttributeError, KeyError, TypeError, ValueError) as exc:
             logger.warning("Seerr declined payload malformed: %s", exc)
+            self._declined_cache = ({}, self._clock() + _DECLINED_RETRY)
             return {}
         self._declined_cache = (out, self._clock() + self.poll_interval)
         return out

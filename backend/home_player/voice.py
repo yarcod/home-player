@@ -37,14 +37,18 @@ class VoiceUnavailable(Exception):
 
 
 def find_capture_device(name: str, cards_text: str) -> str | None:
-    """The ALSA device of the card whose name mentions `name` (not its index)."""
+    """The ALSA device of the card whose name mentions `name` (not its index).
+
+`plughw:` rather than `hw:`, so ALSA converts to the 16 kHz mono S16_LE the
+recorder asks for when the dongle does not do that natively.
+"""
     needle = name.lower()
     card: str | None = None
     block: list[str] = []
 
     def hit() -> str | None:
         if card is not None and needle in " ".join(block).lower():
-            return f"hw:CARD={card}"
+            return f"plughw:CARD={card}"
         return None
 
     for line in cards_text.splitlines():
@@ -86,6 +90,8 @@ class Recorder:
         self._proc: Any = None
         self._task: asyncio.Task | None = None
         self._pcm = bytearray()
+        # Whether any chunk of this recording crossed SPEECH_RMS.
+        self._heard = False
         # start and stop touch the process across awaits; one at a time.
         self._lock = asyncio.Lock()
 
@@ -108,6 +114,7 @@ class Recorder:
             await self._kill()
             self.recording = False
             pcm = self._pcm = bytearray()
+            self._heard = False
             done = self.done = asyncio.Event()
             try:
                 proc = self._spawn(device)
@@ -135,6 +142,7 @@ class Recorder:
                 elapsed += CHUNK_SECONDS
                 if _rms(chunk) >= SPEECH_RMS:
                     heard, quiet = True, 0.0
+                    self._heard = True
                 else:
                     quiet += CHUNK_SECONDS
                 if (
@@ -177,8 +185,12 @@ class Recorder:
         self.recording = False
         await self._kill()
         pcm = bytes(self._pcm)
+        heard = self._heard
         self._pcm = bytearray()
-        if not pcm:
+        self._heard = False
+        # Whisper invents text for silence: never hand it a recording nobody
+        # spoke in.
+        if not pcm or not heard:
             return b""
         buf = io.BytesIO()
         with wave.open(buf, "wb") as w:
@@ -187,6 +199,16 @@ class Recorder:
             w.setframerate(SAMPLE_RATE)
             w.writeframes(pcm)
         return buf.getvalue()
+
+
+_NON_SPEECH = re.compile(r"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*")
+_EDGE_PUNCT = " \t\r\n.!?…,;:\"'«»“”„‘’-–—"
+
+
+def clean_transcript(text: str) -> str:
+    """What was said, without whisper's non-speech tags and sentence dressing."""
+    text = _NON_SPEECH.sub(" ", text)
+    return " ".join(text.strip(_EDGE_PUNCT).split())
 
 
 async def transcribe(client: httpx.AsyncClient, cfg: VoiceConfig, wav: bytes) -> str:
@@ -202,7 +224,7 @@ async def transcribe(client: httpx.AsyncClient, cfg: VoiceConfig, wav: bytes) ->
         text = body.get("text") if isinstance(body, dict) else None
         if not isinstance(text, str):
             raise ValueError("whisper reply has no text")
-        return text.strip()
+        return clean_transcript(text)
     except (httpx.HTTPError, ValueError) as e:
         logger.warning("Transcription failed: %s", e)
         raise VoiceUnavailable(str(e)) from e

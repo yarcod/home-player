@@ -1360,6 +1360,12 @@ def create_app(
         matched = [i for i in unique if match_tier(q, i.title) is not None]
 
         caps = parse_client_capabilities(x_client_capabilities)
+        # Within the group, best match first; Jellyfin also matches original
+        # titles, so a title that does not match here goes last, not away.
+        film_items = sorted(
+            film_items,
+            key=lambda i: (t if (t := match_tier(q, i.title)) is not None else 9),
+        )
         ordered = film_items + rank_local(q, matched)
         resolved = (resolve_item(i, caps) for i in ordered)
         return {"items": [i.model_dump(exclude={"actions"}) for i in resolved if i is not None]}
@@ -1381,7 +1387,7 @@ def create_app(
     async def voice_start():
         """Start recording the remote's microphone (key down)."""
         if _voice_cfg is None or _recorder is None:
-            raise HTTPException(status_code=503, detail="voice unavailable")
+            raise HTTPException(status_code=503, detail="voice not configured")
         device = find_capture_device(_voice_cfg.device_name, (voice_cards or _read_cards)())
         if device is None:
             raise HTTPException(status_code=503, detail="voice unavailable")
@@ -1395,7 +1401,7 @@ def create_app(
         """Return once the recording has ended itself (silence, nothing said, or
         the cap), or at once when nothing is recording."""
         if _voice_cfg is None or _recorder is None:
-            raise HTTPException(status_code=503, detail="voice unavailable")
+            raise HTTPException(status_code=503, detail="voice not configured")
         if _recorder.recording:
             try:
                 await asyncio.wait_for(_recorder.done.wait(), _voice_cfg.max_s + 1)
@@ -1406,7 +1412,7 @@ def create_app(
     async def voice_finish():
         """End the recording now; `/voice/stop` then returns what was said."""
         if _voice_cfg is None or _recorder is None:
-            raise HTTPException(status_code=503, detail="voice unavailable")
+            raise HTTPException(status_code=503, detail="voice not configured")
         _recorder.finish()
 
     @app.post("/voice/stop")
@@ -1415,7 +1421,7 @@ def create_app(
         end itself (silence or the cap) when the key sends no release; `to` is
         accepted for the Android shell, which types the text itself."""
         if _voice_cfg is None or _recorder is None:
-            raise HTTPException(status_code=503, detail="voice unavailable")
+            raise HTTPException(status_code=503, detail="voice not configured")
         if wait and _recorder.recording:
             try:
                 await asyncio.wait_for(_recorder.done.wait(), _voice_cfg.max_s + 1)
@@ -1487,6 +1493,9 @@ def create_app(
             status = info.get("status")
             if status in (4, 5):
                 logger.warning("Seerr says %s is available but the library lacks it", keys[0])
+                continue
+            if status == 6:
+                # Blocklisted: not something to offer.
                 continue
             state = {2: "requested", 3: "downloading"}.get(status, "wishable")
             when = max((declined[k] for k in keys if k in declined), default=None)
