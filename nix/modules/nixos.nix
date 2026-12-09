@@ -14,6 +14,11 @@ let
     types
     ;
   yamlFormat = pkgs.formats.yaml { };
+  # KBLab's Swedish small model, q5_0; whisper-server reads it from the store.
+  whisperModel = pkgs.fetchurl {
+    url = "https://huggingface.co/KBLab/kb-whisper-small/resolve/main/ggml-model-q5_0.bin";
+    hash = "sha256-Z2iDalGryQLkIMYTFT5tQYyQ6id06RMnTQKrIxcCJbc=";
+  };
   configFile = yamlFormat.generate "home-player-config.yaml" cfg.settings;
 in
 {
@@ -149,6 +154,22 @@ in
       '';
     };
 
+    voice = {
+      enable = mkEnableOption "voice search from the remote's microphone";
+      whisper = {
+        port = mkOption {
+          type = types.port;
+          default = 8091;
+          description = "Loopback port of the resident whisper.cpp server that transcribes the recording.";
+        };
+        threads = mkOption {
+          type = types.ints.positive;
+          default = 6;
+          description = "CPU threads whisper.cpp may use.";
+        };
+      };
+    };
+
     remote.wakeUsbIds = mkOption {
       type = types.listOf (types.strMatching "[0-9a-f]{4}:[0-9a-f]{4}");
       default = [ ];
@@ -238,6 +259,56 @@ in
           path = [ pkgs.v4l-utils ];
           # /dev/cecN is root:video 0660.
           serviceConfig.SupplementaryGroups = [ "video" ];
+        };
+      })
+
+      (mkIf cfg.voice.enable {
+        services.home-player.settings.voice.whisper_url =
+          lib.mkDefault "http://127.0.0.1:${toString cfg.voice.whisper.port}";
+        systemd.services.home-player-whisper = {
+          description = "Home Player speech-to-text (whisper.cpp, Swedish)";
+          wantedBy = [ "multi-user.target" ];
+          before = [ "home-player-backend.service" ];
+          serviceConfig = {
+            ExecStart = lib.escapeShellArgs [
+              "${pkgs.whisper-cpp}/bin/whisper-server"
+              "-m"
+              "${whisperModel}"
+              "-l"
+              "sv"
+              "-t"
+              (toString cfg.voice.whisper.threads)
+              "-ac"
+              "512"
+              "--host"
+              "127.0.0.1"
+              "--port"
+              (toString cfg.voice.whisper.port)
+            ];
+            Restart = "on-failure";
+            RestartSec = 5;
+            Nice = 5;
+            DynamicUser = true;
+            NoNewPrivileges = true;
+            ProtectSystem = "strict";
+            ProtectHome = true;
+            PrivateTmp = true;
+            PrivateDevices = true;
+            ProtectKernelTunables = true;
+            ProtectControlGroups = true;
+            RestrictAddressFamilies = [
+              "AF_INET"
+              "AF_INET6"
+              "AF_UNIX"
+            ];
+            IPAddressDeny = "any";
+            IPAddressAllow = "localhost";
+          };
+        };
+        systemd.services.home-player-backend = {
+          path = [ pkgs.alsa-utils ];
+          # /dev/snd/* is root:audio 0660.
+          serviceConfig.SupplementaryGroups = [ "audio" ];
         };
       })
 

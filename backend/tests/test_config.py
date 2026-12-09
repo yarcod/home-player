@@ -55,6 +55,19 @@ class TestLoadConfig:
         assert cfg.providers["jellyfin"]["url"] == "http://192.168.1.101:8096"
         assert cfg.rows.order == ["continue-watching"]
 
+    def test_config_with_wish_notify_still_loads(self, tmp_path: Path):
+        p = tmp_path / "config.yaml"
+        p.write_text(textwrap.dedent("""\
+            home_assistant:
+              url: http://ha.local:8123
+              token: t
+              wish_notify:
+                - notify.mobile_app_pixel_8
+        """))
+        cfg = load_config(p)
+        assert cfg.home_assistant.url == "http://ha.local:8123"
+        assert not hasattr(cfg.home_assistant, "wish_notify")
+
     def test_missing_file_returns_default(self, tmp_path: Path):
         cfg = load_config(tmp_path / "nonexistent.yaml")
         assert cfg.backend.port == 9600

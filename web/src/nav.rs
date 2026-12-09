@@ -19,6 +19,8 @@ pub enum Direction {
     /// The remote's ≡ key: a menu of what can be done with the focused thing,
     /// as a right click would give on a desktop.
     Menu,
+    /// The remote's voice key: open search and listen; again, end it now.
+    Voice,
 }
 
 impl Direction {
@@ -34,6 +36,7 @@ impl Direction {
             "play_pause" => Some(Direction::PlayPause),
             "home" => Some(Direction::Home),
             "menu" => Some(Direction::Menu),
+            "voice" => Some(Direction::Voice),
             _ => None,
         }
     }
@@ -74,7 +77,7 @@ impl Grid {
 pub const HERO_LAST_BUTTON: usize = 1;
 
 /// Pure focus transition. Hero is the topmost target (on_hero=true).
-/// Select/Back/Info/PlayPause/Home/Menu do not move focus (the App layer acts on them).
+/// Select/Back/Info/PlayPause/Home/Menu/Voice do not move focus (the App layer acts on them).
 pub fn move_focus(grid: &Grid, focus: Focus, dir: Direction) -> Focus {
     match dir {
         Direction::Select
@@ -82,7 +85,8 @@ pub fn move_focus(grid: &Grid, focus: Focus, dir: Direction) -> Focus {
         | Direction::Info
         | Direction::PlayPause
         | Direction::Home
-        | Direction::Menu => focus,
+        | Direction::Menu
+        | Direction::Voice => focus,
         // On the hero these change slide, which the App layer handles.
         Direction::Left => {
             if focus.on_hero {

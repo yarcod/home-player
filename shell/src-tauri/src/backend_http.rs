@@ -84,6 +84,37 @@ pub fn get_within(base: &str, path: &str, wait: Duration) -> Result<(u16, String
     parse_response(&String::from_utf8_lossy(&response))
 }
 
+/// POST `body` to `path`, giving up after `wait` in all, connecting included:
+/// the status and the body. For answers that take a while, such as `/voice/stop`.
+pub fn post_for_body(base: &str, path: &str, body: &str, wait: Duration) -> Result<(u16, String), String> {
+    let deadline = std::time::Instant::now() + wait;
+    let authority = authority(base).ok_or_else(|| format!("not an http:// backend: {base}"))?;
+    let addr = authority
+        .to_socket_addrs()
+        .map_err(|e| e.to_string())?
+        .next()
+        .ok_or_else(|| format!("no address for {authority}"))?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2).min(wait)).map_err(|e| e.to_string())?;
+    stream
+        .write_all(request(&authority, path, body).as_bytes())
+        .map_err(|e| e.to_string())?;
+    let mut response = Vec::new();
+    let mut chunk = [0u8; 1024];
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(format!("POST {path}: no answer within {wait:?}"));
+        }
+        let _ = stream.set_read_timeout(Some(left));
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => response.extend_from_slice(&chunk[..n]),
+            Err(e) => return Err(format!("POST {path}: {e}")),
+        }
+    }
+    parse_response(&String::from_utf8_lossy(&response))
+}
+
 /// The status and body of a whole HTTP/1.1 response (not chunked: the
 /// backend sends a length for its small JSON answers).
 pub fn parse_response(response: &str) -> Result<(u16, String), String> {
@@ -169,6 +200,21 @@ mod tests {
         let got = get_within(&format!("http://127.0.0.1:{port}"), "/x", Duration::from_millis(300));
         assert!(got.is_err());
         assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn post_for_body_reads_status_and_body() {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 512];
+            let _ = s.read(&mut buf);
+            s.write_all(b"HTTP/1.1 200 OK\r\n\r\n{\"text\":\"hej\"}").unwrap();
+        });
+        let got = post_for_body(&format!("http://127.0.0.1:{port}"), "/x", "", Duration::from_secs(1));
+        assert_eq!(got, Ok((200, r#"{"text":"hej"}"#.to_string())));
     }
 
     #[test]

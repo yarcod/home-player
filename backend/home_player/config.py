@@ -203,6 +203,22 @@ class SystemConfig(BaseModel):
     update_state_path: str = "/var/lib/htpc-update/state.json"
 
 
+class VoiceConfig(BaseModel):
+    """Voice search: record the remote's mic here, transcribe with the box's whisper.cpp.
+
+    A config that still carries the old `gateway_url`/`language` loads; both
+    are ignored.
+    """
+
+    whisper_url: str = "http://127.0.0.1:8091"
+    device_name: str = "BLE Remote"
+    timeout_s: float = 8
+    max_s: float = 8
+    silence_s: float = 1
+    # Nothing said within this long ends the recording.
+    no_speech_s: float = 4
+
+
 class AppConfig(BaseModel):
     backend: BackendConfig = Field(default_factory=BackendConfig)
     providers: dict[str, dict] = Field(default_factory=dict)
@@ -221,6 +237,8 @@ class AppConfig(BaseModel):
     # Optional: the living room dims for films and games started after dark.
     # Absent means no evening lighting; it also needs Home Assistant.
     evening_lights: EveningConfig | None = None
+    # Optional: voice search from the remote's microphone. Absent disables it.
+    voice: VoiceConfig | None = None
 
 
 def load_config(path: Path) -> AppConfig:

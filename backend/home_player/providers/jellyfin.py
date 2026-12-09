@@ -194,6 +194,19 @@ def _group_seasons(episodes: list[dict]) -> list[tuple[int, str, list[dict]]]:
     ]
 
 
+def _external_ids(items: list[dict]) -> set[str]:
+    """Namespaced `tmdb:<id>` / `tvdb:<id>` for raw Jellyfin items."""
+    ids: set[str] = set()
+    for item in items:
+        provider_ids = item.get("ProviderIds") or {}
+        # Jellyfin has shipped both "Tmdb" and "TMDB" over the years.
+        for key, value in provider_ids.items():
+            source = key.lower()
+            if source in ("tmdb", "tvdb") and value:
+                ids.add(f"{source}:{value}")
+    return ids
+
+
 class JellyfinProvider(Provider):
     id = "jellyfin"
     poll_interval = 30
@@ -211,6 +224,9 @@ class JellyfinProvider(Provider):
         self._library_cache: dict[str, tuple[list[Item], float]] = {}
         # kind -> the fetch in flight, shared by everyone who wants that list.
         self._library_fetches: dict[str, asyncio.Task] = {}
+        # The external id set of the whole library: (ids, fresh until).
+        self._ids_cache: tuple[set[str], float] | None = None
+        self._ids_fetch: asyncio.Task | None = None
 
     def _report_auth(self, play_session_id: str) -> str:
         # /Sessions/Playing* requires a device identity: with a bare token
@@ -228,6 +244,8 @@ class JellyfinProvider(Provider):
     async def teardown(self) -> None:
         for fetch in self._library_fetches.values():
             fetch.cancel()
+        if self._ids_fetch is not None:
+            self._ids_fetch.cancel()
         await self._client.aclose()
 
     async def poll(self) -> list[Row]:
@@ -264,15 +282,7 @@ class JellyfinProvider(Provider):
             logger.warning("Jellyfin watched lookup failed; treating as nothing watched")
             return set()
 
-        watched: set[str] = set()
-        for item in items:
-            provider_ids = item.get("ProviderIds") or {}
-            # Jellyfin has shipped both "Tmdb" and "TMDB" over the years.
-            for key, value in provider_ids.items():
-                source = key.lower()
-                if source in ("tmdb", "tvdb") and value:
-                    watched.add(f"{source}:{value}")
-        return watched
+        return _external_ids(items)
 
     async def library(self, kind: str) -> list[Item]:
         """Everything of one kind ("movie" or "series"), in no promised order.
@@ -292,6 +302,52 @@ class JellyfinProvider(Provider):
         # Shielded: one client walking away must not cancel the fetch the
         # others are waiting on.
         return list(await asyncio.shield(fetch))
+
+    async def search(self, query: str, limit: int = 30) -> list[Item]:
+        """Movies and series matching a search term. Raises on upstream failure."""
+        data = await self._get(
+            f"/Users/{self._user_id}/Items",
+            searchTerm=query,
+            IncludeItemTypes="Movie,Series",
+            Recursive="true",
+            Fields="ProviderIds,Overview",
+            Limit=limit,
+        )
+        return [self._map_item(i) for i in data["Items"]]
+
+    async def library_ids(self) -> set[str]:
+        """Namespaced external ids of every movie and series in the library.
+
+        Cached like `library()`. Raises only when the upstream fails with no
+        earlier set to fall back on.
+        """
+        held = self._ids_cache
+        if held is not None and self._clock() < held[1]:
+            return set(held[0])
+        if self._ids_fetch is None:
+            self._ids_fetch = asyncio.create_task(self._refresh_library_ids())
+            self._ids_fetch.add_done_callback(lambda _: setattr(self, "_ids_fetch", None))
+        return set(await asyncio.shield(self._ids_fetch))
+
+    async def _refresh_library_ids(self) -> set[str]:
+        try:
+            data = await self._get(
+                "/Items",
+                userId=self._user_id,
+                recursive="true",
+                includeItemTypes="Movie,Series",
+                fields="ProviderIds",
+            )
+            ids = _external_ids(data["Items"])
+        except Exception:
+            held = self._ids_cache
+            if held is None:
+                raise
+            logger.warning("Jellyfin id list refetch failed; serving the stale set", exc_info=True)
+            self._ids_cache = (held[0], self._clock() + _LIBRARY_RETRY_SECONDS)
+            return held[0]
+        self._ids_cache = (ids, self._clock() + _LIBRARY_TTL_SECONDS)
+        return ids
 
     async def _refresh_library(self, kind: str) -> list[Item]:
         try:

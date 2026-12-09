@@ -27,6 +27,7 @@ pub mod player_fmt;
 pub mod player_keys;
 pub mod reporter;
 pub mod scroll;
+pub mod search_state;
 pub mod sections;
 pub mod stream_events;
 pub mod transition;
@@ -41,6 +42,7 @@ use crate::components::details_page::{self, DetailsPage, GameExtras, Opening, Pi
 use crate::components::home_assistant::{self as home_screen, HomeAssistantScreen, HA_SCOPE};
 use crate::components::settings::SettingsScreen;
 use crate::components::update_notice::UpdateNotice;
+use crate::components::search::{self, SearchScreen, VoiceStatus};
 use crate::i18n::t;
 use crate::components::hero::{EdgeTurn, HeroBanner, Wall};
 use crate::components::launch_overlay::LaunchOverlay;
@@ -221,9 +223,10 @@ fn card_on_screen(item_id: &str) -> Option<(web_sys::Element, Rect, Option<Strin
     let id = item_id.replace('"', "\\\"");
     let document = gloo_utils::document();
     let card = document
-        .query_selector(&format!(".rows [data-item=\"{id}\"]"))
+        .query_selector(&format!(".search-screen [data-item=\"{id}\"]"))
         .ok()
         .flatten()
+        .or_else(|| document.query_selector(&format!(".rows [data-item=\"{id}\"]")).ok().flatten())
         .or_else(|| {
             document
                 .query_selector(&format!(".series-episodes [data-nav=\"{id}\"] .episode-still"))
@@ -1021,10 +1024,52 @@ pub fn App() -> impl IntoView {
     let ha_open = create_rw_signal(false);
     // The card the ≡ key opened a menu on.
     let context_item = create_rw_signal(None::<crate::model::Item>);
+    // Search, when open, with what was typed to open it.
+    let search_open = create_rw_signal(None::<String>);
+    // The remote's microphone, as the search screen shows it.
+    let voice = create_rw_signal(VoiceStatus::Idle);
+    // Search was opened by voice over a film or a page: it sits on top and
+    // takes the remote until it closes, and the film waits under it.
+    let search_over = create_rw_signal(false);
+    // Closed, however: whatever voice was still doing is dropped, and what
+    // was under it comes back.
+    create_effect(move |_| {
+        if search_open.with(|s| s.is_none()) {
+            search::voice_cancel();
+            search_over.set(false);
+        }
+    });
+    // Focus is on the homescreen's search button, above the hero.
+    let search_button = create_rw_signal(false);
+    // Search over the homescreen, with `initial` already typed. The rail
+    // would sit above it, so it goes.
+    let open_search = move |initial: String| {
+        batch(|| {
+            search_button.set(false);
+            rail_open.set(false);
+            search_open.set(Some(initial));
+        });
+    };
     // Which media list the library screen shows. `None` is the game catalogue.
     let library_kind = create_rw_signal(None::<String>);
     let focus = create_rw_signal(Focus { row: 0, col: 0, on_hero: true });
+    // Focus moved on the homescreen (a hover, say): it is off the button.
+    create_effect(move |prev: Option<Focus>| {
+        let now = focus.get();
+        if prev.is_some_and(|p| p != now) {
+            search_button.set(false);
+        }
+        now
+    });
     let playing = create_rw_signal(None::<String>);
+    // A title chosen in search over a film: the film is on its way out and
+    // must not play again as search goes.
+    let film_leaving = create_rw_signal(false);
+    create_effect(move |_| {
+        if playing.with(|p| p.is_none()) {
+            film_leaving.set(false);
+        }
+    });
     let overlay = create_rw_signal(None::<crate::model::Item>);
     // A film's or episode's page, and the card rect its poster came from.
     let details = create_rw_signal(None::<Opening>);
@@ -1389,6 +1434,9 @@ pub fn App() -> impl IntoView {
             } else if series.get_untracked().is_some() {
                 series.set(None);
                 true
+            } else if search_open.get_untracked().is_some() {
+                search::press(Direction::Back);
+                true
             } else if context_item.get_untracked().is_some() {
                 context_item.set(None);
                 true
@@ -1483,6 +1531,8 @@ pub fn App() -> impl IntoView {
             overlay.set(None);
             series.set(None);
             context_item.set(None);
+            search_open.set(None);
+            search_button.set(false);
             settings_open.set(chosen == Section::Settings);
             ha_open.set(chosen == Section::HomeAssistant);
             requests_media.set(None);
@@ -1630,12 +1680,46 @@ pub fn App() -> impl IntoView {
                 }
                 leave_page();
                 if playing.get_untracked().is_some() {
+                    // Search over it going must not start it again.
+                    film_leaving.set(true);
                     launcher.player_closed();
                 }
                 details.set(None);
+                search_open.set(None);
                 choose_section(Section::Home);
             }
         };
+        // A key that types a character: on the homescreen it opens search with
+        // it, and in search it goes to the field. Anywhere else the key means
+        // what it always has.
+        input::set_text_entry(move |c: char| {
+            // Search over a film or a page has the keys.
+            if search_over.get_untracked() && search_open.get_untracked().is_some() {
+                return search::type_char(c);
+            }
+            let nothing_over = playing.get_untracked().is_none()
+                && details.get_untracked().is_none()
+                && overlay.get_untracked().is_none()
+                && series.get_untracked().is_none()
+                && context_item.get_untracked().is_none()
+                && launch.get_untracked().is_none()
+                && !launcher.active()
+                && launcher.phase.get_untracked() == Phase::Idle;
+            if !nothing_over {
+                return false;
+            }
+            if search_open.get_untracked().is_some() {
+                return search::type_char(c);
+            }
+            let homescreen = !browsing.get_untracked()
+                && !settings_open.get_untracked()
+                && !ha_open.get_untracked()
+                && !filter_menu::is_open();
+            if homescreen {
+                open_search(c.to_string());
+            }
+            homescreen
+        });
         input::register_input(move |dir| {
             // A key press should always bring the focused card to you; only a
             // hover is position-sensitive (see scroll::should_scroll_for_focus).
@@ -1714,6 +1798,44 @@ pub fn App() -> impl IntoView {
                 }
                 return;
             }
+            // The remote's microphone: search opens (over whatever is up) and
+            // listens. A second press ends the listening now.
+            if matches!(dir, Direction::Voice) {
+                // Something up that search would sit under: it comes to the
+                // front, over it (a film pauses). That holds for a search
+                // already open, with a title's page or its film opened from
+                // it on top.
+                let over = playing.get_untracked().is_some()
+                    || details.get_untracked().is_some()
+                    || series.get_untracked().is_some()
+                    || settings_open.get_untracked()
+                    || ha_open.get_untracked()
+                    || browsing.get_untracked();
+                batch(|| {
+                    overlay.set(None);
+                    context_item.set(None);
+                    if over {
+                        search_over.set(true);
+                    }
+                    if search_open.get_untracked().is_none() {
+                        open_search(String::new());
+                    }
+                });
+                search::voice_press(&base_for_input, voice);
+                return;
+            }
+            // Search over a film or a page takes every key but Home; the film
+            // under it waits.
+            if search_over.get_untracked() && search_open.get_untracked().is_some() {
+                match dir {
+                    Direction::Home => go_home(),
+                    Direction::PlayPause => {}
+                    d => {
+                        search::press(d);
+                    }
+                }
+                return;
+            }
             // A film's page owns the remote while it's up.
             if details.get_untracked().is_some() && playing.get_untracked().is_none() {
                 // On its way out it takes nothing but Home.
@@ -1787,6 +1909,9 @@ pub fn App() -> impl IntoView {
                     rail_open.set(false);
                 } else if series.get_untracked().is_some() {
                     series.set(None);
+                } else if search_open.get_untracked().is_some() {
+                    // Clears the field, or closes search when it is empty.
+                    search::press(Direction::Back);
                 } else if settings_open.get_untracked() {
                     settings_open.set(false);
                 } else if ha_open.get_untracked() {
@@ -1882,6 +2007,12 @@ pub fn App() -> impl IntoView {
                 return;
             }
 
+            // Search sits over the homescreen and walks its own results.
+            if search_open.get_untracked().is_some() {
+                search::press(dir);
+                return;
+            }
+
             // The library owns navigation while it is open and nothing is
             // layered above it. Without this, arrow keys moved focus on the
             // homescreen hidden behind it.
@@ -1950,9 +2081,29 @@ pub fn App() -> impl IntoView {
                 return;
             }
 
+            // The search button, above the hero: Select opens search, Down
+            // goes back to where focus was.
+            if search_button.get_untracked() {
+                match dir {
+                    Direction::Select => open_search(String::new()),
+                    Direction::Down => search_button.set(false),
+                    _ => {}
+                }
+                return;
+            }
+
             let f = focus.get_untracked();
             let slide = current_slide.get_untracked();
+            let details_only = slide.as_ref().map(|s| s.action.action_type == ActionType::Details) == Some(true);
             match dir {
+                // Up off the hero's top button, or off the first row when there
+                // is no hero, is the search button.
+                Direction::Up
+                    if (f.on_hero && (f.col >= nav::HERO_LAST_BUTTON || details_only))
+                        || (!f.on_hero && f.row == 0 && slides.with_untracked(|s| s.is_empty())) =>
+                {
+                    search_button.set(true);
+                }
                 // ≡, Info, or Select held: the card's menu, which has its details.
                 d if opens_menu(d) => {
                     let current = shown_rows.get_untracked();
@@ -2000,11 +2151,6 @@ pub fn App() -> impl IntoView {
                 }
                 Direction::Right if f.on_hero => turn_slide(1),
                 Direction::Left if f.col == 0 => open_rail(),
-                // A slide with no Play has only More info, so Up has nowhere to go.
-                Direction::Up
-                    if f.on_hero
-                        && slide.as_ref().map(|s| s.action.action_type == ActionType::Details)
-                            == Some(true) => {}
                 d => {
                     let grid = focus_grid(&shown_rows.get_untracked());
                     let next = move_focus(&grid, f, d);
@@ -2025,6 +2171,8 @@ pub fn App() -> impl IntoView {
     let caps_for_browse = caps.clone();
     let base_for_series = base.clone();
     let caps_for_series = caps.clone();
+    let base_for_search = base.clone();
+    let caps_for_search = caps.clone();
     let active_launch_for_context = active_launch.clone();
     let base_for_context = base.clone();
     let base_for_ha = base.clone();
@@ -2060,6 +2208,7 @@ pub fn App() -> impl IntoView {
             || series.with(|s| s.is_some())
             || (launch.with(|l| l.is_some()) && !ui.quiet.get())
             || details.with(|d| d.is_some()) || launcher.phase.get() != Phase::Idle
+            || search_open.with(|s| s.is_some())
     });
     let base_for_details = base.clone();
     let active_launch_for_details = active_launch.clone();
@@ -2083,6 +2232,12 @@ pub fn App() -> impl IntoView {
             })}
             <div class="room"><div class="room-layer in"></div><div class="room-layer"></div></div>
             <UpdateNotice notice=update_notice.into() />
+            {move || (!hero_covered.get()).then(|| view! {
+                <button class="search-button" data-testid="search-button"
+                    class:focused=move || search_button.get()
+                    aria-label=move || t::search_open()
+                    on:click=move |_| open_search(String::new())>"🔍"</button>
+            })}
             <Wall held=Signal::derive(move || away.get() || hero_covered.get()) art=Signal::derive({
                 let base = base_for_view.clone();
                 move || current_slide.with(|s| s.as_ref().and_then(|i| crate::hero::wall_art(i, &base)))
@@ -2146,7 +2301,7 @@ pub fn App() -> impl IntoView {
                         let hi_for_play = hi.clone();
                         view! {
                             <HeroBanner item=hi base=base.clone()
-                                focused=Signal::derive(move || focus.get().on_hero)
+                                focused=Signal::derive(move || focus.get().on_hero && !search_button.get())
                                 focused_button=Signal::derive(move || focus.get().col)
                                 slide_count=count slide_index=index
                                 paused=Signal::derive(move || {
@@ -2250,7 +2405,8 @@ pub fn App() -> impl IntoView {
                             focus.set(Focus { row: idx, col, on_hero: false });
                         });
                         view! { <ContentRow row base=base.clone() row_index=idx focus
-                                            on_select on_hover /> }
+                                            on_select on_hover
+                                            away=Signal::derive(move || search_button.get()) /> }
                      }
                  } />
             </div>
@@ -2377,6 +2533,30 @@ pub fn App() -> impl IntoView {
                         on_activate=Callback::new(open_details) />
                 }
             })}
+            {
+                let base = base_for_search;
+                let caps = caps_for_search;
+                move || search_open.get().map(|initial| view! {
+                    <SearchScreen base=base.clone() caps=caps.clone() initial voice
+                        over=search_over
+                        on_close=Callback::new(move |_| search_open.set(None))
+                        on_select=Callback::new(move |item: Item| {
+                            // Over a film or a page, the chosen title takes its
+                            // place: search goes, and the film with it.
+                            if search_over.get_untracked() {
+                                if playing.get_untracked().is_some() {
+                                    film_leaving.set(true);
+                                    launcher.player_closed();
+                                }
+                                search_open.set(None);
+                            }
+                            activate_item(
+                                item, playing, overlay, browsing, requests_media, library_kind,
+                                series, details, launcher,
+                            )
+                        }) />
+                })
+            }
             {
                 let base = base_for_series;
                 let caps = caps_for_series;
@@ -2505,6 +2685,7 @@ pub fn App() -> impl IntoView {
             }) />
             {move || playing.get().map(|url| view! {
                 <PlayerView url base=backend_base_url() play_pause keys=player_keys
+                    covered=Signal::derive(move || search_over.get() || film_leaving.get())
                     title=Signal::derive(move || launcher.now_playing.get().map(|n| n.0))
                     subtitle=Signal::derive(move || launcher.now_playing.get().and_then(|n| n.1))
                     held=Signal::derive(move || launcher.held.get())

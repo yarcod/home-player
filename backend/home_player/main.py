@@ -11,7 +11,7 @@ import socket
 import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlencode
@@ -28,6 +28,7 @@ from home_player.art_cache import MAX_PROXY_SIZE, ArtCache
 from home_player.cache import RowCache
 from home_player.capabilities import parse_client_capabilities
 from home_player.cec import CecError, CecTv
+from home_player.voice import Recorder, VoiceUnavailable, find_capture_device, transcribe
 from home_player.config import AppConfig, load_config
 from home_player.downloads import DownloadWatcher, WakeWatcher
 from home_player.arr_events import ArrEvents
@@ -58,6 +59,8 @@ from home_player.letters import letter_starts, sort_key
 from home_player.models import ActionType, Item, ItemType
 from home_player.providers.waydroid import DEFAULT_ICON_DIR as DEFAULT_WAYDROID_ICON_DIR
 from home_player.providers.waydroid import icon_path
+from home_player.providers.jellyseerr import wish_item
+from home_player.search import certification_allows, fold, match_tier, rank_local, wish_score
 from home_player.settings_store import SettingsStore
 from home_player.resolve import resolve_item, resolve_rows
 from home_player.sunshine import (
@@ -101,6 +104,11 @@ class SettingsBody(BaseModel):
 
 class GpuProfileBody(BaseModel):
     profile: Literal["Q-8C", "Q-12C", "Q-24C"]
+
+
+class WishBody(BaseModel):
+    media_type: Literal["movie", "tv"]
+    tmdb_id: int
 
 
 class CelebratedBody(BaseModel):
@@ -351,6 +359,9 @@ def create_app(
     cec_tv: CecTv | None = None,
     game_states: GameStateRelay | None = None,
     evening_clock: Callable[[], datetime] | None = None,
+    voice_recorder: Recorder | None = None,
+    voice_client: httpx.AsyncClient | None = None,
+    voice_cards: Callable[[], str] | None = None,
 ) -> FastAPI:
     _cache = cache or RowCache()
     _config = config or AppConfig()
@@ -1311,6 +1322,213 @@ def create_app(
             "total": len(items),
             "items": [i.model_dump(exclude={"actions"}) for i in page if i is not None],
         }
+
+    @app.get("/search/local")
+    async def search_local(q: str = "", x_client_capabilities: str | None = Header(default=None)):
+        """Films and series from Jellyfin, then games, then apps, matching q.
+
+        Every source is fail-soft: one being down only thins the answer.
+        """
+        if len(fold(q)) < 2:
+            return {"items": []}
+
+        film_items: list[Item] = []
+        jellyfin = registry.get("jellyfin") if registry else None
+        if jellyfin is not None:
+            try:
+                film_items = await jellyfin.search(q)
+            except Exception:
+                logger.warning("Jellyfin search failed; answering without it", exc_info=True)
+
+        others: list[Item] = []
+        gamesync = registry.get("gamesync") if registry else None
+        catalogue = getattr(gamesync, "catalogue", None)
+        if catalogue:
+            try:
+                others.extend(catalogue())
+            except Exception:
+                logger.warning("Game catalogue search failed", exc_info=True)
+        for row in _cache.get_all(order=_config.rows.order, hide_empty=True):
+            others.extend(i for i in row.items if i.type == ItemType.APP)
+
+        seen: set[str] = set()
+        unique: list[Item] = []
+        for item in others:
+            if item.id not in seen:
+                seen.add(item.id)
+                unique.append(item)
+        matched = [i for i in unique if match_tier(q, i.title) is not None]
+
+        caps = parse_client_capabilities(x_client_capabilities)
+        # Within the group, best match first; Jellyfin also matches original
+        # titles, so a title that does not match here goes last, not away.
+        film_items = sorted(
+            film_items,
+            key=lambda i: (t if (t := match_tier(q, i.title)) is not None else 9),
+        )
+        ordered = film_items + rank_local(q, matched)
+        resolved = (resolve_item(i, caps) for i in ordered)
+        return {"items": [i.model_dump(exclude={"actions"}) for i in resolved if i is not None]}
+
+    _voice_cfg = _config.voice
+    _recorder = voice_recorder or (
+        Recorder(max_s=_voice_cfg.max_s, silence_s=_voice_cfg.silence_s,
+                 no_speech_s=_voice_cfg.no_speech_s) if _voice_cfg else None
+    )
+    _voice_http = voice_client or httpx.AsyncClient()
+
+    def _read_cards() -> str:
+        try:
+            return Path("/proc/asound/cards").read_text()
+        except OSError:
+            return ""
+
+    @app.post("/voice/start", status_code=204)
+    async def voice_start():
+        """Start recording the remote's microphone (key down)."""
+        if _voice_cfg is None or _recorder is None:
+            raise HTTPException(status_code=503, detail="voice not configured")
+        device = find_capture_device(_voice_cfg.device_name, (voice_cards or _read_cards)())
+        if device is None:
+            raise HTTPException(status_code=503, detail="voice unavailable")
+        try:
+            await _recorder.start(device)
+        except VoiceUnavailable:
+            raise HTTPException(status_code=503, detail="voice unavailable")
+
+    @app.post("/voice/wait", status_code=204)
+    async def voice_wait():
+        """Return once the recording has ended itself (silence, nothing said, or
+        the cap), or at once when nothing is recording."""
+        if _voice_cfg is None or _recorder is None:
+            raise HTTPException(status_code=503, detail="voice not configured")
+        if _recorder.recording:
+            try:
+                await asyncio.wait_for(_recorder.done.wait(), _voice_cfg.max_s + 1)
+            except asyncio.TimeoutError:
+                pass
+
+    @app.post("/voice/finish", status_code=204)
+    async def voice_finish():
+        """End the recording now; `/voice/stop` then returns what was said."""
+        if _voice_cfg is None or _recorder is None:
+            raise HTTPException(status_code=503, detail="voice not configured")
+        _recorder.finish()
+
+    @app.post("/voice/stop")
+    async def voice_stop(wait: bool = False, to: str | None = None):
+        """Stop recording and return what was said. `wait` lets the recording
+        end itself (silence or the cap) when the key sends no release; `to` is
+        accepted for the Android shell, which types the text itself."""
+        if _voice_cfg is None or _recorder is None:
+            raise HTTPException(status_code=503, detail="voice not configured")
+        if wait and _recorder.recording:
+            try:
+                await asyncio.wait_for(_recorder.done.wait(), _voice_cfg.max_s + 1)
+            except asyncio.TimeoutError:
+                pass
+        wav = await _recorder.stop()
+        if not wav:
+            return {"text": ""}
+        try:
+            return {"text": await transcribe(_voice_http, _voice_cfg, wav)}
+        except VoiceUnavailable:
+            raise HTTPException(status_code=503, detail="voice unavailable")
+
+    @app.post("/wishes")
+    async def post_wish(body: WishBody):
+        """Wish for a title as the TV's Seerr user."""
+        seerr = registry.get("jellyseerr") if registry else None
+        if seerr is None:
+            raise HTTPException(status_code=404, detail="Wishes are not configured")
+        if seerr.wish_user_id is None:
+            # Without a wish user the request would go in as the key's owner
+            # and be auto-approved: refuse rather than skip an adult's approval.
+            logger.warning("POST /wishes refused: jellyseerr wish_user_id is not set")
+            raise HTTPException(status_code=503, detail="wishes not configured")
+        try:
+            request_id = await seerr.wish(body.media_type, body.tmdb_id, seerr.wish_user_id)
+        except Exception:
+            logger.warning("Seerr wish failed", exc_info=True)
+            raise HTTPException(status_code=503, detail="Seerr is unavailable")
+        await repoll({"jellyseerr"})
+        return {"request_id": request_id, "state": "requested"}
+
+    @app.get("/search/wishes")
+    async def search_wishes(q: str = "", x_client_capabilities: str | None = Header(default=None)):
+        """Titles Seerr could fetch that the library lacks, age-filtered."""
+        if len(fold(q)) < 2:
+            return {"items": [], "unavailable": False}
+        seerr = registry.get("jellyseerr") if registry else None
+        if seerr is None:
+            # Not configured is not "down": the UI simply never offers wishes.
+            return {"items": [], "unavailable": False}
+        try:
+            results = await seerr.search(q)
+        except Exception:
+            logger.warning("Seerr search failed", exc_info=True)
+            return {"items": [], "unavailable": True}
+
+        owned: set[str] = set()
+        jellyfin = registry.get("jellyfin")
+        if jellyfin is not None:
+            try:
+                owned = await jellyfin.library_ids()
+            except Exception:
+                logger.warning("Library ids unavailable for wish dedup", exc_info=True)
+
+        declined = await seerr.declined()
+        now = seerr._now()
+        cooldown = timedelta(days=seerr.decline_cooldown_days)
+        candidates = []
+        for r in results:
+            if r.get("adult"):
+                continue
+            info = r.get("mediaInfo") or {}
+            keys = [f"tmdb:{r.get('id')}"]
+            if r.get("mediaType") == "tv" and info.get("tvdbId"):
+                keys.append(f"tvdb:{info['tvdbId']}")
+            if owned.intersection(keys):
+                continue
+            status = info.get("status")
+            if status in (4, 5):
+                logger.warning("Seerr says %s is available but the library lacks it", keys[0])
+                continue
+            if status == 6:
+                # Blocklisted: not something to offer.
+                continue
+            state = {2: "requested", 3: "downloading"}.get(status, "wishable")
+            when = max((declined[k] for k in keys if k in declined), default=None)
+            if state == "wishable" and when is not None and now - when < cooldown:
+                state = "declined"
+            candidates.append((r, state))
+
+        gate = asyncio.Semaphore(5)
+
+        async def rated(r):
+            async with gate:
+                return await seerr.rating(r["mediaType"], r["id"])
+
+        ratings = await asyncio.gather(*(rated(r) for r, _ in candidates))
+        today = now.date()
+        scored = []
+        for (r, state), rating in zip(candidates, ratings):
+            if not certification_allows(rating, seerr.max_certification):
+                continue
+            title = r.get("title") or r.get("name") or ""
+            # Seerr matches fuzzily and on translated titles; keep those, last.
+            tier = match_tier(q, title)
+            tier = 9 if tier is None else tier
+            released = r.get("releaseDate") or r.get("firstAirDate")
+            score = wish_score(r.get("popularity") or 0, r.get("voteCount") or 0, released, today)
+            item = wish_item(r, state)
+            if item is not None:
+                scored.append((tier, -score, item))
+        scored.sort(key=lambda s: s[:2])
+        caps = parse_client_capabilities(x_client_capabilities)
+        out = (resolve_item(s[2], caps) for s in scored)
+        return {"items": [i.model_dump(exclude={"actions"}) for i in out if i is not None],
+                "unavailable": False}
 
     @app.get("/catalogue")
     async def get_catalogue(

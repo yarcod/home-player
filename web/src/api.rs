@@ -832,3 +832,136 @@ pub async fn evening_sleeping(base: &str) -> Result<(), String> {
     let url = home_url(base, "/evening/sleeping");
     send_ok(&url, Request::post(&url)).await
 }
+
+/// `GET /search/local` or `/search/wishes` for `q`, URL-encoded.
+pub fn search_url(base: &str, which: &str, q: &str) -> String {
+    format!("{}/search/{which}?q={}", base.trim_end_matches('/'), encode_query(q))
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+struct LocalResults {
+    #[serde(default)]
+    items: Vec<crate::model::Item>,
+}
+
+/// What Seerr has for a search: titles that can be wished for, and whether
+/// Seerr answered at all.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+pub struct WishResults {
+    #[serde(default)]
+    pub items: Vec<crate::model::Item>,
+    #[serde(default)]
+    pub unavailable: bool,
+}
+
+async fn search_get<T: serde::de::DeserializeOwned>(
+    base: &str,
+    which: &str,
+    q: &str,
+    caps: &[Capability],
+    signal: &web_sys::AbortSignal,
+) -> Result<T, String> {
+    let (name, value) = build_request_headers(caps);
+    let resp = Request::get(&search_url(base, which, q))
+        .header(name, &value)
+        .abort_signal(Some(signal))
+        .send()
+        .await
+        .map_err(|e| format!("fetch /search/{which} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("/search/{which} returned {}", resp.status()));
+    }
+    resp.json::<T>().await.map_err(|e| format!("decode /search/{which}: {e}"))
+}
+
+/// Films, series, games and apps already here that match `q`.
+pub async fn search_local(
+    base: &str,
+    q: &str,
+    caps: &[Capability],
+    signal: &web_sys::AbortSignal,
+) -> Result<Vec<crate::model::Item>, String> {
+    search_get::<LocalResults>(base, "local", q, caps, signal).await.map(|r| r.items)
+}
+
+/// Titles that match `q` and could be wished for.
+pub async fn search_wishes(
+    base: &str,
+    q: &str,
+    caps: &[Capability],
+    signal: &web_sys::AbortSignal,
+) -> Result<WishResults, String> {
+    search_get::<WishResults>(base, "wishes", q, caps, signal).await
+}
+
+/// Wish for a title. Seerr files it as the household's wish account, so an
+/// adult still has to approve it. The request's id on success.
+pub async fn post_wish(base: &str, media_type: &str, tmdb_id: i64) -> Result<i64, String> {
+    let url = format!("{}/wishes", base.trim_end_matches('/'));
+    let body = json!({ "media_type": media_type, "tmdb_id": tmdb_id });
+    let req = Request::post(&url).json(&body).map_err(|e| e.to_string())?;
+    let resp = req.send().await.map_err(|e| format!("POST {url} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("{url} returned {}", resp.status()));
+    }
+    #[derive(Deserialize)]
+    struct Wished {
+        request_id: i64,
+    }
+    resp.json::<Wished>()
+        .await
+        .map(|w| w.request_id)
+        .map_err(|e| format!("decode wish response: {e}"))
+}
+
+/// What `/voice/start` answers when the backend has no `voice` configured.
+pub const VOICE_NOT_CONFIGURED: &str = "voice not configured";
+
+/// Start listening on the remote's microphone. A second start restarts it.
+/// `Err(VOICE_NOT_CONFIGURED)` means there is no voice here at all, as
+/// opposed to a microphone that failed.
+pub async fn voice_start(base: &str) -> Result<(), String> {
+    let url = format!("{}/voice/start", base.trim_end_matches('/'));
+    let resp = Request::post(&url).send().await.map_err(|e| format!("POST {url} failed: {e}"))?;
+    if !resp.ok() {
+        if resp.status() == 503 && resp.text().await.is_ok_and(|t| t.contains(VOICE_NOT_CONFIGURED)) {
+            return Err(VOICE_NOT_CONFIGURED.to_string());
+        }
+        return Err(format!("{url} returned {}", resp.status()));
+    }
+    Ok(())
+}
+
+/// Wait until the recording has ended by itself (silence after speech, no
+/// speech, or the backend's cap).
+pub async fn voice_wait(base: &str) -> Result<(), String> {
+    post_empty(base, "voice/wait").await
+}
+
+/// End the recording now, keeping what it heard.
+pub async fn voice_finish(base: &str) -> Result<(), String> {
+    post_empty(base, "voice/finish").await
+}
+
+async fn post_empty(base: &str, path: &str) -> Result<(), String> {
+    let url = format!("{}/{path}", base.trim_end_matches('/'));
+    let resp = Request::post(&url).send().await.map_err(|e| format!("POST {url} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("{url} returned {}", resp.status()));
+    }
+    Ok(())
+}
+
+/// Stop listening and get what was said ("" when nothing was heard).
+pub async fn voice_stop(base: &str) -> Result<String, String> {
+    let url = format!("{}/voice/stop", base.trim_end_matches('/'));
+    let resp = Request::post(&url).send().await.map_err(|e| format!("POST {url} failed: {e}"))?;
+    if !resp.ok() {
+        return Err(format!("{url} returned {}", resp.status()));
+    }
+    #[derive(Deserialize)]
+    struct Heard {
+        text: String,
+    }
+    resp.json::<Heard>().await.map(|h| h.text).map_err(|e| format!("decode voice text: {e}"))
+}

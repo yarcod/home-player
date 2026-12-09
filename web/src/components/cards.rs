@@ -254,6 +254,18 @@ pub fn request_badge_at(item: &Item, today: &str) -> Option<String> {
     }
 }
 
+/// A wish's state, as its badge says it. A title that can still be wished
+/// for has none: its details view has the button instead.
+pub fn wish_badge(state: &str) -> Option<String> {
+    match state {
+        "requested" => Some(t::wish_requested()),
+        "approved" => Some(t::wish_approved()),
+        "downloading" => Some(t::wish_downloading()),
+        "declined" => Some(t::wish_declined()),
+        _ => None,
+    }
+}
+
 pub fn request_badge(item: &Item) -> Option<String> {
     request_badge_at(item, &today())
 }
@@ -310,6 +322,10 @@ fn download_ring(download: impl Fn() -> Option<Download> + 'static) -> impl Into
 fn badge_text(item: &Item, download: Option<Download>) -> Option<String> {
     if item.item_type != ItemType::Upcoming {
         return None;
+    }
+    // A title found to wish for: its wish is all there is to say.
+    if let Some(state) = item.metadata.get("wish_state").and_then(|v| v.as_str()) {
+        return wish_badge(state);
     }
     // A download in flight is the freshest thing known about the title,
     // except that it has already arrived.

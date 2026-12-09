@@ -850,3 +850,46 @@ async fn the_strip_fades_out_slim() {
     unstall_negotiation();
     remove_container(&c);
 }
+
+/// Voice over a film: search covers it and pauses it; closing search plays it
+/// again, but only when covering is what paused it.
+#[wasm_bindgen_test]
+async fn voice_over_film_pauses_and_close_resumes() {
+    use gloo_timers::future::TimeoutFuture;
+    stall_negotiation();
+    for already_paused in [false, true] {
+        let covered = leptos::create_rw_signal(false);
+        let container = mount_container();
+        leptos::mount_to(container.clone(), move || {
+            leptos::view! {
+                <PlayerView play_pause=leptos::create_rw_signal(0u32) url="/play/jellyfin/x".to_string()
+                    base="http://127.0.0.1:9600".to_string()
+                    on_close=Callback::new(|_| {})
+                    covered=leptos::Signal::from(covered) />
+            }
+        });
+        let video = video_of(&container);
+        // A fake video: `paused` as set here, play() and pause() counted.
+        js_sys::eval("window.__pauses = 0; window.__plays = 0").unwrap();
+        js_sys::Reflect::set(&js_sys::global(), &"__fakeVideo".into(), &video).unwrap();
+        js_sys::eval(&format!(r#"
+            const v = window.__fakeVideo;
+            let paused = {already_paused};
+            Object.defineProperty(v, "paused", {{ get: () => paused, configurable: true }});
+            v.pause = () => {{ paused = true; window.__pauses += 1; }};
+            v.play = () => {{ paused = false; window.__plays += 1; return Promise.resolve(); }};
+        "#)).unwrap();
+        let count = |name: &str| js_sys::eval(name).unwrap().as_f64().unwrap();
+        TimeoutFuture::new(20).await;
+        covered.set(true);
+        TimeoutFuture::new(20).await;
+        assert_eq!(count("window.__pauses"), if already_paused { 0.0 } else { 1.0 }, "already_paused={already_paused}");
+        assert!(video.paused());
+        covered.set(false);
+        TimeoutFuture::new(20).await;
+        assert_eq!(count("window.__plays"), if already_paused { 0.0 } else { 1.0 }, "already_paused={already_paused}");
+        assert_eq!(video.paused(), already_paused);
+        remove_container(&container);
+    }
+    unstall_negotiation();
+}

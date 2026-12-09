@@ -67,6 +67,30 @@ pub fn is_open() -> bool {
     OPEN.load(Ordering::SeqCst)
 }
 
+/// Type `text` into the focused Android app. The launcher takes it as one
+/// argument, so spaces and Swedish letters need no quoting, and no shell is
+/// involved. Nothing is typed for empty text.
+pub fn type_text(text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    if let Err(e) = Command::new(LAUNCHER).arg("--type").arg(text).spawn() {
+        eprintln!("{LAUNCHER} --type: {e}");
+    }
+}
+
+/// Whether a voice capture for an Android app is running.
+static CAPTURING: AtomicBool = AtomicBool::new(false);
+
+/// Claim the capture; false if one is already running.
+pub fn begin_capture() -> bool {
+    !CAPTURING.swap(true, Ordering::SeqCst)
+}
+
+pub fn end_capture() {
+    CAPTURING.store(false, Ordering::SeqCst);
+}
+
 /// Send an open app home, if there is one.
 pub fn leave() {
     if OPEN.swap(false, Ordering::SeqCst) {
@@ -87,6 +111,16 @@ mod tests {
         let b = begin_launch();
         assert!(!is_latest(a));
         assert!(is_latest(b));
+    }
+
+    #[test]
+    fn one_capture_at_a_time() {
+        end_capture();
+        assert!(begin_capture());
+        assert!(!begin_capture());
+        end_capture();
+        assert!(begin_capture());
+        end_capture();
     }
 
     #[test]

@@ -191,6 +191,11 @@ pub fn PlayerView(
     /// The item's second line (an episode's "S1 E2 · …"), after the title.
     #[prop(optional, into)]
     subtitle: Signal<Option<String>>,
+    /// Something sits over the film (search, opened by voice): it pauses
+    /// while covered, and plays again when uncovered only if covering is
+    /// what paused it.
+    #[prop(optional, into)]
+    covered: Signal<bool>,
 ) -> impl IntoView {
     let video_ref: NodeRef<Video> = create_node_ref();
     let attach_handle: Rc<RefCell<Option<AttachHandle>>> = Rc::new(RefCell::new(None));
@@ -446,6 +451,26 @@ pub fn PlayerView(
             }
         }
         is_held
+    });
+
+    // Covered (search over the film, by voice): pause, and on uncovering play
+    // only if covering is what paused it.
+    let covered_paused = Rc::new(Cell::new(false));
+    create_effect(move |prev: Option<bool>| {
+        let now = covered.get();
+        if prev.is_some_and(|was| was != now) {
+            if let Some(video) = video_ref.get_untracked() {
+                if now {
+                    covered_paused.set(!video.paused());
+                    if !video.paused() {
+                        let _ = video.pause();
+                    }
+                } else if covered_paused.replace(false) {
+                    let _ = video.play();
+                }
+            }
+        }
+        now
     });
 
     // First `playing` event: session is live — report started, start the loop.
