@@ -29,7 +29,7 @@ from becoming a wish an adult approves from their phone.
   wish for them.
 - Results update while typing, but only after a pause (see §6.2).
 - The remote's voice button opens search and fills it with what was said,
-  transcribed on the AI VM.
+  transcribed on the TV box itself (§6.3).
 
 ## 3. Non-goals
 
@@ -55,8 +55,8 @@ These would count as failure even if everything technically works:
   falling back to TMDB (series). This is the rule `upcoming.py` already
   follows.
 - **Results that flicker or jump under focus while typing.**
-- **Voice that blocks the UI or leaves it stuck "listening"** when the AI VM
-  is busy, off, or lending its GPU to the gaming VM.
+- **Voice that blocks the UI or leaves it stuck "listening"** when the speech
+  service is slow, busy or down.
 
 ## 5. Verified current state (2026-12-07)
 
@@ -220,7 +220,7 @@ note, and never breaks "Hemma".
 
 **Flow (home screen):** the shell sees the voice key → the web opens search in "Lyssnar…"
 state → the backend records from the remote's ALSA capture device → when the
-person stops talking, the backend sends the clip to the speech gateway → the
+person stops talking, the backend sends the clip to the local speech service → the
 transcript fills the field and the search runs **at once** (no pause; the
 speaker has finished).
 
@@ -236,7 +236,7 @@ speaker has finished).
   on the device named "BLE Remote", found by name, never by card number.
 - The shell maps the new key code to `RemoteKey::Voice` and forwards it to
   the web like the other remote keys.
-- **Failure:** if no transcript comes back within about 8 s, or the gateway
+- **Failure:** if no transcript comes back within about 8 s, or the speech service
   answers 503, search stays open with the field empty and a short "Röst
   otillgänglig just nu" ("voice unavailable right now") note. Typing still
   works. The UI never waits on voice.
@@ -244,15 +244,7 @@ speaker has finished).
 **Language:** the household is Swedish-speaking, and titles are often English
 ("Spider-Man", "Paw Patrol"). The transcript has to cope with both.
 
-**AI VM side (lalapp change):** `/asr` needs a mode that accepts Swedish (a
-`language=sv` target or a dedicated search path) and handles mixed
-Swedish/English titles. **Open, to be measured before building:** how long
-the first request takes when no speech session is open, because Swedish
-Whisper needs the NInfer swap. If that is more than about 2 s, the preferred
-fix is a small always-resident model for search: KB-whisper small on CPU, or
-a small CUDA model that fits beside NInfer. The heavy swap stays for
-FreeLingo sessions only. That choice is left to the builder, with the
-measurements.
+**Transcription runs on the TV box itself** (owner decision, 2026-12-09: immediate answers, no waiting for the AI VM to reload models). A resident `whisper-server` (whisper.cpp) with KBLab's `kb-whisper-small` (q5_0) listens on localhost. Measured on the HTPC: 0.41 s for a short clip, 320 MB RAM. The AI VM gateway and its lalapp change are no longer used.
 
 ### 6.4 Telling the adults: Home Assistant notifications
 
@@ -291,7 +283,7 @@ New keys in `~/.config/home-player/config.yaml`:
 - under `jellyseerr`: `wish_user_id` (the Seerr user that wishes are made
   as), `max_certification` (default `15`), `decline_cooldown_days`
   (default `30`);
-- a new `voice` section: `gateway_url` (`http://<ai-vm>:8090`), `device_name`
+- a new `voice` section: `whisper_url` (default `http://127.0.0.1:8091`), `device_name`
   (`BLE Remote`), `timeout_s`, `max_s` (8), `silence_s` (1), `no_speech_s` (4).
 
 If `voice` is absent, the voice key just opens search. If `jellyseerr` is
@@ -317,7 +309,8 @@ absent, "Kan önskas" never shows.
 - Typing uses the remote's physical keyboard, with no on-screen keyboard.
 - The adults are told through Home Assistant phone notifications, not the
   Seerr app.
-- Speech recognition runs on the always-on AI VM.
+- Speech recognition runs on the TV box itself (changed 2026-12-09; it was
+  the AI VM).
 - Results update while typing, after a deliberate pause.
 - The voice key works on the home screen and over a paused film. In Android
   apps it types into the app's own text field. In games it does nothing.
@@ -339,4 +332,3 @@ place.
 - The voice key's code (check with `evtest` on the HTPC).
 - Where exactly the search button sits relative to the update notice.
 - Debounce length and ranking tie-breaks, tuned on the TV.
-- The resident-model choice on the AI VM (§6.3), driven by measurement.

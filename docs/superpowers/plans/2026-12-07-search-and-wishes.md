@@ -276,7 +276,7 @@ def test_certifications():
 > **Revised 2026-12-07** (owner: press to start, the input ends when the utterance ends). There is no release event and no `VoiceEnd`.
 
 **Files:**
-- Modify: `shell/core/src/input/mapping.rs` (`KEY_VOICE` const from Task 1, `RemoteKey::Voice`, `Dir::Voice` with `as_str` `"voice"`), `shell/src-tauri/src/lib.rs` (`on_key`), `shell/src-tauri/src/android.rs` (`type_text`)
+- Modify: `shell/core/src/input/mapping.rs` (`KEY_VOICE = 582` (KEY_VOICECOMMAND, scan 0xc00cf, measured 2026-12-09: one press = one press + one release, no repeat), `RemoteKey::Voice`, `Dir::Voice` with `as_str` `"voice"`), `shell/src-tauri/src/lib.rs` (`on_key`), `shell/src-tauri/src/android.rs` (`type_text`)
 - Test: in-file `#[cfg(test)]` modules as existing.
 
 **Interfaces:**
@@ -459,6 +459,24 @@ def test_certifications():
 - [ ] **Step 4: Run** the web tests and expect PASS.
 - [ ] **Step 5: Commit** `feat(web): press once to speak; listening ends on its own`.
 
+### Task 17: Speech on the box: a resident whisper.cpp service
+
+> Added 2026-12-09. The owner wants immediate answers without waiting for the AI VM to reload models. Measured on the HTPC (i5-9500T, 6 threads): `whisper-server` from nixpkgs `whisper-cpp` 1.9.5 with KBLab `kb-whisper-small` `ggml-model-q5_0.bin`, `-l sv -ac 512`, answers a 3.5 s clip in **0.41 s** once loaded, RSS 320 MB; it heard "Pindelmannen" for "Spindelmannen". The AI VM gateway (Task 8, lalapp) is no longer used.
+
+**Files:**
+- Modify: `nix/modules/nixos.nix` (the `voice` block), `backend/home_player/voice.py` (`transcribe`), `backend/home_player/config.py` (`VoiceConfig`), `backend/tests/test_voice.py`, the nixos-module flake check if it needs the new option.
+
+**Interfaces:**
+- NixOS: with `services.home-player.voice.enable`, a systemd service `home-player-whisper` runs `${pkgs.whisper-cpp}/bin/whisper-server -m <model> -l sv -t <threads> -ac 512 --host 127.0.0.1 --port <port>`. Model: `pkgs.fetchurl { url = "https://huggingface.co/KBLab/kb-whisper-small/resolve/main/ggml-model-q5_0.bin"; hash = "sha256-Z2iDalGryQLkIMYTFT5tQYyQ6id06RMnTQKrIxcCJbc="; }`. Options: `voice.whisper.port` (default 8091), `voice.whisper.threads` (default 6). Hardening as for the backend service (DynamicUser, no network beyond loopback is fine), `Restart=on-failure`, `Nice=5`. The old `gatewayUrl` option goes; the backend setting `voice.whisper_url` defaults to `http://127.0.0.1:<port>`.
+- `VoiceConfig`: `gateway_url` and `language` are replaced by `whisper_url: str = "http://127.0.0.1:8091"`. A config that still has `gateway_url`/`language` must still load (ignored).
+- `transcribe(client, cfg, wav) -> str`: multipart POST to `{whisper_url}/inference` with field `file` (`voice.wav`, `audio/wav`) and `response_format=json`, timeout `timeout_s`; returns `text.strip()`; HTTP error, timeout or missing `text` → `VoiceUnavailable`.
+
+- [ ] **Step 1: Write the failing tests**: `test_transcribe_posts_to_whisper_inference` (path, field name, response_format), `test_transcribe_strips_text`, `test_whisper_error_is_voice_unavailable`, `test_config_with_gateway_url_still_loads`.
+- [ ] **Step 2: Run** and expect FAIL.
+- [ ] **Step 3: Implement**, including the NixOS service.
+- [ ] **Step 4: Run** the backend suite and `nix flake check` (or the nixos-module check alone) with voice **enabled** in the check, and expect PASS.
+- [ ] **Step 5: Commit** `feat: transcribe voice on the box with whisper.cpp`.
+
 ### Task 14: Wire-up, config and the TV check
 
 **Files:**
@@ -482,4 +500,8 @@ def test_certifications():
 
 ## Probe results
 
-_Filled in by Task 1._
+- **Voice key (2026-12-09):** `KEY_VOICECOMMAND` = 582, MSC_SCAN 0xc00cf, on the ZhenYe `if02-event-kbd` node. One press sends one press and one release; no autorepeat seen.
+- **Microphone:** ALSA card `Remote` (`plughw:CARD=Remote`, 16 kHz mono S16_LE) streams continuously, no key needed. Room noise RMS ≈ 150–330, speech ≈ 900–2300, so `SPEECH_RMS = 500` fits.
+- **Speech:** see Task 17 (whisper.cpp on the box, 0.41 s resident). The first consonant tends to be clipped ("Pindelmannen").
+- **Seerr (2026-12-07):** 3.5.1. Users: TV id 3 (Request only) → `wish_user_id: 3`; Barn id 2. Webhook → HA fixed; approvals run in HA (spec §6.4).
+_Remaining Task 1 items (search response shape, certifications, declined filter) were built against documented shapes; the whole-branch review and TV check cover them._
