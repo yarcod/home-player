@@ -152,10 +152,10 @@ def test_voice_defaults():
 
 
 def _cfg(**kw):
-    return VoiceConfig(gateway_url="http://gw", **kw)
+    return VoiceConfig(whisper_url="http://gw", **kw)
 
 
-async def test_transcribe_posts_multipart():
+async def test_transcribe_posts_to_whisper_inference():
     seen = {}
 
     def handler(req: httpx.Request):
@@ -165,12 +165,24 @@ async def test_transcribe_posts_multipart():
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
         assert await transcribe(c, _cfg(), b"RIFFxx") == "hej"
-    assert seen["url"] == "http://gw/asr?language=sv&purpose=search"
-    assert b'name="audio_file"; filename="voice.wav"' in seen["body"]
+    assert seen["url"] == "http://gw/inference"
+    assert b'name="file"; filename="voice.wav"' in seen["body"]
     assert b"audio/wav" in seen["body"]
+    assert b'name="response_format"' in seen["body"] and b"json" in seen["body"]
 
 
-async def test_gateway_503_is_voice_unavailable():
+async def test_transcribe_strips_text():
+    h = lambda r: httpx.Response(200, json={"text": " Pindelmannen\n"})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(h)) as c:
+        assert await transcribe(c, _cfg(), b"x") == "Pindelmannen"
+
+
+def test_config_with_gateway_url_still_loads():
+    c = VoiceConfig(gateway_url="http://old", language="sv")
+    assert c.whisper_url == "http://127.0.0.1:8091"
+
+
+async def test_whisper_error_is_voice_unavailable():
     async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(503))) as c:
         with pytest.raises(VoiceUnavailable):
             await transcribe(c, _cfg(), b"x")

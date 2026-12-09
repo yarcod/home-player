@@ -1,4 +1,4 @@
-"""Voice search: record the remote's microphone, transcribe on the AI gateway.
+"""Voice search: record the remote's microphone, transcribe with whisper.cpp.
 
 arecord streams raw 16 kHz mono PCM; it is read in 100 ms chunks so the
 recording can end itself once someone has spoken and then gone quiet. The WAV
@@ -33,7 +33,7 @@ _CARD_LINE = re.compile(r"^\s*\d+\s+\[(\S+)\s*\]:(.*)$")
 
 
 class VoiceUnavailable(Exception):
-    """The transcription gateway cannot be reached or refused."""
+    """The transcription service cannot be reached or refused."""
 
 
 def find_capture_device(name: str, cards_text: str) -> str | None:
@@ -192,16 +192,16 @@ class Recorder:
 async def transcribe(client: httpx.AsyncClient, cfg: VoiceConfig, wav: bytes) -> str:
     try:
         resp = await client.post(
-            f"{cfg.gateway_url.rstrip('/')}/asr",
-            params={"language": cfg.language, "purpose": "search"},
-            files={"audio_file": ("voice.wav", wav, "audio/wav")},
+            f"{cfg.whisper_url.rstrip('/')}/inference",
+            data={"response_format": "json"},
+            files={"file": ("voice.wav", wav, "audio/wav")},
             timeout=cfg.timeout_s,
         )
         resp.raise_for_status()
         body = resp.json()
         text = body.get("text") if isinstance(body, dict) else None
         if not isinstance(text, str):
-            raise ValueError("gateway reply has no text")
+            raise ValueError("whisper reply has no text")
         return text.strip()
     except (httpx.HTTPError, ValueError) as e:
         logger.warning("Transcription failed: %s", e)

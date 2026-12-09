@@ -204,16 +204,19 @@ class SystemConfig(BaseModel):
 
 
 class VoiceConfig(BaseModel):
-    """Voice search: record the remote's mic here, transcribe on the AI gateway."""
+    """Voice search: record the remote's mic here, transcribe with the box's whisper.cpp.
 
-    gateway_url: str
+    A config that still carries the old `gateway_url`/`language` loads; both
+    are ignored.
+    """
+
+    whisper_url: str = "http://127.0.0.1:8091"
     device_name: str = "BLE Remote"
     timeout_s: float = 8
     max_s: float = 8
     silence_s: float = 1
     # Nothing said within this long ends the recording.
     no_speech_s: float = 4
-    language: str = "sv"
 
 
 class AppConfig(BaseModel):
