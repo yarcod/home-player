@@ -91,10 +91,6 @@ pub fn end_capture() {
     CAPTURING.store(false, Ordering::SeqCst);
 }
 
-pub fn capturing() -> bool {
-    CAPTURING.load(Ordering::SeqCst)
-}
-
 /// Send an open app home, if there is one.
 pub fn leave() {
     if OPEN.swap(false, Ordering::SeqCst) {
@@ -121,10 +117,8 @@ mod tests {
     fn one_capture_at_a_time() {
         end_capture();
         assert!(begin_capture());
-        assert!(capturing());
         assert!(!begin_capture());
         end_capture();
-        assert!(!capturing());
         assert!(begin_capture());
         end_capture();
     }

@@ -168,8 +168,6 @@ fn tv_state(backend: &str) -> TvState {
     }
 }
 
-/// The remote's keys read past the webview, and the TV and sleep they drive.
-#[cfg(target_os = "linux")]
 /// Where the remote's voice key goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VoiceRoute {
@@ -229,6 +227,8 @@ fn android_voice(backend: String) {
     }
 }
 
+/// The remote's keys read past the webview, and the TV and sleep they drive.
+#[cfg(target_os = "linux")]
 struct Remote {
     app: tauri::AppHandle,
     backend: String,
