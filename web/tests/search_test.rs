@@ -121,6 +121,24 @@ fn emptying_the_field_fires_nothing() {
 }
 
 #[wasm_bindgen_test]
+fn one_character_searches_nothing_and_settles_nothing() {
+    let mut s = SearchState::default();
+    assert_eq!(s.type_text("f", 0.0), None);
+    assert_eq!(s.tick(1000.0), None, "one character never fires");
+    assert!(!s.found_nothing(), "and never says nothing was found");
+    // Two do.
+    assert_eq!(s.type_text("fr", 1100.0), None);
+    assert_eq!(s.tick(1500.0).expect("two characters fire").text, "fr");
+    // Back down to one: what is pending is dropped, no stale line.
+    s.type_text("f", 1600.0);
+    assert_eq!(s.tick(3000.0), None);
+    assert!(!s.found_nothing());
+    // Said aloud, a single character is no query either.
+    assert_eq!(s.set_voice_text("a").text, "");
+    assert!(!s.found_nothing());
+}
+
+#[wasm_bindgen_test]
 fn same_ids_spots_a_changed_list() {
     use home_player_web::search_state::same_ids;
     assert!(same_ids(&[item("a"), item("b")], &[item("a"), item("b")]));
@@ -542,7 +560,7 @@ fn stub_voice(start: u16, stop: Option<&str>) {
             if (url.includes("/voice/start")) {
                 return new Promise((resolve) => setTimeout(() => {
                     window.__fetched.push("start-answered");
-                    resolve(new Response(null, { status: window.__voiceStart }));
+                    resolve(new Response(window.__voiceStartBody || null, { status: window.__voiceStart }));
                 }, window.__voiceStartDelay || 0));
             }
             if (url.includes("/voice/wait")) {
@@ -573,7 +591,7 @@ fn stub_voice(start: u16, stop: Option<&str>) {
 }
 
 fn unstub_voice() {
-    js_sys::eval("window.fetch = window.__underVoice; window.__voiceStartDelay = 0; window.__voiceWaitDelay = 0; window.__voiceWait = 'auto'; window.__voiceLocal = null;").unwrap();
+    js_sys::eval("window.fetch = window.__underVoice; window.__voiceStartDelay = 0; window.__voiceStartBody = null; window.__voiceWaitDelay = 0; window.__voiceWait = 'auto'; window.__voiceLocal = null;").unwrap();
 }
 
 fn fetched() -> Vec<String> {
@@ -758,6 +776,24 @@ async fn voice_unavailable_when_the_microphone_cannot_start() {
     unstub_voice();
 }
 
+/// With no `voice` configured the key just opens search, without a note.
+#[wasm_bindgen_test]
+async fn voice_not_configured_just_opens_search() {
+    home_player_web::i18n::set_language("sv");
+    let root = app();
+    home();
+    TimeoutFuture::new(50).await;
+    stub_voice(503, None);
+    js_sys::eval(r#"window.__voiceStartBody = '{"detail":"voice not configured"}'"#).unwrap();
+    remote("voice");
+    TimeoutFuture::new(120).await;
+    assert!(field(&root).is_some(), "search is open");
+    assert_eq!(voice_line(&root), None, "and says nothing about voice");
+    home();
+    TimeoutFuture::new(50).await;
+    unstub_voice();
+}
+
 /// What was said goes to the field, so a wish's details over it give way.
 #[wasm_bindgen_test]
 async fn voice_text_closes_a_wishs_details() {
@@ -770,7 +806,7 @@ async fn voice_text_closes_a_wishs_details() {
     let c = container();
     leptos::mount_to(c.clone(), move || {
         view! {
-            <SearchScreen base="http://b".to_string() caps=vec![] initial="w".to_string()
+            <SearchScreen base="http://b".to_string() caps=vec![] initial="wi".to_string()
                 voice=create_rw_signal(VoiceStatus::Idle)
                 on_close=Callback::new(|_| {}) />
         }
@@ -869,6 +905,7 @@ async fn voice_raises_search_over_a_page_opened_from_it() {
     js_sys::eval(r#"window.__voiceWait = "hold""#).unwrap();
     js_sys::eval(r#"window.__voiceLocal = '{"items":[{"id":"jellyfin:movie:9","title":"Frost","type":"movie","action":{"type":"url","value":"/play/jellyfin/9"}}]}'"#).unwrap();
     key("f");
+    key("r");
     TimeoutFuture::new(DEBOUNCE_MS as u32 + 150).await;
     root.query_selector(".search-screen [data-nav='jellyfin:movie:9']").unwrap().expect("a result")
         .dyn_into::<web_sys::HtmlElement>().unwrap().click();
@@ -905,6 +942,7 @@ async fn voice_over_a_film_from_search_pauses_and_back_resumes() {
     // Not a film (an app's clip), so it plays at once without a page.
     js_sys::eval(r#"window.__voiceLocal = '{"items":[{"id":"clip","title":"Clip","type":"app","action":{"type":"url","value":"http://127.0.0.1:1/clip.mp4"}}]}'"#).unwrap();
     key("c");
+    key("l");
     TimeoutFuture::new(DEBOUNCE_MS as u32 + 150).await;
     root.query_selector(".search-screen [data-nav='clip']").unwrap().expect("a result")
         .dyn_into::<web_sys::HtmlElement>().unwrap().click();
@@ -950,6 +988,7 @@ async fn delete_over_a_film_closes_search_and_the_film_resumes() {
     js_sys::eval(r#"window.__voiceWait = "hold""#).unwrap();
     js_sys::eval(r#"window.__voiceLocal = '{"items":[{"id":"clip","title":"Clip","type":"app","action":{"type":"url","value":"http://127.0.0.1:1/clip.mp4"}}]}'"#).unwrap();
     key("c");
+    key("l");
     TimeoutFuture::new(DEBOUNCE_MS as u32 + 150).await;
     root.query_selector(".search-screen [data-nav='clip']").unwrap().expect("a result")
         .dyn_into::<web_sys::HtmlElement>().unwrap().click();

@@ -42,6 +42,15 @@ pub struct SearchState {
     nothing_shown: bool,
 }
 
+/// Whether `text` is enough to search for: the backend answers nothing for
+/// fewer than two characters (spaces collapsed), so asking would only settle
+/// a false "nothing found".
+pub fn searchable(text: &str) -> bool {
+    text.split_whitespace().map(|w| w.chars().count()).sum::<usize>()
+        + text.split_whitespace().count().saturating_sub(1)
+        >= 2
+}
+
 /// Note a wish's new state on its item.
 pub fn set_wish_state(item: &mut Item, state: &str) {
     if !item.metadata.is_object() {
@@ -94,7 +103,7 @@ impl SearchState {
     pub fn type_text(&mut self, text: &str, now_ms: f64) -> Option<Query> {
         if text != self.text {
             self.text = text.to_string();
-            if text.trim().is_empty() {
+            if !searchable(text) {
                 self.pending_since = None;
                 self.forget_results();
             } else {
@@ -126,6 +135,10 @@ impl SearchState {
     pub fn set_voice_text(&mut self, text: &str) -> Query {
         self.text = text.to_string();
         self.pending_since = None;
+        if !searchable(text) {
+            self.forget_results();
+            return Query { id: self.current, text: String::new() };
+        }
         self.invalidate();
         self.issue()
     }

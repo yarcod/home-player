@@ -473,7 +473,8 @@ pub fn voice_press(base: &str, voice: RwSignal<VoiceStatus>) {
     voice.set(VoiceStatus::Listening);
     let base = base.to_string();
     spawn_local(async move {
-        let ok = api::voice_start(&base).await.is_ok();
+        let started = api::voice_start(&base).await;
+        let ok = started.is_ok();
         if ORPHANED.get() == Some(id) {
             ORPHANED.set(None);
             if ok {
@@ -483,7 +484,10 @@ pub fn voice_press(base: &str, voice: RwSignal<VoiceStatus>) {
         }
         if !ok {
             if settle(id) {
-                set_voice(VoiceStatus::Unavailable);
+                // No voice here at all: the key just opens search, with no
+                // complaint. A microphone that failed is another matter.
+                let configured = started.as_ref().err().map(String::as_str) != Some(api::VOICE_NOT_CONFIGURED);
+                set_voice(if configured { VoiceStatus::Unavailable } else { VoiceStatus::Idle });
             }
             return;
         }

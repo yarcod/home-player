@@ -914,11 +914,19 @@ pub async fn post_wish(base: &str, media_type: &str, tmdb_id: i64) -> Result<i64
         .map_err(|e| format!("decode wish response: {e}"))
 }
 
+/// What `/voice/start` answers when the backend has no `voice` configured.
+pub const VOICE_NOT_CONFIGURED: &str = "voice not configured";
+
 /// Start listening on the remote's microphone. A second start restarts it.
+/// `Err(VOICE_NOT_CONFIGURED)` means there is no voice here at all, as
+/// opposed to a microphone that failed.
 pub async fn voice_start(base: &str) -> Result<(), String> {
     let url = format!("{}/voice/start", base.trim_end_matches('/'));
     let resp = Request::post(&url).send().await.map_err(|e| format!("POST {url} failed: {e}"))?;
     if !resp.ok() {
+        if resp.status() == 503 && resp.text().await.is_ok_and(|t| t.contains(VOICE_NOT_CONFIGURED)) {
+            return Err(VOICE_NOT_CONFIGURED.to_string());
+        }
         return Err(format!("{url} returned {}", resp.status()));
     }
     Ok(())
