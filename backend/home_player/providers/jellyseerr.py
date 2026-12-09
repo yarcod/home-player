@@ -14,6 +14,7 @@ import asyncio
 import logging
 import time
 from datetime import datetime, timezone
+from urllib.parse import quote
 
 import httpx
 
@@ -196,7 +197,12 @@ class JellyseerrProvider(Provider):
 
     async def search(self, query: str) -> list[dict]:
         """Raw movie and tv hits; people are dropped. Raises if Seerr is down."""
-        payload = await self._get("/api/v1/search", query=query, page=1)
+        # Seerr answers 400 to '+' for a space and to a bare ' ! ( ), so the
+        # query goes out fully percent-encoded rather than through httpx's
+        # form-style params.
+        resp = await self._client.get(f"/api/v1/search?query={quote(query, safe='')}&page=1")
+        resp.raise_for_status()
+        payload = resp.json()
         return [r for r in payload.get("results", [])
                 if r.get("mediaType") in ("movie", "tv")]
 

@@ -381,3 +381,20 @@ async def test_malformed_payloads_fail_soft():
     assert r.json()["items"] == []  # unrated -> hidden
     s2 = await _seerr([_hit(1, "Xyz")], {1: "7"}, raw_declined={"results": [None, "x"]})
     assert _titles(_wclient(s2).get("/search/wishes", params={"q": "xyz"})) == ["Xyz"]
+
+
+async def test_seerr_query_is_fully_percent_encoded():
+    # Seerr answers 400 to '+' for a space and to bare ' ! ( ) (checked live
+    # on 3.5.1), so every reserved character must go out percent-encoded.
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.raw_path.decode())
+        return httpx.Response(200, json={"results": []})
+
+    p = JellyseerrProvider()
+    await p.setup({"url": "http://seerr", "api_token": "k"})
+    await p._client.aclose()
+    p._client = httpx.AsyncClient(base_url="http://seerr", transport=httpx.MockTransport(handler))
+    await p.search("Paw Patrol: Mamma Mia! (Harry's) på")
+    assert seen == ["/api/v1/search?query=Paw%20Patrol%3A%20Mamma%20Mia%21%20%28Harry%27s%29%20p%C3%A5&page=1"]
