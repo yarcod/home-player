@@ -170,6 +170,65 @@ fn tv_state(backend: &str) -> TvState {
 
 /// The remote's keys read past the webview, and the TV and sleep they drive.
 #[cfg(target_os = "linux")]
+/// Where the remote's voice key goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VoiceRoute {
+    /// The web UI listens: it calls the backend itself.
+    Web,
+    /// The shell records and types into the Android app.
+    Android,
+    /// A stream or game is in front: not ours.
+    Ignore,
+}
+
+pub fn voice_route(main_in_front: bool, android_open: bool) -> VoiceRoute {
+    if main_in_front {
+        VoiceRoute::Web
+    } else if android_open {
+        VoiceRoute::Android
+    } else {
+        VoiceRoute::Ignore
+    }
+}
+
+const VOICE_START: &str = "/voice/start";
+const VOICE_FINISH: &str = "/voice/finish";
+const VOICE_STOP: &str = "/voice/stop?wait=true&to=android";
+/// The recording's own cap plus the transcription.
+const VOICE_STOP_WAIT: Duration = Duration::from_secs(60);
+
+/// The text of `/voice/stop`'s answer; empty when there is none.
+pub fn spoken_text(body: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v.get("text").and_then(|t| t.as_str()).map(|t| t.trim().to_string()))
+        .unwrap_or_default()
+}
+
+/// Clears the Android capture flag however the capture ends.
+struct CaptureGuard;
+
+impl Drop for CaptureGuard {
+    fn drop(&mut self) {
+        android::end_capture();
+    }
+}
+
+/// Record, wait for the utterance to end, and type it into the Android app.
+fn android_voice(backend: String) {
+    let _guard = CaptureGuard;
+    match backend_http::post(&backend, VOICE_START, "") {
+        Ok(code) if (200..300).contains(&code) => {}
+        Ok(code) => return eprintln!("POST {VOICE_START}: backend answered {code}"),
+        Err(e) => return eprintln!("POST {VOICE_START}: {e}"),
+    }
+    match backend_http::post_for_body(&backend, VOICE_STOP, "", VOICE_STOP_WAIT) {
+        Ok((200, body)) => android::type_text(&spoken_text(&body)),
+        Ok((code, _)) => eprintln!("POST {VOICE_STOP}: backend answered {code}"),
+        Err(e) => eprintln!("POST {VOICE_STOP}: {e}"),
+    }
+}
+
 struct Remote {
     app: tauri::AppHandle,
     backend: String,
@@ -249,6 +308,22 @@ impl Remote {
                     windows::go_home(app);
                 }
             }
+            RemoteKey::Voice => match voice_route(windows::main_in_front(app), android::is_open()) {
+                VoiceRoute::Web => {
+                    if let Some(window) = windows::main_window(app) {
+                        let _ = window.eval(&js_call(&InputEvent { dir: home_player_shell_core::input::Dir::Voice, source: home_player_shell_core::input::Source::Key }));
+                    }
+                }
+                VoiceRoute::Android => {
+                    if android::begin_capture() {
+                        let backend = self.backend.clone();
+                        std::thread::spawn(move || android_voice(backend));
+                    } else {
+                        backend_http::post_in_background(self.backend.clone(), VOICE_FINISH, String::new());
+                    }
+                }
+                VoiceRoute::Ignore => {}
+            },
             RemoteKey::Power => {
                 // The press that woke the box must not put it back to sleep
                 // or open the menu; it only brings the TV on.
@@ -545,6 +620,22 @@ mod tests {
         assert_eq!(volume_step(RemoteKey::VolumeDown), Some("down"));
         assert_eq!(volume_step(RemoteKey::Mute), Some("mute"));
         assert_eq!(volume_step(RemoteKey::Power), None);
+    }
+
+    #[test]
+    fn voice_route_by_what_is_in_front() {
+        assert_eq!(voice_route(true, false), VoiceRoute::Web);
+        // The kiosk in front wins, even with an Android app marked open.
+        assert_eq!(voice_route(true, true), VoiceRoute::Web);
+        assert_eq!(voice_route(false, true), VoiceRoute::Android);
+        assert_eq!(voice_route(false, false), VoiceRoute::Ignore);
+    }
+
+    #[test]
+    fn the_text_of_a_voice_answer() {
+        assert_eq!(spoken_text(r#"{"text":"Sök efter Bamse"}"#), "Sök efter Bamse");
+        assert_eq!(spoken_text(r#"{"text":"  "}"#), "");
+        assert_eq!(spoken_text("garbage"), "");
     }
 
     #[test]

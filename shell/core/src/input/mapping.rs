@@ -11,6 +11,8 @@ pub enum Dir {
     Info,
     /// Straight to the homescreen, from anywhere.
     Home,
+    /// The remote's voice key: start listening, or finish.
+    Voice,
 }
 
 impl Dir {
@@ -24,6 +26,7 @@ impl Dir {
             Dir::Back => "back",
             Dir::Info => "info",
             Dir::Home => "home",
+            Dir::Voice => "voice",
         }
     }
 }
@@ -179,6 +182,10 @@ pub const KEY_MENU: u16 = 139;
 /// AC Home, the house key on an air mouse / TV-box remote.
 pub const KEY_HOMEPAGE: u16 = 172;
 
+/// The remote's voice key (KEY_VOICECOMMAND, scan 0xc00cf): one press and one
+/// release, no autorepeat.
+pub const KEY_VOICE: u16 = 582;
+
 /// The right mouse button, which is what the remote's shared Back/Home key sends.
 pub const BTN_RIGHT: u16 = 273;
 
@@ -199,6 +206,8 @@ pub enum RemoteKey {
     /// takes it as a tap, so the shared Back/Home key would otherwise never
     /// leave the app.
     RightClick,
+    /// Dictation: the web UI listens, or an Android app is typed into.
+    Voice,
 }
 
 impl RemoteKey {
@@ -222,6 +231,7 @@ pub fn map_remote_key(code: u16) -> Option<RemoteKey> {
         KEY_VOLUMEDOWN => Some(RemoteKey::VolumeDown),
         KEY_MUTE => Some(RemoteKey::Mute),
         BTN_RIGHT => Some(RemoteKey::RightClick),
+        KEY_VOICE => Some(RemoteKey::Voice),
         _ => None,
     }
 }
@@ -240,6 +250,18 @@ mod tests {
         assert_eq!(Dir::Back.as_str(), "back");
         assert_eq!(Dir::Info.as_str(), "info");
         assert_eq!(Dir::Home.as_str(), "home");
+    }
+
+    #[test]
+    fn dir_voice_string() {
+        assert_eq!(Dir::Voice.as_str(), "voice");
+    }
+
+    #[test]
+    fn voice_key_maps() {
+        assert_eq!(map_remote_key(KEY_VOICE), Some(RemoteKey::Voice));
+        assert_eq!(KEY_VOICE, 582);
+        assert!(!RemoteKey::Voice.repeats());
     }
 
     #[test]

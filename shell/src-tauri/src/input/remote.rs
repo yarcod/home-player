@@ -210,6 +210,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_voice_key_acts_on_press_only() {
+        assert_eq!(classify_evdev(0x01, 582, 1), Some(RemoteKey::Voice));
+        assert_eq!(classify_evdev(0x01, 582, 0), None);
+        assert_eq!(classify_evdev(0x01, 582, 2), None);
+    }
+
+    #[test]
     fn presses_are_read() {
         assert_eq!(classify_evdev(0x01, 172, 1), Some(RemoteKey::Home));
         assert_eq!(classify_evdev(0x01, 116, 1), Some(RemoteKey::Power));
