@@ -132,15 +132,40 @@ fn same_ids_spots_a_changed_list() {
 
 #[wasm_bindgen_test]
 fn field_keys_leave_typing_alone() {
-    assert_eq!(field_key("ArrowDown"), FieldKey::Dir(Direction::Down));
-    assert_eq!(field_key("Enter"), FieldKey::Dir(Direction::Down));
-    assert_eq!(field_key("Escape"), FieldKey::Dir(Direction::Back));
-    assert_eq!(field_key("BrowserBack"), FieldKey::Dir(Direction::Back));
-    assert_eq!(field_key("BrowserHome"), FieldKey::Dir(Direction::Home));
-    assert_eq!(field_key("ArrowUp"), FieldKey::Swallow);
-    for typed in ["Backspace", "Delete", "a", "i", "k", " ", "ArrowLeft", "ArrowRight"] {
-        assert_eq!(field_key(typed), FieldKey::Type, "{typed}");
+    for empty in [false, true] {
+        assert_eq!(field_key("ArrowDown", empty), FieldKey::Dir(Direction::Down));
+        assert_eq!(field_key("Enter", empty), FieldKey::Dir(Direction::Down));
+        assert_eq!(field_key("Escape", empty), FieldKey::Dir(Direction::Back));
+        assert_eq!(field_key("BrowserBack", empty), FieldKey::Dir(Direction::Back));
+        assert_eq!(field_key("BrowserHome", empty), FieldKey::Dir(Direction::Home));
+        assert_eq!(field_key("ArrowUp", empty), FieldKey::Swallow);
+        for typed in ["a", "i", "k", " ", "ArrowLeft", "ArrowRight"] {
+            assert_eq!(field_key(typed, empty), FieldKey::Type, "{typed}");
+        }
     }
+}
+
+#[wasm_bindgen_test]
+fn the_remotes_delete_key_is_back_in_the_field() {
+    // Its Back button sends "Delete": it clears, then closes (the state
+    // decides which), so it must always reach the app.
+    assert_eq!(field_key("Delete", false), FieldKey::Dir(Direction::Back));
+    assert_eq!(field_key("Delete", true), FieldKey::Dir(Direction::Back));
+}
+
+#[wasm_bindgen_test]
+fn backspace_edits_until_the_field_is_empty_then_it_is_back() {
+    assert_eq!(field_key("Backspace", false), FieldKey::Type);
+    assert_eq!(field_key("Backspace", true), FieldKey::Dir(Direction::Back));
+}
+
+#[wasm_bindgen_test]
+fn back_clears_a_filled_field_then_closes() {
+    use home_player_web::search_state::{BackOutcome, SearchState};
+    let mut s = SearchState::default();
+    s.type_text("frost", 0.0);
+    assert_eq!(s.back(), BackOutcome::Cleared);
+    assert_eq!(s.back(), BackOutcome::Close);
 }
 
 #[wasm_bindgen_test]
@@ -355,6 +380,41 @@ async fn backspace_in_field_edits_not_back() {
     assert!(key("Escape"));
     TimeoutFuture::new(50).await;
     assert!(field(&root).is_none(), "Back on an empty field closes");
+}
+
+/// The household remote's Back key sends "Delete": in the field it clears
+/// what was typed, then a second press closes search.
+#[wasm_bindgen_test]
+async fn delete_in_field_clears_then_closes() {
+    let root = app();
+    home();
+    TimeoutFuture::new(50).await;
+    key("f");
+    TimeoutFuture::new(50).await;
+    assert_eq!(field(&root).expect("search opened").value(), "f");
+    assert!(key("Delete"), "the app takes it");
+    TimeoutFuture::new(50).await;
+    assert_eq!(field(&root).expect("still open").value(), "", "the first Delete clears");
+    assert!(key("Delete"));
+    TimeoutFuture::new(50).await;
+    assert!(field(&root).is_none(), "the second closes");
+}
+
+/// Backspace on an empty field has nothing to edit and is Back.
+#[wasm_bindgen_test]
+async fn backspace_on_an_empty_field_closes() {
+    let root = app();
+    home();
+    TimeoutFuture::new(50).await;
+    key("f");
+    TimeoutFuture::new(50).await;
+    let input = field(&root).expect("search opened");
+    input.set_value("");
+    js_sys::eval(r#"document.activeElement.dispatchEvent(new Event("input", { bubbles: true }))"#).unwrap();
+    TimeoutFuture::new(50).await;
+    assert!(key("Backspace"));
+    TimeoutFuture::new(50).await;
+    assert!(field(&root).is_none(), "Backspace on empty closes");
 }
 
 #[wasm_bindgen_test]
@@ -872,6 +932,49 @@ async fn voice_over_a_film_from_search_pauses_and_back_resumes() {
     TimeoutFuture::new(50).await;
     assert!(root.query_selector("[data-testid=search-screen]").unwrap().is_none(), "Back closes search");
     assert_eq!(count("window.__plays"), 1.0, "the film plays on");
+    assert!(root.query_selector("video.player-video").unwrap().is_some(), "still the film");
+    home();
+    TimeoutFuture::new(300).await;
+    unstub_voice();
+}
+
+/// Over a film opened by voice, the remote's Delete (Back) in the empty field
+/// closes search and the film plays on.
+#[wasm_bindgen_test]
+async fn delete_over_a_film_closes_search_and_the_film_resumes() {
+    home_player_web::i18n::set_language("sv");
+    let root = app();
+    home();
+    TimeoutFuture::new(50).await;
+    stub_voice(204, None);
+    js_sys::eval(r#"window.__voiceWait = "hold""#).unwrap();
+    js_sys::eval(r#"window.__voiceLocal = '{"items":[{"id":"clip","title":"Clip","type":"app","action":{"type":"url","value":"http://127.0.0.1:1/clip.mp4"}}]}'"#).unwrap();
+    key("c");
+    TimeoutFuture::new(DEBOUNCE_MS as u32 + 150).await;
+    root.query_selector(".search-screen [data-nav='clip']").unwrap().expect("a result")
+        .dyn_into::<web_sys::HtmlElement>().unwrap().click();
+    TimeoutFuture::new(100).await;
+    let video = root.query_selector("video.player-video").unwrap().expect("the film is up")
+        .dyn_into::<web_sys::HtmlVideoElement>().unwrap();
+    js_sys::Reflect::set(&js_sys::global(), &"__fakeVideo".into(), &video).unwrap();
+    js_sys::eval(r#"
+        window.__plays = 0;
+        const v = window.__fakeVideo;
+        let paused = false;
+        Object.defineProperty(v, "paused", { get: () => paused, configurable: true });
+        v.pause = () => { paused = true; };
+        v.play = () => { paused = false; window.__plays += 1; return Promise.resolve(); };
+    "#).unwrap();
+    remote("voice");
+    TimeoutFuture::new(50).await;
+    assert!(field(&root).is_some());
+    // The remote's Back is Delete: it clears the "c", then closes.
+    assert!(key("Delete"));
+    TimeoutFuture::new(50).await;
+    assert!(key("Delete"));
+    TimeoutFuture::new(50).await;
+    assert!(root.query_selector("[data-testid=search-screen]").unwrap().is_none(), "Delete closes search");
+    assert_eq!(js_sys::eval("window.__plays").unwrap().as_f64().unwrap(), 1.0, "the film plays on");
     assert!(root.query_selector("video.player-video").unwrap().is_some(), "still the film");
     home();
     TimeoutFuture::new(300).await;

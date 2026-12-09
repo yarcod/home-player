@@ -64,12 +64,15 @@ pub enum FieldKey {
 
 /// Keys in a text field. Almost all of them are typing, so only the few that
 /// leave the field reach the app: Down and OK go to the first result,
-/// Escape or the remote's Back is Back, and its Home is Home. Backspace edits,
-/// as it would anywhere.
-pub fn field_key(key: &str) -> FieldKey {
+/// Escape or the remote's Back is Back, and its Home is Home. The remote's
+/// Back key sends "Delete", so that is Back too (clear, then close); Backspace
+/// edits, as it would anywhere, but on an empty field there is nothing left
+/// to edit and it is Back as well.
+pub fn field_key(key: &str, field_empty: bool) -> FieldKey {
     match key {
         "ArrowDown" | "Enter" => FieldKey::Dir(Direction::Down),
-        "Escape" | "BrowserBack" | "GoBack" => FieldKey::Dir(Direction::Back),
+        "Escape" | "Delete" | "BrowserBack" | "GoBack" => FieldKey::Dir(Direction::Back),
+        "Backspace" if field_empty => FieldKey::Dir(Direction::Back),
         // The remote's shared Back/Home key, when it sends AC Home.
         "BrowserHome" | "GoHome" => FieldKey::Dir(Direction::Home),
         "ArrowUp" => FieldKey::Swallow,
@@ -90,6 +93,23 @@ pub fn typing_in_field() -> bool {
         ),
         _ => false,
     }
+}
+
+/// Whether the focused text field holds nothing.
+pub fn field_is_empty() -> bool {
+    web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.active_element())
+        .map(|a| {
+            if let Some(i) = a.dyn_ref::<web_sys::HtmlInputElement>() {
+                i.value().is_empty()
+            } else if let Some(t) = a.dyn_ref::<web_sys::HtmlTextAreaElement>() {
+                t.value().is_empty()
+            } else {
+                false
+            }
+        })
+        .unwrap_or(false)
 }
 
 /// The one character a key types, if it types one and no modifier changes
@@ -191,9 +211,14 @@ where
     let select_down = select_key.clone();
     let key_fn = Closure::<dyn Fn(KeyboardEvent)>::new(move |e: KeyboardEvent| {
         if typing_in_field() {
-            match field_key(&e.key()) {
+            match field_key(&e.key(), field_is_empty()) {
                 FieldKey::Dir(dir) => {
                     e.prevent_default();
+                    // A held Backspace that has emptied the field must not
+                    // carry on and close the screen too.
+                    if e.key() == "Backspace" && e.repeat() {
+                        return;
+                    }
                     if e.key() == "Enter" {
                         // The field spent this OK on leaving for the first
                         // result. Its repeats and release land there, outside
