@@ -4,9 +4,9 @@
 
 **Goal:** One search, opened from a top-right button, any printable key or the remote's voice key. It finds what the box already has and what Seerr could get. A wish from the TV lands as pending, and an adult approves it from a Home Assistant phone notification.
 
-**Architecture:** The backend federates: `GET /search/local` (Jellyfin server-side search, plus games and apps held in memory) and `GET /search/wishes` (Seerr search, filtered by age, ranked, dedup'd on TMDB/TVDB id against the whole library). `POST /wishes` requests as a non-admin Seerr user and sends an actionable HA notification. The backend listens on HA's websocket for the button taps. Voice is recorded by the backend from the remote's ALSA device and transcribed by the lalapp speech gateway on the AI VM. The shell routes the voice key: to the web, to Android (typed into the app), or nowhere (games).
+**Architecture:** The backend federates: `GET /search/local` (Jellyfin server-side search, plus games and apps held in memory) and `GET /search/wishes` (Seerr search, filtered by age, ranked, dedup'd on TMDB/TVDB id against the whole library). `POST /wishes` requests as a non-admin Seerr user and stops there: approval happens in Home Assistant and Seerr (spec §6.4), not in Home Player. Voice is recorded by the backend from the remote's ALSA device and transcribed by a whisper.cpp server on the box itself (Task 17). The shell routes the voice key: to the web, to Android (typed into the app), or nowhere (games).
 
-**Tech Stack:** Python 3.12 + FastAPI + httpx + websockets + pytest (backend, `uv`); Rust + Leptos + wasm-bindgen-test (web); Rust/Tauri (shell); lalapp speech-gateway (FastAPI, separate repo); terranse `android` role (separate repo).
+**Tech Stack:** Python 3.12 + FastAPI + httpx + websockets + pytest (backend, `uv`); Rust + Leptos + wasm-bindgen-test (web); Rust/Tauri (shell); whisper.cpp `whisper-server` (NixOS service); terranse `android` role (separate repo).
 
 **Spec:** `docs/superpowers/specs/2026-12-07-search-and-wishes-design.md`
 
@@ -21,7 +21,7 @@
 - Age limit: `adult: true` is always dropped. `max_certification` defaults to `"15"` (Swedish, falling back to US). **A rating that can't be found hides the result.**
 - Decline cooldown `decline_cooldown_days` defaults to `30`, counted from the declined request's `updatedAt`.
 - Typing debounce **350 ms**. Voice transcripts search at once.
-- Voice: device found by **name** "BLE Remote", never by card number. Recording cap **6 s**, auto-stop after **1 s** of silence. Web gives up after **8 s** waiting for text.
+- Voice: device found by **name** "BLE Remote", never by card number. Recording ends after **1 s** of silence once speech was heard, **4 s** with no speech, or **8 s** at most. A recording nobody spoke in is never transcribed. Web gives up after 10 s waiting for the recording to end and 8 s for the text.
 - All HA calls live in `backend/home_player/home_assistant.py` behind `HomeControl`.
 - UI copy is Swedish-first. Every string goes through `locales/{en,sv}/*.ftl` (`locales/README.md`).
 - Do not touch `containment/` (retired).
@@ -480,7 +480,7 @@ def test_certifications():
 ### Task 14: Wire-up, config and the TV check
 
 **Files:**
-- Modify: `~/.config/home-player/config.yaml` on the HTPC (via the terranse/NixOS config path the backend uses): `providers.jellyseerr.{wish_user_id,max_certification,decline_cooldown_days}`, `voice.{gateway_url,…}` (`wish_user_id: 3`, the Seerr "TV" user). Put the TV user's key in 1Password if Task 1 needed it.
+- Modify: `~/.config/home-player/config.yaml` on the HTPC (via the terranse/NixOS config path the backend uses): `providers.jellyseerr.{wish_user_id,max_certification,decline_cooldown_days}` (`wish_user_id: 3`, the Seerr "TV" user). Voice needs only `services.home-player.voice.enable = true` in the NixOS module, which runs whisper and points `voice.whisper_url` at it. Put the TV user's key in 1Password if Task 1 needed it.
 - Modify: `README.md` / backend config docs, for the new keys.
 
 - [ ] **Step 1:** Full suites: backend `uv run pytest`, web tests, and shell `cargo test`. All PASS.
